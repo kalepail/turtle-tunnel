@@ -15,6 +15,8 @@ import {
   TURTLE_MAX_X,
   TURTLE_MIN_Y,
   TURTLE_MAX_Y,
+  LASER_PERIOD,
+  LASER_ACTIVE_AT,
   SEEKER_Y_SCALE,
   STATES,
   isLaserActiveAt,
@@ -89,7 +91,7 @@ function captureWorldSnapshot(sim) {
       left: ob.left || 0,
       right: ob.right || 0,
       phase: ob.phase || 0,
-      period: ob.period || 2.5,
+      period: ob.period || LASER_PERIOD,
       baseAngle: ob.baseAngle || 0,
       amp: ob.amp || 0,
       omega: ob.omega || 0,
@@ -103,7 +105,7 @@ function captureWorldSnapshot(sim) {
   const bolts = [];
   const seekers = [];
   // Predict imminent bolts from charging TURRETs (human-equivalent reading of the [=!> flash)
-  const boltSpeedMag = 14.5 + Math.min(4.5, (sim.distance / 10500) * 4.5);
+  const boltSpeedMag = 17.0 + Math.min(6.0, (sim.distance / 10500) * 6.0);
   for (let i = 0; i < sim.obstacles.length; i++) {
     const ob = sim.obstacles[i];
     if (ob.type === 'TURRET' && ob.shotsLeft > 0 && ob.y >= -0.5 && ob.y <= 15.5) {
@@ -318,7 +320,7 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, stepIdx = 0) {
         const phasePad = safetyPad * 0.55; // ~0.12s timing margin on both edges when safetyPad > 0
         const tMod = ((phaseNow % ob.period) + ob.period) % ob.period;
         const activeBuffered = phasePad > 0
-          ? (tMod >= (1.45 - phasePad) || tMod < phasePad)
+          ? (tMod >= (LASER_ACTIVE_AT - phasePad) || tMod < phasePad)
           : isLaserActiveAt(phaseNow, ob.period);
         if (activeBuffered) {
           if (!ignoreHits && x > ob.left && x < ob.right) {
@@ -413,12 +415,13 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, stepIdx = 0) {
 function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5) {
   let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus } = state;
   const maxVyUp = TURTLE_MAX_VY;
-  const maxVyDown = Math.max(TURTLE_MAX_VY, snap.speed);
-  const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 8.0);
+  const maxVyDown = Math.max(TURTLE_MAX_VY, snap.speed * 1.1);
+  const accelUp = TURTLE_ACCEL * 0.85;
+  const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 16.0);
   const ax = action.dx * TURTLE_ACCEL;
-  const ay = action.dy < 0 ? action.dy * TURTLE_ACCEL * 0.85 : action.dy * accelDown;
-  const dampX = Math.pow(snap.zoneIdx === 5 ? 0.015 : 0.0005, FIXED_DT);
-  const dampY = Math.pow(0.001, FIXED_DT);
+  const ay = action.dy < 0 ? action.dy * accelUp : action.dy * accelDown;
+  const dampX = Math.pow(snap.zoneIdx === 5 ? 0.0005 : 0.000001, FIXED_DT);
+  const dampY = Math.pow(0.000001, FIXED_DT);
   const dScroll = snap.speed * FIXED_DT;
   const guideY = snap.activeLaserTargetY !== null ? snap.activeLaserTargetY : preferredY;
   const guideWeight = snap.activeLaserTargetY !== null ? 0.16 : 0.045;
@@ -430,21 +433,23 @@ function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5
     scrolled += dScroll;
 
     if (ax !== 0) {
+      if (ax * vx < 0) vx = 0;
       vx += ax * FIXED_DT;
       if (vx > TURTLE_MAX_VX) vx = TURTLE_MAX_VX;
       else if (vx < -TURTLE_MAX_VX) vx = -TURTLE_MAX_VX;
     } else {
       vx *= dampX;
-      if (Math.abs(vx) < 0.25) vx = 0;
+      if (Math.abs(vx) < 0.35) vx = 0;
     }
 
     if (ay !== 0) {
+      if (ay * vy < 0) vy = 0;
       vy += ay * FIXED_DT;
       if (vy > maxVyDown) vy = maxVyDown;
       else if (vy < -maxVyUp) vy = -maxVyUp;
     } else {
       vy *= dampY;
-      if (Math.abs(vy) < 0.25) vy = 0;
+      if (Math.abs(vy) < 0.35) vy = 0;
     }
 
     // Apply environmental current forces identically to TerrapinSim

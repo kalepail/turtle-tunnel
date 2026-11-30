@@ -322,7 +322,7 @@ function main() {
         greedyBotCrashMeters: r.greedy.distance,
       }));
     const manifest = {
-      version: 2,
+      version: 3,
       generatedAt: new Date().toISOString(),
       summitAltitudeMeters: SUMMIT_ALTITUDE,
       seeds: verified,

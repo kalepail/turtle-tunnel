@@ -3276,9 +3276,9 @@ import { SkilledSolver } from './solver.js';
       }
     }
 
-    // 5. Flying ASCII Turtle (unified smooth interpolation across keyboard, mouse, and touch)
+    // 5. Flying ASCII Turtle (zero-lag 1:1 presentation on pointer, smooth interpolation on keyboard)
     if (sim.state !== STATES.CRASHING && sim.state !== STATES.GAMEOVER) {
-      const turtleAlpha = interpA;
+      const turtleAlpha = (pointerActive || t.pointerDriven) ? 1 : interpA;
       const tx = prevTurtleX + (t.x - prevTurtleX) * turtleAlpha;
       const ty = PLAY_TOP + prevTurtleY + (t.y - prevTurtleY) * turtleAlpha;
       const renderBank = prevTurtleBank + (t.bank - prevTurtleBank) * turtleAlpha;
@@ -4293,9 +4293,9 @@ import { SkilledSolver } from './solver.js';
 
   // Expose debug hook for automated browser verification & A/B inspection
   window.__TERRAPIN__ = {
-    variant: 'v2',
+    variant: 'v3',
     getState: () => ({
-      variant: 'v2',
+      variant: 'v3',
       state: sim.state,
       seed: sim.seedLabel,
       autoPlay: autoPlayEnabled,

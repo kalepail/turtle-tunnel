@@ -13,51 +13,25 @@ export const PLAY_ROWS = PLAY_BOT - PLAY_TOP;
 export const BUFFER_ROWS = PLAY_ROWS + 6;
 
 export const FIXED_DT = 1 / 60;
-export const BASE_SPEED = 11.5;
+export const BASE_SPEED = 12.8;
 export const ZONE_COUNT = 8;                  // 8 distinct subterranean biomes
 export const ZONE_LENGTH = 420;               // meters per zone
 export const FINALE_ZONE_IDX = 8;             // 9th zone: SOLAR CORONA breach gauntlet
 export const FINALE_ALTITUDE = ZONE_COUNT * 3 * ZONE_LENGTH; // 10,080m (3 full 8-zone loops)
-export const SUMMIT_ALTITUDE = 10500;         // 3 loops x 8 zones + 420m Solar Corona (~8.5 min 1CC)
+export const SUMMIT_ALTITUDE = 10500;         // 3 loops x 8 zones + 420m Solar Corona (~7.5 min 1CC)
 export const SUMMIT_APPROACH_ALT = 10200;     // surface warning banner
 export const SUMMIT_OPEN_ALT = 10435;         // cavern walls begin flaring open into sky
 export const SUMMIT_CLEAR_BONUS = 10000;
 export const SHELL_HALF = 1.55;
 
-export const TURTLE_ACCEL = 135;
-export const TURTLE_MAX_VX = 28;
-export const TURTLE_MAX_VY = 18;
-// Fair cross-device parity: pointer/mouse/touch share the exact same velocity
-// and acceleration envelope as keyboard inputs (no instant teleportation).
-export const POINTER_MAX_VX = TURTLE_MAX_VX;
-export const POINTER_MAX_VY = TURTLE_MAX_VY;
-
-// Kinematical target-pursuit clamped strictly to the exact one-tick reachable velocity
-// interval of legal keyboard inputs ({hold -, release/damp, hold +}).
-function steerAxisTowardTarget(currVel, dist, maxNegV, maxPosV, accelNeg, accelPos, dampBase, dt) {
-  const dampFactor = Math.pow(dampBase, dt);
-  const vMinus = Math.max(-maxNegV, currVel - accelNeg * dt);
-  const vPlus = Math.min(maxPosV, currVel + accelPos * dt);
-  const vZero = currVel * dampFactor;
-  const minReachable = Math.min(vMinus, vZero);
-  const maxReachable = Math.max(vPlus, vZero);
-
-  if (Math.abs(dist) < 0.001) {
-    return Math.abs(vZero) < 0.25 ? 0 : vZero;
-  }
-
-  const absDist = Math.abs(dist);
-  const maxSpeed = dist > 0 ? maxPosV : maxNegV;
-  const slickScale = dampBase > 0.005 ? 0.65 : 1.0;
-  const brakeA = (dist > 0 ? accelNeg : accelPos) * slickScale;
-  const halfStep = brakeA * dt * 0.5;
-  const stoppingV = Math.sqrt(2 * brakeA * absDist + halfStep * halfStep) - halfStep;
-  const desiredV = Math.sign(dist) * Math.min(maxSpeed, absDist / dt, Math.max(0, stoppingV));
-
-  let next = Math.max(minReachable, Math.min(maxReachable, desiredV));
-  if (Math.abs(next) < 0.15 && Math.abs(desiredV) < 0.15) return 0;
-  return next;
-}
+// V3 razor-sharp arcade kinematics:
+// - Keyboard: high top speed, ~67ms ramp, instant opposite-direction snap reversal, crisp stop
+// - Touch / Mouse: direct 1:1 locked-anchor tracking with continuous multi-substep swept collision
+export const TURTLE_ACCEL = 640;
+export const TURTLE_MAX_VX = 46;
+export const TURTLE_MAX_VY = 30;
+export const POINTER_MAX_VX = 320;
+export const POINTER_MAX_VY = 220;
 export const TURTLE_MIN_X = 2.5;
 export const TURTLE_MAX_X = COLS - 3.5;
 export const TURTLE_MIN_Y = 1.6;
@@ -65,9 +39,9 @@ export const TURTLE_MAX_Y = PLAY_ROWS - 1.8;
 export const SKY_MIN_Y = 1.6;
 export const SKY_MAX_Y = PLAY_ROWS - 1.8;
 
-export const LASER_PERIOD = 2.5;
-export const LASER_WARN_AT = 0.75;
-export const LASER_ACTIVE_AT = 1.45;
+export const LASER_PERIOD = 2.25;
+export const LASER_WARN_AT = 0.65;
+export const LASER_ACTIVE_AT = 1.30;
 
 export const STATES = Object.freeze({
   ATTRACT: 'ATTRACT',
@@ -380,14 +354,14 @@ export class TerrapinSim {
   }
 
   /**
-   * 5-loop escalation curve up to SUMMIT_ALTITUDE (10,500m):
-   * - Loop 1 (0..2100m): 11.5 -> 22.8 rows/s
-   * - Loops 2-5 (2100..10500m): continues climbing to 33.2 rows/s
+   * V3 escalation curve up to SUMMIT_ALTITUDE (10,500m):
+   * - Loop 1 (0..2100m): 12.8 -> 25.6 rows/s
+   * - Loops 2-3 + Finale (2100..10500m): climbs to 37.8 rows/s
    */
   getNominalScrollSpeed(dist = this.distance) {
     const early = Math.min(1, dist / 2100);
     const late = Math.max(0, Math.min(1, (dist - 2100) / (SUMMIT_ALTITUDE - 2100)));
-    return this.baseSpeed * (1 + early * 0.98 + late * 0.90);
+    return this.baseSpeed * (1 + early * 1.00 + late * 0.95);
   }
 
   getCurrentScrollSpeed(isAttract = this.state === STATES.ATTRACT) {
@@ -470,15 +444,15 @@ export class TerrapinSim {
       };
     }
 
-    // 5-loop escalation: tunnel narrows from 28 -> 18 in Loop 1, then down to 15 in Loops 4-5
-    const diff = Math.min(1, this.distance / 2400);
+    // V3 escalation: tunnel narrows from 27 -> 17 in Loop 1, then down to 14 in Loops 2-3 / Finale
+    const diff = Math.min(1, this.distance / 2300);
     const lateRamp = Math.max(0, Math.min(1, (this.distance - 2100) / (SUMMIT_ALTITUDE - 2100)));
-    const minW = Math.max(15, Math.round(28 - diff * 10 - lateRamp * 3));
-    const maxW = Math.max(20, Math.round(34 - diff * 10 - lateRamp * 4));
+    const minW = Math.max(14, Math.round(27 - diff * 10 - lateRamp * 3));
+    const maxW = Math.max(19, Math.round(33 - diff * 10 - lateRamp * 4));
 
     if (isSafeIntro) {
       this.tunnelCenter = COLS / 2;
-      this.tunnelWidth = 32;
+      this.tunnelWidth = 31;
       const row = {
         rowNum,
         left: Math.floor(this.tunnelCenter - this.tunnelWidth / 2),
@@ -493,12 +467,12 @@ export class TerrapinSim {
     }
 
     // Periodically pick a new tunnel target center & width
-    if (rowNum % 14 === 0) {
-      const margin = 6;
+    if (rowNum % 12 === 0) {
+      const margin = 5;
       const halfW = this.tunnelWidth / 2;
       const minC = margin + halfW;
       const maxC = COLS - margin - halfW;
-      const swing = 8 + diff * 9;
+      const swing = 9 + diff * 10;
       this.tunnelTargetCenter = Math.max(
         minC,
         Math.min(maxC, this.tunnelCenter + (rng() * 2 - 1) * swing)
@@ -506,18 +480,18 @@ export class TerrapinSim {
       this.tunnelTargetWidth = minW + rng() * (maxW - minW);
     }
 
-    // Smoothly steer center with curvature bounded strictly below turtle's max lateral velocity
+    // Smoothly steer center with curvature bounded well below V3 turtle lateral agility
     const nominalSpeedNow = this.getNominalScrollSpeed(this.distance);
-    const maxStep = Math.min(0.58 + diff * 0.28, (TURTLE_MAX_VX * 0.78) / nominalSpeedNow);
+    const maxStep = Math.min(0.64 + diff * 0.30, (TURTLE_MAX_VX * 0.56) / nominalSpeedNow);
     const dc = Math.max(
       -maxStep,
       Math.min(
         maxStep,
-        (this.tunnelTargetCenter - this.tunnelCenter) * 0.12 + Math.sin(this.tunnelNoisePhase) * 0.22
+        (this.tunnelTargetCenter - this.tunnelCenter) * 0.13 + Math.sin(this.tunnelNoisePhase) * 0.24
       )
     );
     this.tunnelCenter += dc;
-    this.tunnelWidth += (this.tunnelTargetWidth - this.tunnelWidth) * 0.08;
+    this.tunnelWidth += (this.tunnelTargetWidth - this.tunnelWidth) * 0.085;
 
     if (this.forkRemaining > 0) {
       this.tunnelWidth = Math.max(this.tunnelWidth, 30);
@@ -583,15 +557,15 @@ export class TerrapinSim {
       this.forkRemaining <= 0 &&
       this.forkCooldown <= 0 &&
       this.alcoveRemaining <= 0 &&
-      this.rowsSinceObstacle >= 4 &&
-      (right - left) >= 28 &&
-      rowNum > 55 &&
-      rng() < 0.035
+      this.rowsSinceObstacle >= 3 &&
+      (right - left) >= 25 &&
+      rowNum > 45 &&
+      rng() < 0.055
     ) {
       this.forkRemaining = 14 + Math.floor(rng() * 10);
       this.forkCenter = Math.round((left + right) / 2 + (rng() * 4 - 2));
       this.forkHalfW = 2;
-      this.forkCooldown = 65;
+      this.forkCooldown = 46;
     }
     if (this.forkRemaining > 0) {
       const taper = (this.forkRemaining <= 2 || this.forkRemaining >= 13) ? 1 : this.forkHalfW;
@@ -618,7 +592,7 @@ export class TerrapinSim {
     // Propagate conservative reachable safe X envelope for this new row using un-carved base walls.
     // Accounts for current speed + turnaround inertia and never treats a closing alcove pocket as permanent space.
     const nominalSpeed = this.getNominalScrollSpeed(this.distance);
-    const maxLateralPerRow = 15.5 / nominalSpeed;
+    const maxLateralPerRow = 19.5 / nominalSpeed;
     const rowNav = getNavigableIntervals({ ...row, left: baseLeft, right: baseRight }, 0.45);
     const expanded = expandIntervals(this.safeIntervals, maxLateralPerRow);
     const nextSafe = intersectIntervals(expanded, rowNav);
@@ -776,10 +750,10 @@ export class TerrapinSim {
       this.powerupCooldown = 52 + Math.floor(rng() * 34);
     }
 
-    // 3. Obstacles — 8-biome escalation + Solar Corona finale with kinematic safety invariants
+    // 3. Obstacles — V3 8-biome escalation + Solar Corona finale with kinematic safety invariants
     this.obstacleCooldown--;
-    const minCd = Math.max(7, Math.round(14 - diff * 7));
-    if (this.obstacleCooldown <= 0 && row.rowNum > 22) {
+    const minCd = Math.max(6, Math.round(12 - diff * 6));
+    if (this.obstacleCooldown <= 0 && row.rowNum > 20) {
       const span = spans[Math.floor(rng() * spans.length)];
       const spanW = span.b - span.a;
       if (spanW >= 11) {
@@ -788,8 +762,8 @@ export class TerrapinSim {
         const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
         let spawned = null;
 
-        // Zone unlocks (Loop 1 introduces each biome's signature challenge; Loop 2+ combines them)
-        const allowDrone = z >= 1 || loop >= 2;
+        // Zone unlocks (Loop 1 introduces each biome's signature challenge quickly; Loop 2+ combines them)
+        const allowDrone = z >= 1 || loop >= 2 || this.distance >= 260;
         const allowLaser = z === 2 || z === 6 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 2);
         const allowSweep = z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 1);
         const allowTurret = z === 2 || z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || loop >= 2;
@@ -815,13 +789,13 @@ export class TerrapinSim {
         };
 
         // A. Sweeping / Swaying Laser (Clockwork Z4, Glacial Z6, Astral Z8, Solar Corona, Loop 2+)
-        const sweepChance = (z === 3 || z === 5 || z === FINALE_ZONE_IDX) ? 0.17 : 0.10;
+        const sweepChance = (z === 3 || z === 5 || z === FINALE_ZONE_IDX) ? 0.18 : 0.11;
         if (
           allowSweep &&
           row.forkLeft < 0 &&
           spanW >= 14 &&
           this.laserCooldown <= 0 &&
-          this.rowsSinceObstacle >= 7 &&
+          this.rowsSinceObstacle >= 6 &&
           roll < sweepChance
         ) {
           const beamLen = Math.min(11, Math.max(7, Math.floor(spanW * 0.48)));
@@ -845,16 +819,16 @@ export class TerrapinSim {
               x: ax,
               y: -1.5,
               baseAngle: fromLeft ? 0 : Math.PI,
-              amp: 0.54,
-              omega: 1.50 + diff * 0.50 + (loop > 1 ? 0.15 : 0),
+              amp: 0.57,
+              omega: 1.75 + diff * 0.55 + (loop > 1 ? 0.20 : 0),
               phase: rng() * Math.PI * 2,
               len: beamLen,
               w: 2.2,
               h: 1.2,
               nearMissed: false,
             };
-            this.obstacleCooldown = minCd + 8;
-            this.laserCooldown = 40;
+            this.obstacleCooldown = minCd + 7;
+            this.laserCooldown = 34;
             break;
           }
         }
@@ -864,8 +838,8 @@ export class TerrapinSim {
           row.forkLeft < 0 &&
           spanW >= 14 &&
           this.laserCooldown <= 0 &&
-          this.rowsSinceObstacle >= 8 &&
-          roll < 0.24
+          this.rowsSinceObstacle >= 7 &&
+          roll < 0.25
         ) {
           const nominalSpeed = this.getNominalScrollSpeed(this.distance);
           spawned = {
@@ -880,10 +854,10 @@ export class TerrapinSim {
             h: 1,
             nearMissed: false,
           };
-          this.obstacleCooldown = minCd + 8;
-          this.laserCooldown = 48; // guarantees full vertical recovery before next laser
-          this.missileCooldown = Math.max(this.missileCooldown, 22);
-          this.turretCooldown = Math.max(this.turretCooldown, 14);
+          this.obstacleCooldown = minCd + 7;
+          this.laserCooldown = 42;
+          this.missileCooldown = Math.max(this.missileCooldown, 20);
+          this.turretCooldown = Math.max(this.turretCooldown, 12);
         }
         // C. Seeker Missile Launcher Pod (Magma Z5, Abyss Z7, Astral Z8, Solar Corona, Loop 2+)
         else if (
@@ -892,7 +866,7 @@ export class TerrapinSim {
           spanW >= 14 &&
           this.missileCooldown <= 0 &&
           this.rowsSinceObstacle >= 6 &&
-          roll < ((z === 4 || z === 6 || z === FINALE_ZONE_IDX) ? 0.42 : 0.34)
+          roll < ((z === 4 || z === 6 || z === FINALE_ZONE_IDX) ? 0.43 : 0.35)
         ) {
           spawned = tryWallMount(2.6, 1.5, (side, mx) => ({
             type: 'MISSILE_POD',
@@ -908,8 +882,8 @@ export class TerrapinSim {
           }));
           if (spawned) {
             this.obstacleCooldown = minCd + 4;
-            this.missileCooldown = loop >= 2 ? 34 : 44;
-            this.laserCooldown = Math.max(this.laserCooldown, 22);
+            this.missileCooldown = loop >= 2 ? 28 : 36;
+            this.laserCooldown = Math.max(this.laserCooldown, 18);
           }
         }
         // D. Wall Turret (Ancient Ruins Z3, Clockwork Z4, Glacial Z6, Astral Z8, Finale, Loop 2+)
@@ -918,7 +892,7 @@ export class TerrapinSim {
           spanW >= 13 &&
           this.turretCooldown <= 0 &&
           this.rowsSinceObstacle >= 5 &&
-          roll < ((z === 2 || z === 3 || z === 5) ? 0.54 : 0.46)
+          roll < ((z === 2 || z === 3 || z === 5) ? 0.56 : 0.48)
         ) {
           spawned = tryWallMount(2.6, 1.4, (side, mx) => ({
             type: 'TURRET',
@@ -928,18 +902,18 @@ export class TerrapinSim {
             w: 2.6,
             h: 1.4,
             charge: 0,
-            fireInterval: 0.30, // crisp 0.30s flash telegraph near top entry before firing
-            reloadInterval: 0.90,
-            shotsLeft: loop >= 2 ? 2 : 1,
+            fireInterval: 0.28, // crisp 0.28s flash telegraph near top entry before firing
+            reloadInterval: 0.72,
+            shotsLeft: 2,
             nearMissed: false,
           }));
           if (spawned) {
             this.obstacleCooldown = minCd + 3;
-            this.turretCooldown = loop >= 2 ? 22 : 28;
+            this.turretCooldown = loop >= 2 ? 18 : 24;
           }
         }
-        // E. Patrol Sentinel Drone (Zone 2+, requires clear patrol width & no tight back-to-back jam)
-        else if (allowDrone && spanW >= 12 && this.rowsSinceObstacle >= 7 && roll < 0.64) {
+        // E. Patrol Sentinel Drone (late Zone 1 / Zone 2+, brisk patrol)
+        else if (allowDrone && spanW >= 12 && this.rowsSinceObstacle >= 6 && roll < 0.66) {
           const minX = span.a + 2.5;
           const maxX = span.b - 2.5;
           if (maxX - minX >= 3.5) {
@@ -949,7 +923,7 @@ export class TerrapinSim {
               y: -1.5,
               minX,
               maxX,
-              vx: (rng() < 0.5 ? -1 : 1) * (5.5 + diff * 4.5),
+              vx: (rng() < 0.5 ? -1 : 1) * (6.8 + diff * 5.2),
               w: 4.2,
               h: 1.0,
               nearMissed: false,
@@ -957,9 +931,9 @@ export class TerrapinSim {
             this.obstacleCooldown = minCd + 4;
           }
         }
-        // F. Wall Spike / Stalactite (attached to the chosen span wall)
-        else if (roll < 0.82) {
-          const len = Math.min(6, Math.max(3, Math.floor(spanW * 0.28)));
+        // F. Wall Spike / Stalactite (with optional V3 opposite-wall pincher when wide enough)
+        else if (roll < 0.83) {
+          const len = Math.min(6, Math.max(3, Math.floor(spanW * 0.29)));
           spawned = tryWallMount(len, 1.2, (side, mx) => ({
             type: 'SPIKE',
             side,
@@ -971,6 +945,27 @@ export class TerrapinSim {
           }));
           if (spawned) {
             this.obstacleCooldown = minCd;
+            // V3 Pincher: in Zone 2+ / Loop 2+, occasionally pair an opposite-wall spike if generous safe lane remains
+            if (spanW >= 18 && (z >= 1 || loop >= 2) && !alcoveActive && rng() < 0.26) {
+              const oppSide = -spawned.side;
+              const oppLen = Math.min(5, Math.max(3, Math.floor(spanW * 0.21)));
+              const oppX = oppSide < 0
+                ? span.wallLeft + oppLen / 2 + 0.45
+                : span.wallRight - oppLen / 2 - 0.45;
+              const surviving2 = this.testStaticObstacleFeasible(oppX, oppLen, 2.6, 0.65);
+              if (surviving2) {
+                this.safeIntervals = surviving2;
+                this.obstacles.push({
+                  type: 'SPIKE',
+                  side: oppSide,
+                  x: oppX,
+                  y: -1.5,
+                  w: oppLen,
+                  h: 1.2,
+                  nearMissed: false,
+                });
+              }
+            }
           }
         }
         // G. Floating Boulder / Stalactite Pillar
@@ -1154,18 +1149,26 @@ export class TerrapinSim {
         this.tunnelRows.unshift(this.makeTunnelRow(this.generatedRows++, false));
       }
 
-      // Free-flight steering across the full open sky (shared kinematic limits for keyboard & pointer)
+      // Free-flight steering across the full open sky (V3 snappy keyboard + direct 1:1 pointer)
       const inp = input || {};
       const skyMaxVx = TURTLE_MAX_VX * 0.85;
       const skyMaxVy = TURTLE_MAX_VY * 0.85;
       const skyAccelX = TURTLE_ACCEL * 0.85;
       const skyAccelY = TURTLE_ACCEL * 0.75;
       if (inp.pointerActive) {
-        t.vx = steerAxisTowardTarget(t.vx, inp.pointerTargetX - t.x, skyMaxVx, skyMaxVx, skyAccelX, skyAccelX, 0.015, dt);
-        t.vy = steerAxisTowardTarget(t.vy, inp.pointerTargetY - t.y, skyMaxVy, skyMaxVy, skyAccelY, skyAccelY, 0.015, dt);
+        const maxStepX = POINTER_MAX_VX * dt;
+        const maxStepY = POINTER_MAX_VY * dt;
+        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
+        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
+        t.vx = stepX / dt;
+        t.vy = stepY / dt;
         t.pointerDriven = true;
       } else {
-        t.pointerDriven = false;
+        if (t.pointerDriven) {
+          t.vx = 0;
+          t.vy = 0;
+          t.pointerDriven = false;
+        }
         let ax = 0;
         let ay = 0;
         if (inp.left) ax -= skyAccelX;
@@ -1174,16 +1177,18 @@ export class TerrapinSim {
         if (inp.down) ay += skyAccelY;
 
         if (ax !== 0) {
+          if (ax * t.vx < 0) t.vx = 0;
           t.vx = Math.max(-skyMaxVx, Math.min(skyMaxVx, t.vx + ax * dt));
         } else {
-          t.vx *= Math.pow(0.015, dt);
-          if (Math.abs(t.vx) < 0.2) t.vx = 0;
+          t.vx *= Math.pow(0.0001, dt);
+          if (Math.abs(t.vx) < 0.25) t.vx = 0;
         }
         if (ay !== 0) {
+          if (ay * t.vy < 0) t.vy = 0;
           t.vy = Math.max(-skyMaxVy, Math.min(skyMaxVy, t.vy + ay * dt));
         } else {
-          t.vy *= Math.pow(0.015, dt);
-          if (Math.abs(t.vy) < 0.2) t.vy = 0;
+          t.vy *= Math.pow(0.0001, dt);
+          if (Math.abs(t.vy) < 0.25) t.vy = 0;
         }
       }
 
@@ -1338,33 +1343,31 @@ export class TerrapinSim {
       }
 
       const inp = input || {};
-      // Downward speed matches current scroll speed so pulling back down stays crisp even in Loop 3 / Finale
+      // V3 snappy vertical bounds: downward speed always outpaces scroll speed cleanly
       const maxVyUp = TURTLE_MAX_VY;
-      const maxVyDown = Math.max(TURTLE_MAX_VY, speed);
-      const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 8.0);
-      // Glacial Rift (Zone 6, idx 5) has subtle slick cryo-drift when releasing lateral keys
-      const dampXBase = this.zoneIdx === 5 ? 0.015 : 0.0005;
-
+      const maxVyDown = Math.max(TURTLE_MAX_VY, speed * 1.1);
       const accelUp = TURTLE_ACCEL * 0.85;
+      const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 16.0);
+      // Crisp arcade stop (subtle texture hint in Glacial Rift Zone 6 without frustrating slide)
+      const dampXBase = this.zoneIdx === 5 ? 0.0005 : 0.000001;
+      const dampYBase = 0.000001;
 
       if (inp.pointerActive) {
-        // Kinematically fair pointer/touch pursuit: obeys the exact same speed,
-        // acceleration, passive damping, and Glacial Rift drift limits as keyboard.
-        t.vx = steerAxisTowardTarget(
-          t.vx, inp.pointerTargetX - t.x,
-          TURTLE_MAX_VX, TURTLE_MAX_VX,
-          TURTLE_ACCEL, TURTLE_ACCEL,
-          dampXBase, dt
-        );
-        t.vy = steerAxisTowardTarget(
-          t.vy, inp.pointerTargetY - t.y,
-          maxVyUp, maxVyDown,
-          accelUp, accelDown,
-          0.001, dt
-        );
+        // V3 Direct 1:1 locked-anchor tracking: instant responsiveness as fast as your finger
+        // or mouse moves, guarded by continuous multi-substep swept collision below.
+        const maxStepX = POINTER_MAX_VX * dt;
+        const maxStepY = POINTER_MAX_VY * dt;
+        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
+        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
+        t.vx = stepX / dt;
+        t.vy = stepY / dt;
         t.pointerDriven = true;
       } else {
-        t.pointerDriven = false;
+        if (t.pointerDriven) {
+          t.vx = 0;
+          t.vy = 0;
+          t.pointerDriven = false;
+        }
         let ax = 0;
         let ay = 0;
         if (inp.left) ax -= TURTLE_ACCEL;
@@ -1373,25 +1376,31 @@ export class TerrapinSim {
         if (inp.down) ay += accelDown;
 
         if (ax !== 0) {
+          // Arcade snap-reversal: cancel opposing inertia immediately when snapping back and forth
+          if (ax * t.vx < 0) t.vx = 0;
           t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + ax * dt));
         } else {
           t.vx *= Math.pow(dampXBase, dt);
-          if (Math.abs(t.vx) < 0.25) t.vx = 0;
+          if (Math.abs(t.vx) < 0.35) t.vx = 0;
         }
 
         if (ay !== 0) {
+          if (ay * t.vy < 0) t.vy = 0;
           t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + ay * dt));
         } else {
-          t.vy *= Math.pow(0.001, dt);
-          if (Math.abs(t.vy) < 0.25) t.vy = 0;
+          t.vy *= Math.pow(dampYBase, dt);
+          if (Math.abs(t.vy) < 0.35) t.vy = 0;
         }
       }
 
       if (curFx !== 0) {
-        t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + curFx * dt));
+        const curCapX = t.pointerDriven ? POINTER_MAX_VX : TURTLE_MAX_VX;
+        t.vx = Math.max(-curCapX, Math.min(curCapX, t.vx + curFx * dt));
       }
       if (curFy !== 0) {
-        t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + curFy * dt));
+        const curCapUp = t.pointerDriven ? POINTER_MAX_VY : maxVyUp;
+        const curCapDown = t.pointerDriven ? POINTER_MAX_VY : maxVyDown;
+        t.vy = Math.max(-curCapUp, Math.min(curCapDown, t.vy + curFy * dt));
       }
 
       t._sweepPrevX = t.x;
@@ -1443,10 +1452,10 @@ export class TerrapinSim {
     const timeScale = t.chronoTimer > 0 ? 0.56 : 1.0;
     const swDx = t.pointerDriven ? (t.x - t._sweepPrevX) : 0;
     const swDy = t.pointerDriven ? (t.y - t._sweepPrevY) : 0;
-    // Dynamic substep count for pointer sweeps: guarantees <= 0.55 col X / <= 0.45 row Y
-    // sample spacing even at 280 cols/s, eliminating quarter-tick tunneling.
-    const pointerSweepSteps = t.pointerDriven && (Math.abs(swDx) > 0.55 || Math.abs(swDy) > 0.45)
-      ? Math.min(10, Math.ceil(Math.max(Math.abs(swDx) / 0.55, Math.abs(swDy) / 0.45)))
+    // Dynamic substep count for fast sweeps: guarantees <= 0.50 col X / <= 0.40 row Y
+    // sample spacing even at 320 cols/s, eliminating tunneling through walls, lasers, or bolts.
+    const pointerSweepSteps = (Math.abs(swDx) > 0.50 || Math.abs(swDy) > 0.40)
+      ? Math.min(12, Math.ceil(Math.max(Math.abs(swDx) / 0.50, Math.abs(swDy) / 0.40)))
       : 1;
 
     // Update & check obstacles
@@ -1476,7 +1485,7 @@ export class TerrapinSim {
               ob.fireInterval = ob.reloadInterval || 0.90;
               ob.shotsLeft--;
               const dir = ob.side < 0 ? 1 : -1;
-              const boltVx = dir * (14.5 + Math.min(4.5, (this.distance / SUMMIT_ALTITUDE) * 4.5));
+              const boltVx = dir * (17.0 + Math.min(6.0, (this.distance / SUMMIT_ALTITUDE) * 6.0));
               this.projectiles.push({
                 type: 'BOLT',
                 x: ob.x + dir * 1.6,
@@ -1499,7 +1508,7 @@ export class TerrapinSim {
             }
             if (activeSeekers < 2) {
               ob.armed = true;
-              ob.lockTimer = 0.36;
+              ob.lockTimer = 0.32;
               this.emit({ type: 'MISSILE_LOCK', x: ob.x, y: ob.y });
             }
           } else {
@@ -1514,16 +1523,16 @@ export class TerrapinSim {
               while (aimDelta < -Math.PI) aimDelta += Math.PI * 2;
               const initAng = baseAng + Math.max(-0.28, Math.min(0.28, aimDelta));
               const nominalSpd = this.getNominalScrollSpeed(this.distance);
-              const seekerSpd = Math.min(19.5, Math.max(14.0, nominalSpd * 0.56 + 5.0));
+              const seekerSpd = Math.min(22.5, Math.max(15.8, nominalSpd * 0.57 + 5.2));
               this.projectiles.push({
                 type: 'SEEKER',
                 x: ob.x + dir * 1.85,
                 y: ob.y,
                 ang: initAng,
                 speed: seekerSpd,
-                turnRate: 1.95,
-                fuel: 4.0,
-                armTimer: 0.24,
+                turnRate: 2.18,
+                fuel: 4.1,
+                armTimer: 0.23,
                 nearMissed: false,
               });
               this.emit({ type: 'MISSILE_LAUNCH', x: ob.x, y: ob.y });
