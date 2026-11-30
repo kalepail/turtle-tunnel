@@ -6,28 +6,80 @@
 //   1. Deterministically reproducible (exact fixed-step simulation)
 //   2. Definitely winnable from 0m all the way to SUMMIT / FREE_SKY (10,500m)
 //      using legal keyboard controls only, ZERO power-ups required
-//   3. Challenging & properly paced across all 5 escalating loops
+//   3. Challenging & properly paced across all escalating loops
 //      ("not too easy" audit via baseline bots + pressure telemetry)
 // =============================================================================
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TerrapinSim, STATES, FIXED_DT, SUMMIT_ALTITUDE } from '../public/game-core.js';
+import { TerrapinSim, STATES, FIXED_DT, SUMMIT_ALTITUDE } from '../src/game-core.ts';
 import {
   SkilledSolver,
   CenterBot,
   GreedyShortBot,
   wouldStraightLineCrash,
   measureCurrentClearance,
-} from '../public/solver.js';
+  type BotController,
+} from '../src/solver.ts';
+import type { ObstacleType, SeedManifest } from '../src/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.join(ROOT, 'public', 'seeds.json');
 
-function parseArgs(argv) {
-  const opts = {
+interface CliOptions {
+  seeds: string[] | null;
+  fuzz: number;
+  horizon: number;
+  humanCheck: boolean;
+  powerupCheck: boolean;
+  writeManifest: boolean;
+}
+
+interface TelemetrySummary {
+  obsCounts: Record<ObstacleType, number>;
+  projCounts: { BOLT: number; SEEKER: number };
+  obsPer100m: number;
+  minClearance: number;
+  tightMoments: number;
+  lethalPressurePct: number;
+  loopLethalPct: number[];
+}
+
+interface RunResult {
+  seed: string;
+  survived: boolean;
+  clearedSummit: boolean;
+  distance: number;
+  score: number;
+  ticks: number;
+  realMinutes: number;
+  zoneReached: number;
+  loopReached: number;
+  missilesBaited: number;
+  missileKills: number;
+  crashCause: string | null;
+  finalX: number;
+  finalY: number;
+  telemetry: TelemetrySummary | null;
+}
+
+interface VerifyResult {
+  seed: string;
+  pass: boolean;
+  failures: string[];
+  elapsedMs: number;
+  strict: RunResult;
+  human: RunResult | null;
+  withPowerups: RunResult | null;
+  center: RunResult;
+  greedy: RunResult;
+  deterministic: boolean;
+}
+
+function parseArgs(argv: string[]): CliOptions {
+  const opts: CliOptions = {
     seeds: null,
     fuzz: 0,
     horizon: SUMMIT_ALTITUDE,
@@ -37,7 +89,7 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--seeds' && argv[i + 1]) opts.seeds = argv[++i].split(',').map(s => s.trim()).filter(Boolean);
+    if (a === '--seeds' && argv[i + 1]) opts.seeds = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--fuzz' && argv[i + 1]) opts.fuzz = Number(argv[++i]);
     else if (a === '--horizon' && argv[i + 1]) opts.horizon = Number(argv[++i]);
     else if (a === '--no-human-check') opts.humanCheck = false;
@@ -49,7 +101,15 @@ function parseArgs(argv) {
   return opts;
 }
 
-function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTelemetry = false }) {
+function runAgent(
+  seed: string,
+  bot: BotController,
+  {
+    horizonMeters,
+    ignorePowerups = true,
+    collectTelemetry = false,
+  }: { horizonMeters: number; ignorePowerups?: boolean; collectTelemetry?: boolean },
+): RunResult {
   const sim = new TerrapinSim({
     seed,
     initialState: STATES.PLAYING,
@@ -58,11 +118,19 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
   });
   bot.reset();
 
-  const seenObs = new Set();
-  const seenProj = new Set();
-  const obsCounts = { SPIKE: 0, ROCK: 0, DRONE: 0, LASER: 0, SWEEP_LASER: 0, TURRET: 0, MISSILE_POD: 0 };
+  const seenObs = new Set<object>();
+  const seenProj = new Set<object>();
+  const obsCounts: Record<ObstacleType, number> = {
+    SPIKE: 0,
+    ROCK: 0,
+    DRONE: 0,
+    LASER: 0,
+    SWEEP_LASER: 0,
+    TURRET: 0,
+    MISSILE_POD: 0,
+  };
   const projCounts = { BOLT: 0, SEEKER: 0 };
-  const loopPressure = Array.from({ length: 4 }, () => ({ samples: 0, lethal: 0 })); // L1, L2, L3, FINALE
+  const loopPressure = Array.from({ length: 4 }, () => ({ samples: 0, lethal: 0 }));
   let minClearance = 99;
   let tightMoments = 0;
   let pressureSamples = 0;
@@ -79,16 +147,14 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
         const ob = sim.obstacles[i];
         if (!seenObs.has(ob)) {
           seenObs.add(ob);
-          if (obsCounts[ob.type] !== undefined) obsCounts[ob.type]++;
+          obsCounts[ob.type]++;
         }
       }
-      if (sim.projectiles) {
-        for (let i = 0; i < sim.projectiles.length; i++) {
-          const pr = sim.projectiles[i];
-          if (!seenProj.has(pr)) {
-            seenProj.add(pr);
-            if (projCounts[pr.type] !== undefined) projCounts[pr.type]++;
-          }
+      for (let i = 0; i < sim.projectiles.length; i++) {
+        const pr = sim.projectiles[i];
+        if (!seenProj.has(pr)) {
+          seenProj.add(pr);
+          projCounts[pr.type]++;
         }
       }
 
@@ -133,15 +199,15 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
           minClearance: Number(minClearance.toFixed(2)),
           tightMoments,
           lethalPressurePct: Number(((lethalSamples / Math.max(1, pressureSamples)) * 100).toFixed(1)),
-          loopLethalPct: loopPressure.map(l =>
-            l.samples > 0 ? Number(((l.lethal / l.samples) * 100).toFixed(1)) : 0
+          loopLethalPct: loopPressure.map((l) =>
+            l.samples > 0 ? Number(((l.lethal / l.samples) * 100).toFixed(1)) : 0,
           ),
         }
       : null,
   };
 }
 
-function checkDeterminism(seed) {
+function checkDeterminism(seed: string): boolean {
   const r1 = runAgent(seed, new SkilledSolver(), { horizonMeters: 1500, ignorePowerups: true });
   const r2 = runAgent(seed, new SkilledSolver(), { horizonMeters: 1500, ignorePowerups: true });
   return (
@@ -153,18 +219,16 @@ function checkDeterminism(seed) {
   );
 }
 
-function verifySeed(seed, opts) {
+function verifySeed(seed: string, opts: CliOptions): VerifyResult {
   const t0 = performance.now();
 
-  // 1. Strict full-game victory proof (0m -> SUMMIT / FREE_SKY, legal WASD, zero powerups)
   const strict = runAgent(seed, new SkilledSolver({ decisionStride: 2, safetyPad: 0.22 }), {
     horizonMeters: opts.horizon,
     ignorePowerups: true,
     collectTelemetry: true,
   });
 
-  // 2. Human-cadence survivability check (15 Hz decisions through escalating loops)
-  const humanTarget = Math.min(opts.horizon, 6300); // Loops 1-3 clear at 15Hz
+  const humanTarget = Math.min(opts.horizon, 6300);
   const human = opts.humanCheck
     ? runAgent(seed, new SkilledSolver({ decisionStride: 4, safetyPad: 0.25 }), {
         horizonMeters: humanTarget,
@@ -172,7 +236,6 @@ function verifySeed(seed, opts) {
       })
     : null;
 
-  // 3. Full-game clear with power-ups enabled (verifies Turbo/Chrono/Shield don't break clear)
   const withPowerups = opts.powerupCheck
     ? runAgent(seed, new SkilledSolver({ decisionStride: 2, safetyPad: 0.22 }), {
         horizonMeters: opts.horizon,
@@ -180,14 +243,11 @@ function verifySeed(seed, opts) {
       })
     : null;
 
-  // 4. Difficulty calibration baselines ("not too easy" gate)
   const center = runAgent(seed, new CenterBot(), { horizonMeters: 3000, ignorePowerups: true });
   const greedy = runAgent(seed, new GreedyShortBot(), { horizonMeters: 6000, ignorePowerups: true });
-
-  // 5. Determinism check
   const deterministic = checkDeterminism(seed);
 
-  const failures = [];
+  const failures: string[] = [];
   if (!strict.survived) {
     failures.push(`STRICT_FAIL @ ${strict.distance}m (Z${strict.zoneReached} L${strict.loopReached}): ${strict.crashCause}`);
   }
@@ -220,12 +280,11 @@ function verifySeed(seed, opts) {
     }
   }
 
-  const elapsedMs = Math.round(performance.now() - t0);
   return {
     seed: strict.seed,
     pass: failures.length === 0,
     failures,
-    elapsedMs,
+    elapsedMs: Math.round(performance.now() - t0),
     strict,
     human,
     withPowerups,
@@ -235,14 +294,14 @@ function verifySeed(seed, opts) {
   };
 }
 
-function main() {
+function main(): void {
   const opts = parseArgs(process.argv.slice(2));
 
   let seedList = opts.seeds;
   if (!seedList) {
     if (fs.existsSync(MANIFEST_PATH)) {
-      const data = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-      seedList = (data.seeds || []).map(s => (typeof s === 'string' ? s : s.id));
+      const data = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as SeedManifest;
+      seedList = (data.seeds || []).map((s) => (typeof s === 'string' ? s : s.id));
     } else {
       seedList = Array.from({ length: 16 }, (_, i) => `TERRAPIN-${String(i + 1).padStart(2, '0')}`);
     }
@@ -254,7 +313,7 @@ function main() {
     }
   }
 
-  console.log(`\nTERRAPIN TUNNEL // SUMMIT CLEAR VERIFICATION & DIFFICULTY AUDIT`);
+  console.log('\nTERRAPIN TUNNEL // SUMMIT CLEAR VERIFICATION & DIFFICULTY AUDIT');
   console.log(`Target: ${opts.horizon}m (Summit=${SUMMIT_ALTITUDE}m) | Seeds: ${seedList.length} | Human-15Hz: ${opts.humanCheck} | Powerup-Clear: ${opts.powerupCheck}`);
   console.log('='.repeat(114));
   console.log(
@@ -268,11 +327,11 @@ function main() {
     'OBS/100m'.padEnd(10) +
     'PRESS'.padEnd(8) +
     'BAIT/K'.padEnd(8) +
-    'L1/L2/L3/FIN'
+    'L1/L2/L3/FIN',
   );
   console.log('-'.repeat(122));
 
-  const results = [];
+  const results: VerifyResult[] = [];
   let passed = 0;
 
   for (const seed of seedList) {
@@ -281,7 +340,7 @@ function main() {
     if (r.pass) passed++;
 
     const tel = r.strict.telemetry;
-    const lCurve = tel ? tel.loopLethalPct.map(v => `${Math.round(v)}%`).join('/') : '-';
+    const lCurve = tel ? tel.loopLethalPct.map((v) => `${Math.round(v)}%`).join('/') : '-';
     const strictTag = r.strict.clearedSummit ? `SKY(${r.strict.realMinutes}m)` : `${r.strict.distance}m`;
     const pwrTag = r.withPowerups ? (r.withPowerups.clearedSummit ? 'SKY' : `${r.withPowerups.distance}m`) : '-';
     const baitTag = `${r.strict.missilesBaited}/${r.strict.missileKills}`;
@@ -297,7 +356,7 @@ function main() {
       `${tel ? tel.obsPer100m : '-'}`.padEnd(10) +
       `${tel ? tel.lethalPressurePct + '%' : '-'}`.padEnd(8) +
       baitTag.padEnd(8) +
-      `${lCurve} (${r.elapsedMs}ms)`
+      `${lCurve} (${r.elapsedMs}ms)`,
     );
 
     if (!r.pass) {
@@ -310,18 +369,18 @@ function main() {
 
   if (opts.writeManifest) {
     const verified = results
-      .filter(r => r.pass && !r.seed.startsWith('FUZZ-'))
-      .map(r => ({
+      .filter((r) => r.pass && !r.seed.startsWith('FUZZ-'))
+      .map((r) => ({
         id: r.seed,
         summitAltitudeMeters: SUMMIT_ALTITUDE,
         clearTimeMinutes: r.strict.realMinutes,
-        obsPer100m: r.strict.telemetry.obsPer100m,
-        lethalPressurePct: r.strict.telemetry.lethalPressurePct,
-        loopPressurePct: r.strict.telemetry.loopLethalPct,
+        obsPer100m: r.strict.telemetry!.obsPer100m,
+        lethalPressurePct: r.strict.telemetry!.lethalPressurePct,
+        loopPressurePct: r.strict.telemetry!.loopLethalPct,
         centerBotCrashMeters: r.center.distance,
         greedyBotCrashMeters: r.greedy.distance,
       }));
-    const manifest = {
+    const manifest: SeedManifest = {
       version: 3,
       generatedAt: new Date().toISOString(),
       summitAltitudeMeters: SUMMIT_ALTITUDE,

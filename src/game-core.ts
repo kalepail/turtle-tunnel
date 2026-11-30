@@ -3,6 +3,23 @@
 // Pure ES module (zero DOM / Canvas / Audio). Runs identically in Browser & Node.
 // =============================================================================
 
+import type {
+  Collectible,
+  CollectibleType,
+  Current,
+  CurrentKind,
+  GameState,
+  Interval,
+  Obstacle,
+  OpenSpan,
+  Projectile,
+  SimEvent,
+  SimInput,
+  SimOptions,
+  TunnelRow,
+  TurtleState,
+} from './types.ts';
+
 export const COLS = 54;
 export const ROWS = 38;
 export const HUD_TOP_ROWS = 3;
@@ -43,7 +60,7 @@ export const LASER_PERIOD = 2.25;
 export const LASER_WARN_AT = 0.65;
 export const LASER_ACTIVE_AT = 1.30;
 
-export const STATES = Object.freeze({
+export const STATES: Readonly<Record<GameState, GameState>> = Object.freeze({
   ATTRACT: 'ATTRACT',
   PLAYING: 'PLAYING',
   PAUSED: 'PAUSED',
@@ -55,13 +72,13 @@ export const STATES = Object.freeze({
 // =============================================================================
 // SEEDED PRNG (FNV-1a hash + Mulberry32)
 // =============================================================================
-export function normalizeSeedLabel(seed) {
+export function normalizeSeedLabel(seed?: string | number | null): string {
   if (seed === undefined || seed === null || seed === '') return 'TERRAPIN-01';
   const str = String(seed).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
   return str || 'TERRAPIN-01';
 }
 
-export function hashSeed(seed) {
+export function hashSeed(seed: string | number): number {
   if (typeof seed === 'number' && Number.isFinite(seed)) {
     return (seed >>> 0) || 0x9e3779b9;
   }
@@ -74,9 +91,9 @@ export function hashSeed(seed) {
   return h || 0x9e3779b9;
 }
 
-export function createRng(seedUint32) {
+export function createRng(seedUint32: number): () => number {
   let state = seedUint32 >>> 0;
-  return function next() {
+  return function next(): number {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -91,7 +108,7 @@ export function createRng(seedUint32) {
 export const SWEEP_Y_SCALE = 0.62;
 export const SEEKER_Y_SCALE = 0.72;
 
-export function zoneForDistance(m) {
+export function zoneForDistance(m: number): { idx: number; loop: number; isFinale: boolean } {
   if (m >= FINALE_ALTITUDE) {
     return { idx: FINALE_ZONE_IDX, loop: 4, isFinale: true };
   }
@@ -103,20 +120,33 @@ export function zoneForDistance(m) {
   };
 }
 
-export function getSweepLaserAngle(ob, phaseOverride = ob.phase) {
-  return ob.baseAngle + Math.sin(phaseOverride) * ob.amp;
+export function getSweepLaserAngle(
+  ob: { baseAngle?: number; amp?: number; phase?: number },
+  phaseOverride: number = ob.phase ?? 0,
+): number {
+  return (ob.baseAngle ?? 0) + Math.sin(phaseOverride) * (ob.amp ?? 0);
 }
 
-export function getSweepLaserSegment(ob, yOverride = ob.y, phaseOverride = ob.phase) {
+export function getSweepLaserSegment(
+  ob: { x: number; y: number; baseAngle?: number; amp?: number; phase?: number; len?: number },
+  yOverride: number = ob.y,
+  phaseOverride: number = ob.phase ?? 0,
+): { ax: number; ay: number; bx: number; by: number; ang: number } {
   const ang = getSweepLaserAngle(ob, phaseOverride);
   const ax = ob.x;
   const ay = yOverride;
-  const bx = ax + Math.cos(ang) * ob.len;
-  const by = ay + Math.sin(ang) * ob.len * SWEEP_Y_SCALE;
+  const len = ob.len ?? 0;
+  const bx = ax + Math.cos(ang) * len;
+  const by = ay + Math.sin(ang) * len * SWEEP_Y_SCALE;
   return { ax, ay, bx, by, ang };
 }
 
-export function segmentEllipseDistSq(px, py, ax, ay, bx, by, rx, ry) {
+export function segmentEllipseDistSq(
+  px: number, py: number,
+  ax: number, ay: number,
+  bx: number, by: number,
+  rx: number, ry: number,
+): number {
   const dx = bx - ax;
   const dy = by - ay;
   const lenSq = dx * dx + dy * dy;
@@ -133,30 +163,30 @@ export function segmentEllipseDistSq(px, py, ax, ay, bx, by, rx, ry) {
   return ex * ex + ey * ey;
 }
 
-export function isLaserActiveAt(phase, period = LASER_PERIOD) {
+export function isLaserActiveAt(phase: number, period = LASER_PERIOD): boolean {
   const t = ((phase % period) + period) % period;
   return t >= LASER_ACTIVE_AT;
 }
 
-export function isLaserWarningAt(phase, period = LASER_PERIOD) {
+export function isLaserWarningAt(phase: number, period = LASER_PERIOD): boolean {
   const t = ((phase % period) + period) % period;
   return t >= LASER_WARN_AT && t < LASER_ACTIVE_AT;
 }
 
-export function isLaserActive(ob) {
-  return isLaserActiveAt(ob.phase, ob.period);
+export function isLaserActive(ob: { phase?: number; period?: number }): boolean {
+  return isLaserActiveAt(ob.phase ?? 0, ob.period);
 }
 
-export function isLaserWarning(ob) {
-  return isLaserWarningAt(ob.phase, ob.period);
+export function isLaserWarning(ob: { phase?: number; period?: number }): boolean {
+  return isLaserWarningAt(ob.phase ?? 0, ob.period);
 }
 
-export function getOpenSpans(row) {
+export function getOpenSpans(row: TunnelRow): OpenSpan[] {
   if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
     return [
       { a: row.left + 2, b: row.forkLeft - 2, wallLeft: row.left, wallRight: row.forkLeft },
       { a: row.forkRight + 2, b: row.right - 2, wallLeft: row.forkRight, wallRight: row.right },
-    ].filter(s => s.b - s.a >= 5);
+    ].filter((s) => s.b - s.a >= 5);
   }
   return [{ a: row.left + 2, b: row.right - 2, wallLeft: row.left, wallRight: row.right }];
 }
@@ -164,10 +194,10 @@ export function getOpenSpans(row) {
 /**
  * Exact navigable turtle center-X intervals for a tunnel row (with optional safety pad).
  */
-export function getNavigableIntervals(row, pad = 0) {
+export function getNavigableIntervals(row: TunnelRow, pad = 0): Interval[] {
   const margin = SHELL_HALF + pad;
   if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
-    const out = [];
+    const out: Interval[] = [];
     const l0 = row.left + margin;
     const r0 = row.forkLeft - margin;
     if (r0 > l0) out.push([l0, r0]);
@@ -181,23 +211,23 @@ export function getNavigableIntervals(row, pad = 0) {
   return hi > lo ? [[lo, hi]] : [];
 }
 
-function mergeIntervals(intervals) {
+function mergeIntervals(intervals: Interval[]): Interval[] {
   if (intervals.length <= 1) return intervals;
   intervals.sort((a, b) => a[0] - b[0]);
-  const out = [intervals[0].slice()];
+  const out: Interval[] = [[intervals[0][0], intervals[0][1]]];
   for (let i = 1; i < intervals.length; i++) {
     const prev = out[out.length - 1];
     if (intervals[i][0] <= prev[1] + 1e-6) {
       prev[1] = Math.max(prev[1], intervals[i][1]);
     } else {
-      out.push(intervals[i].slice());
+      out.push([intervals[i][0], intervals[i][1]]);
     }
   }
   return out;
 }
 
-function intersectIntervals(aList, bList) {
-  const out = [];
+function intersectIntervals(aList: Interval[], bList: Interval[]): Interval[] {
+  const out: Interval[] = [];
   for (const a of aList) {
     for (const b of bList) {
       const lo = Math.max(a[0], b[0]);
@@ -208,8 +238,8 @@ function intersectIntervals(aList, bList) {
   return mergeIntervals(out);
 }
 
-function subtractInterval(list, cutLo, cutHi) {
-  const out = [];
+function subtractInterval(list: Interval[], cutLo: number, cutHi: number): Interval[] {
+  const out: Interval[] = [];
   for (const [lo, hi] of list) {
     if (cutHi <= lo || cutLo >= hi) {
       out.push([lo, hi]);
@@ -221,11 +251,11 @@ function subtractInterval(list, cutLo, cutHi) {
   return out;
 }
 
-function expandIntervals(list, delta) {
-  return mergeIntervals(list.map(([lo, hi]) => [lo - delta, hi + delta]));
+function expandIntervals(list: Interval[], delta: number): Interval[] {
+  return mergeIntervals(list.map(([lo, hi]): Interval => [lo - delta, hi + delta]));
 }
 
-function maxIntervalWidth(list) {
+function maxIntervalWidth(list: Interval[]): number {
   let best = 0;
   for (const [lo, hi] of list) {
     const w = hi - lo;
@@ -238,7 +268,69 @@ function maxIntervalWidth(list) {
 // DETERMINISTIC GAME SIMULATION CLASS
 // =============================================================================
 export class TerrapinSim {
-  constructor(options = {}) {
+  emitEvents: boolean;
+  ignorePowerups: boolean;
+  seedLabel: string;
+  seedUint32: number;
+  rng: () => number;
+  state!: GameState;
+  tick!: number;
+  globalTime!: number;
+  score!: number;
+  distance!: number;
+  combo!: number;
+  comboTimer!: number;
+  maxCombo!: number;
+  gemsCollected!: number;
+  nearMissCount!: number;
+  missilesBaited!: number;
+  missileKills!: number;
+  zoneIdx!: number;
+  loopCount!: number;
+  crashCause!: string;
+  crashTimer!: number;
+  scrollRowAccum!: number;
+  generatedRows!: number;
+  baseSpeed!: number;
+  tunnelCenter!: number;
+  tunnelTargetCenter!: number;
+  tunnelWidth!: number;
+  tunnelTargetWidth!: number;
+  tunnelNoisePhase!: number;
+  forkRemaining!: number;
+  forkCenter!: number;
+  forkHalfW!: number;
+  forkCooldown!: number;
+  alcoveRemaining!: number;
+  alcoveExitCooldown!: number;
+  alcoveSide!: number;
+  alcoveDepth!: number;
+  obstacleCooldown!: number;
+  laserCooldown!: number;
+  turretCooldown!: number;
+  missileCooldown!: number;
+  currentCooldown!: number;
+  rowsSinceObstacle!: number;
+  powerupCooldown!: number;
+  gemLineRemaining!: number;
+  gemLineCol!: number;
+  gemLineDrift!: number;
+  summitApproachShown!: boolean;
+  summitCleared!: boolean;
+  victoryScore!: number;
+  skyTime!: number;
+  skyScrollSpeed!: number;
+  breachFlareRows!: number;
+  safeIntervals!: Interval[];
+  collectibles!: Collectible[];
+  obstacles!: Obstacle[];
+  projectiles!: Projectile[];
+  currents!: Current[];
+  events!: SimEvent[];
+  turtle!: TurtleState;
+  tunnelRows!: TunnelRow[];
+
+  constructor(options: SimOptions = {}) {
     this.emitEvents = options.emitEvents !== false;
     this.ignorePowerups = Boolean(options.ignorePowerups);
     this.seedLabel = normalizeSeedLabel(options.seed ?? 'TERRAPIN-01');
@@ -247,7 +339,7 @@ export class TerrapinSim {
     this.reset(options.initialState || STATES.ATTRACT, options.seed);
   }
 
-  reset(targetState = STATES.PLAYING, seedOverride = undefined) {
+  reset(targetState: GameState = STATES.PLAYING, seedOverride?: string | number): void {
     if (seedOverride !== undefined) {
       this.seedLabel = normalizeSeedLabel(seedOverride);
       this.seedUint32 = hashSeed(this.seedLabel);
@@ -342,11 +434,11 @@ export class TerrapinSim {
     }
   }
 
-  emit(ev) {
+  emit(ev: SimEvent): void {
     if (this.emitEvents) this.events.push(ev);
   }
 
-  drainEvents() {
+  drainEvents(): SimEvent[] {
     if (this.events.length === 0) return [];
     const out = this.events;
     this.events = [];
@@ -397,7 +489,7 @@ export class TerrapinSim {
     return comboMult * (this.turtle.doubleTimer > 0 ? 2 : 1);
   }
 
-  getRowAtY(py) {
+  getRowAtY(py: number): TunnelRow | null {
     const idx = Math.floor(py - (-2 + this.scrollRowAccum));
     if (idx < 0 || idx >= this.tunnelRows.length) return null;
     return this.tunnelRows[idx];
@@ -406,7 +498,7 @@ export class TerrapinSim {
   // ---------------------------------------------------------------------------
   // PROCEDURAL TUNNEL & OBSTACLE GENERATOR (WITH KINEMATIC FEASIBILITY GUARD)
   // ---------------------------------------------------------------------------
-  makeTunnelRow(rowNum, isSafeIntro = false) {
+  makeTunnelRow(rowNum: number, isSafeIntro = false): TunnelRow {
     const rng = this.rng;
     this.tunnelNoisePhase += 0.11;
 
@@ -616,7 +708,7 @@ export class TerrapinSim {
    * Check whether placing a static obstacle (SPIKE/ROCK) still leaves a kinematically
    * reachable lane of at least `minLane` cols in `this.safeIntervals`.
    */
-  testStaticObstacleFeasible(x, w, minLane = 1.9, extraPad = 0.65) {
+  testStaticObstacleFeasible(x: number, w: number, minLane = 1.9, extraPad = 0.65): Interval[] | null {
     const cutHalf = w * 0.5 + 1.15 + extraPad;
     const remaining = subtractInterval(this.safeIntervals, x - cutHalf, x + cutHalf);
     if (maxIntervalWidth(remaining) >= minLane) {
@@ -629,11 +721,11 @@ export class TerrapinSim {
    * Pick an initial LASER phase so at least one altitude in [16.0, 27.5] stays
    * OFF/WARNING across its crossing window (+/- 0.20s) at nominal scroll speed.
    */
-  pickLegalLaserPhase(rng, nominalSpeed) {
+  pickLegalLaserPhase(rng: () => number, nominalSpeed: number): number {
     const margin = 0.20;
     const bandMinY = 16.0;
     const bandMaxY = 27.5;
-    const isPhasePassable = (p0) => {
+    const isPhasePassable = (p0: number): boolean => {
       for (let y = bandMinY; y <= bandMaxY; y += 1.0) {
         const tStart = (y - 0.95 - (-1.5)) / nominalSpeed - margin;
         const tEnd = (y + 0.95 - (-1.5)) / nominalSpeed + margin;
@@ -661,14 +753,14 @@ export class TerrapinSim {
     return (((0.65 - tMid) % LASER_PERIOD) + LASER_PERIOD) % LASER_PERIOD;
   }
 
-  spawnForRow(row, diff, loop = 1) {
+  spawnForRow(row: TunnelRow, diff: number, loop = 1): void {
     const rng = this.rng;
     const spans = getOpenSpans(row);
     if (spans.length === 0) return;
 
     // 0. Non-lethal environmental streams (Cross-Currents, Thermal Updrafts, Gravity & Solar Winds)
     if (this.currentCooldown <= 0 && row.rowNum > 28 && row.forkLeft < 0) {
-      let curKind = null;
+      let curKind: CurrentKind | null = null;
       let fx = 0;
       let fy = 0;
       if (row.zone === 1 && rng() < 0.055) {
@@ -736,8 +828,8 @@ export class TerrapinSim {
     this.powerupCooldown--;
     if (this.powerupCooldown <= 0 && rng() < 0.08) {
       const span = spans[Math.floor(rng() * spans.length)];
-      const types = ['SHIELD', 'MAGNET', 'TURBO', 'CHRONO', 'DOUBLE'];
-      let pick = types[Math.floor(rng() * types.length)];
+      const types: CollectibleType[] = ['SHIELD', 'MAGNET', 'TURBO', 'CHRONO', 'DOUBLE'];
+      let pick: CollectibleType = types[Math.floor(rng() * types.length)];
       // Keep power-up RNG independent of player shield state so seeds stay deterministic
       if (rng() < 0.12) pick = 'SHIELD';
       this.collectibles.push({
@@ -760,7 +852,7 @@ export class TerrapinSim {
         const z = row.zone;
         const roll = rng();
         const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
-        let spawned = null;
+        let spawned: Obstacle | null = null;
 
         // Zone unlocks (Loop 1 introduces each biome's signature challenge quickly; Loop 2+ combines them)
         const allowDrone = z >= 1 || loop >= 2 || this.distance >= 260;
@@ -769,7 +861,11 @@ export class TerrapinSim {
         const allowTurret = z === 2 || z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || loop >= 2;
         const allowMissile = z === 4 || z === 6 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 3);
 
-        const tryWallMount = (width, height, makeObj) => {
+        const tryWallMount = <T extends Obstacle>(
+          width: number,
+          _height: number,
+          makeObj: (side: number, mx: number) => T,
+        ): T | null => {
           const firstLeft = rng() < 0.5;
           const sides = firstLeft ? [true, false] : [false, true];
           for (const fromLeft of sides) {
@@ -1014,7 +1110,7 @@ export class TerrapinSim {
   // ---------------------------------------------------------------------------
   // SCORING, POWERUPS & CRASH HANDLING
   // ---------------------------------------------------------------------------
-  awardPoints(base, x, y, kind = 'POINTS', labelPrefix = '+') {
+  awardPoints(base: number, x: number, y: number, kind = 'POINTS', labelPrefix = '+'): number {
     const mult = this.getMultiplier();
     const gained = Math.round(base * mult);
     this.score += gained;
@@ -1022,7 +1118,7 @@ export class TerrapinSim {
     return gained;
   }
 
-  collectItem(item) {
+  collectItem(item: Collectible): void {
     if (item.type === 'STAR' || item.type === 'GEM' || item.type === 'RELIC') {
       this.combo++;
       this.comboTimer = 3.2;
@@ -1070,7 +1166,7 @@ export class TerrapinSim {
     this.emit({ type: 'POWERUP', powerup: item.type, x: item.x, y: item.y });
   }
 
-  handleCrash(cause, obstacleIdx = -1) {
+  handleCrash(cause: string, obstacleIdx = -1): void {
     const t = this.turtle;
 
     if (t.turboTimer > 0) {
@@ -1116,7 +1212,7 @@ export class TerrapinSim {
   // FIXED-TIMESTEP UPDATE
   // input = { left, right, up, down, pointerActive, pointerTargetX, pointerTargetY }
   // ---------------------------------------------------------------------------
-  step(dt = FIXED_DT, input = null) {
+  step(dt = FIXED_DT, input: SimInput | null = null): void {
     this.tick++;
     this.globalTime += dt;
 
@@ -1158,8 +1254,8 @@ export class TerrapinSim {
       if (inp.pointerActive) {
         const maxStepX = POINTER_MAX_VX * dt;
         const maxStepY = POINTER_MAX_VY * dt;
-        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
-        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
+        const stepX = Math.max(-maxStepX, Math.min(maxStepX, (inp.pointerTargetX ?? t.x) - t.x));
+        const stepY = Math.max(-maxStepY, Math.min(maxStepY, (inp.pointerTargetY ?? t.y) - t.y));
         t.vx = stepX / dt;
         t.vy = stepY / dt;
         t.pointerDriven = true;
@@ -1357,8 +1453,8 @@ export class TerrapinSim {
         // or mouse moves, guarded by continuous multi-substep swept collision below.
         const maxStepX = POINTER_MAX_VX * dt;
         const maxStepY = POINTER_MAX_VY * dt;
-        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
-        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
+        const stepX = Math.max(-maxStepX, Math.min(maxStepX, (inp.pointerTargetX ?? t.x) - t.x));
+        const stepY = Math.max(-maxStepY, Math.min(maxStepY, (inp.pointerTargetY ?? t.y) - t.y));
         t.vx = stepX / dt;
         t.vy = stepY / dt;
         t.pointerDriven = true;
@@ -1463,7 +1559,7 @@ export class TerrapinSim {
       const ob = this.obstacles[i];
       const prevObX = ob.x;
       const prevObY = ob.y;
-      const prevObPhase = ob.phase;
+      const prevObPhase = (ob.type === 'LASER' || ob.type === 'SWEEP_LASER') ? ob.phase : 0;
       ob.y += deltaRows;
 
       if (ob.type === 'DRONE') {

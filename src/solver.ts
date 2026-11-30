@@ -24,9 +24,111 @@ import {
   segmentEllipseDistSq,
   getOpenSpans,
   getNavigableIntervals,
-} from './game-core.js';
+  type TerrapinSim,
+} from './game-core.ts';
+import type { ObstacleType, SimInput, TurtleState } from './types.ts';
 
-const ACTIONS = [
+export interface BotController {
+  reset(): void;
+  decide(sim: TerrapinSim): SimInput;
+}
+
+export interface SkilledSolverOptions {
+  decisionStride?: number;
+  safetyPad?: number;
+  beamWidth?: number;
+  stages?: number[];
+  preferredY?: number;
+}
+
+interface ActionOption {
+  dx: number;
+  dy: number;
+  input: SimInput;
+}
+
+interface SnapObstacle {
+  type: ObstacleType;
+  x: number;
+  y: number;
+  vx: number;
+  minX: number;
+  maxX: number;
+  w: number;
+  h: number;
+  left: number;
+  right: number;
+  phase: number;
+  period: number;
+  baseAngle: number;
+  amp: number;
+  omega: number;
+  len: number;
+  side: number;
+  hx: number;
+  hy: number;
+}
+
+interface SnapBolt {
+  x: number;
+  y: number;
+  vx: number;
+  spawnAt: number;
+}
+
+interface SnapSeeker {
+  x: number;
+  y: number;
+  ang: number;
+  speed: number;
+  px: Float32Array;
+  py: Float32Array;
+  alive: Uint8Array;
+}
+
+interface SnapCurrent {
+  y: number;
+  h: number;
+  fx: number;
+  fy: number;
+}
+
+interface WorldSnapshot {
+  nRows: number;
+  leftArr: Float32Array;
+  rightArr: Float32Array;
+  fLeftArr: Float32Array;
+  fRightArr: Float32Array;
+  scrollRowAccum: number;
+  speed: number;
+  zoneIdx: number;
+  obs: SnapObstacle[];
+  bolts: SnapBolt[];
+  seekers: SnapSeeker[];
+  currents: SnapCurrent[];
+  invulnTimer: number;
+  turboTimer: number;
+  timeScale: number;
+  laserPhaseRate: number;
+  activeLaserTargetY: number | null;
+}
+
+interface RolloutState {
+  alive: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  elapsed: number;
+  scrolled: number;
+  stepIdx: number;
+  minClear: number;
+  scoreBonus: number;
+  firstAction: ActionOption | null;
+  _rank?: number;
+}
+
+const ACTIONS: ActionOption[] = [
   { dx: 0,  dy: 0,  input: { left: false, right: false, up: false, down: false } },
   { dx: -1, dy: 0,  input: { left: true,  right: false, up: false, down: false } },
   { dx: 1,  dy: 0,  input: { left: false, right: true,  up: false, down: false } },
@@ -41,7 +143,7 @@ const ACTIONS = [
 /**
  * Predict a DRONE's exact X position after `elapsed` seconds (analytical triangle wave).
  */
-function predictDroneX(ob, elapsed) {
+function predictDroneX(ob: SnapObstacle, elapsed: number): number {
   const span = ob.maxX - ob.minX;
   if (span <= 1e-6) return ob.minX;
   let pos = (ob.x - ob.minX) + ob.vx * elapsed;
@@ -57,7 +159,7 @@ const MAX_HORIZON_TICKS = 84;
  * Capture a lightweight snapshot of the scrolling tunnel + active obstacles,
  * projectiles, and environmental currents for ultra-fast forward trajectory rollouts.
  */
-function captureWorldSnapshot(sim) {
+function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
   const rows = sim.tunnelRows;
   const nRows = rows.length;
   const leftArr = new Float32Array(nRows);
@@ -75,7 +177,7 @@ function captureWorldSnapshot(sim) {
   const timeScale = sim.turtle.chronoTimer > 0 ? 0.56 : 1.0;
   const spd = sim.getCurrentScrollSpeed(false);
 
-  const obs = [];
+  const obs: SnapObstacle[] = [];
   for (let i = 0; i < sim.obstacles.length; i++) {
     const ob = sim.obstacles[i];
     if (ob.y > PLAY_ROWS + 2) continue;
@@ -83,27 +185,27 @@ function captureWorldSnapshot(sim) {
       type: ob.type,
       x: ob.x,
       y: ob.y,
-      vx: ob.vx || 0,
-      minX: ob.minX || 0,
-      maxX: ob.maxX || 0,
+      vx: ob.type === 'DRONE' ? ob.vx : 0,
+      minX: ob.type === 'DRONE' ? ob.minX : 0,
+      maxX: ob.type === 'DRONE' ? ob.maxX : 0,
       w: ob.w,
       h: ob.h,
-      left: ob.left || 0,
-      right: ob.right || 0,
-      phase: ob.phase || 0,
-      period: ob.period || LASER_PERIOD,
-      baseAngle: ob.baseAngle || 0,
-      amp: ob.amp || 0,
-      omega: ob.omega || 0,
-      len: ob.len || 0,
-      side: ob.side || 0,
+      left: ob.type === 'LASER' ? ob.left : 0,
+      right: ob.type === 'LASER' ? ob.right : 0,
+      phase: (ob.type === 'LASER' || ob.type === 'SWEEP_LASER') ? ob.phase : 0,
+      period: ob.type === 'LASER' ? ob.period : LASER_PERIOD,
+      baseAngle: ob.type === 'SWEEP_LASER' ? ob.baseAngle : 0,
+      amp: ob.type === 'SWEEP_LASER' ? ob.amp : 0,
+      omega: ob.type === 'SWEEP_LASER' ? ob.omega : 0,
+      len: ob.type === 'SWEEP_LASER' ? ob.len : 0,
+      side: ('side' in ob ? ob.side : 0),
       hx: ob.w * 0.5 + 1.15,
       hy: ob.h * 0.5 + 0.8,
     });
   }
 
-  const bolts = [];
-  const seekers = [];
+  const bolts: SnapBolt[] = [];
+  const seekers: SnapSeeker[] = [];
   // Predict imminent bolts from charging TURRETs (human-equivalent reading of the [=!> flash)
   const boltSpeedMag = 17.0 + Math.min(6.0, (sim.distance / 10500) * 6.0);
   for (let i = 0; i < sim.obstacles.length; i++) {
@@ -262,7 +364,15 @@ function captureWorldSnapshot(sim) {
  * future state (x, y) after `elapsed` seconds (`scrolled = speed * elapsed` rows).
  * Returns `{ hit: boolean, clearance: number }`.
  */
-function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, stepIdx = 0) {
+function checkStateAt(
+  snap: WorldSnapshot,
+  x: number,
+  y: number,
+  elapsed: number,
+  scrolled: number,
+  safetyPad: number,
+  stepIdx = 0,
+): { hit: boolean; clearance: number } {
   const tInvuln = (snap.invulnTimer - elapsed) > 0;
   const tTurbo = (snap.turboTimer - elapsed) > 0;
   const ignoreHits = tInvuln || tTurbo;
@@ -412,7 +522,14 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, stepIdx = 0) {
 /**
  * Roll forward a turtle kinematic state by `ticks` fixed steps under action (dx, dy).
  */
-function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5) {
+function rolloutSegment(
+  snap: WorldSnapshot,
+  state: RolloutState,
+  action: ActionOption,
+  ticks: number,
+  safetyPad: number,
+  preferredY = 18.5,
+): RolloutState {
   let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus } = state;
   const maxVyUp = TURTLE_MAX_VY;
   const maxVyDown = Math.max(TURTLE_MAX_VY, snap.speed * 1.1);
@@ -504,7 +621,7 @@ function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5
 /**
  * Evaluate terminal desirability of a surviving trajectory state.
  */
-function scoreTerminal(snap, st, preferredY) {
+function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number): number {
   let s = st.scoreBonus;
 
   // Reward generous worst-case clearance along the whole rollout
@@ -643,8 +760,16 @@ function scoreTerminal(snap, st, preferredY) {
 /**
  * Multi-stage receding-horizon beam search solver using ONLY legal keyboard controls.
  */
-export class SkilledSolver {
-  constructor(options = {}) {
+export class SkilledSolver implements BotController {
+  decisionStride: number;
+  safetyPad: number;
+  beamWidth: number;
+  stages: number[];
+  preferredY: number;
+  cachedInput: SimInput;
+  lastDecisionTick: number;
+
+  constructor(options: SkilledSolverOptions = {}) {
     this.decisionStride = options.decisionStride ?? 2; // 30 Hz decisions by default
     this.safetyPad = options.safetyPad ?? 0.22;        // subtle margin beyond raw hitbox
     this.beamWidth = options.beamWidth ?? 11;
@@ -654,12 +779,12 @@ export class SkilledSolver {
     this.lastDecisionTick = -999;
   }
 
-  reset() {
+  reset(): void {
     this.cachedInput = ACTIONS[0].input;
     this.lastDecisionTick = -999;
   }
 
-  decide(sim) {
+  decide(sim: TerrapinSim): SimInput {
     if (sim.state === STATES.FREE_SKY) {
       // Gentle soaring arcs across the open sky & space during autoplay spectate
       const tx = COLS / 2 + Math.sin(sim.skyTime * 0.55) * 14;
@@ -685,8 +810,8 @@ export class SkilledSolver {
     return this.cachedInput;
   }
 
-  _plan(snap, turtle, safetyPad) {
-    let beam = [{
+  _plan(snap: WorldSnapshot, turtle: TurtleState, safetyPad: number): ActionOption | null {
+    let beam: RolloutState[] = [{
       alive: true,
       x: turtle.x,
       y: turtle.y,
@@ -700,11 +825,11 @@ export class SkilledSolver {
       firstAction: null,
     }];
 
-    let bestDead = null;
+    let bestDead: RolloutState | null = null;
 
     for (let sIdx = 0; sIdx < this.stages.length; sIdx++) {
       const segTicks = this.stages[sIdx];
-      const nextAlive = [];
+      const nextAlive: RolloutState[] = [];
 
       for (let b = 0; b < beam.length; b++) {
         const st = beam[b];
@@ -730,7 +855,7 @@ export class SkilledSolver {
 
       const isFinalStage = sIdx === this.stages.length - 1;
       if (isFinalStage) {
-        nextAlive.sort((a, b) => b._rank - a._rank);
+        nextAlive.sort((a, b) => (b._rank ?? 0) - (a._rank ?? 0));
         return nextAlive[0].firstAction;
       }
 
@@ -741,8 +866,8 @@ export class SkilledSolver {
       }
 
       // Intermediate stage: ENVELOPE-PRESERVING spatial diversity pruning!
-      const pruned = [];
-      const addUnique = (cand, minDx = 1.1, minDy = 1.4) => {
+      const pruned: RolloutState[] = [];
+      const addUnique = (cand: RolloutState | null, minDx = 1.1, minDy = 1.4): void => {
         if (!cand || pruned.length >= this.beamWidth) return;
         for (let j = 0; j < pruned.length; j++) {
           const p = pruned[j];
@@ -766,7 +891,7 @@ export class SkilledSolver {
       addUnique(maxYSt, 0.4, 0.4);
 
       // 2. Fill remaining beam slots by highest clearance + score
-      nextAlive.sort((a, b) => (b.minClear * 12 + b._rank * 0.35) - (a.minClear * 12 + a._rank * 0.35));
+      nextAlive.sort((a, b) => (b.minClear * 12 + (b._rank ?? 0) * 0.35) - (a.minClear * 12 + (a._rank ?? 0) * 0.35));
       for (let i = 0; i < nextAlive.length && pruned.length < this.beamWidth; i++) {
         addUnique(nextAlive[i], 1.1, 1.4);
       }
@@ -785,9 +910,9 @@ export class SkilledSolver {
  * CenterBot: Follows the tunnel center / widest fork branch, ignoring obstacles.
  * MUST die early on well-balanced seeds (proves obstacles actually challenge the flight path).
  */
-export class CenterBot {
-  reset() {}
-  decide(sim) {
+export class CenterBot implements BotController {
+  reset(): void {}
+  decide(sim: TerrapinSim): SimInput {
     const t = sim.turtle;
     const row = sim.getRowAtY(t.y - 4) || sim.getRowAtY(t.y);
     if (!row) return ACTIONS[0].input;
@@ -809,9 +934,9 @@ export class CenterBot {
  * no vertical laser timing or multi-obstacle planning.
  * Should survive Zone 1 cleanly but struggle/die once speed, drones, and lasers ramp up.
  */
-export class GreedyShortBot {
-  reset() {}
-  decide(sim) {
+export class GreedyShortBot implements BotController {
+  reset(): void {}
+  decide(sim: TerrapinSim): SimInput {
     const t = sim.turtle;
     const row = sim.getRowAtY(t.y - 5) || sim.getRowAtY(t.y);
     if (!row) return ACTIONS[0].input;
@@ -857,7 +982,7 @@ export class GreedyShortBot {
 /**
  * Helper used by telemetry: would flying straight (neutral input) crash within `lookTicks`?
  */
-export function wouldStraightLineCrash(sim, lookTicks = 30) {
+export function wouldStraightLineCrash(sim: TerrapinSim, lookTicks = 30): boolean {
   const snap = captureWorldSnapshot(sim);
   const st = {
     alive: true,
@@ -879,7 +1004,7 @@ export function wouldStraightLineCrash(sim, lookTicks = 30) {
 /**
  * Measure exact instantaneous clearance (in cols) around the turtle at the current tick.
  */
-export function measureCurrentClearance(sim) {
+export function measureCurrentClearance(sim: TerrapinSim): number {
   const snap = captureWorldSnapshot(sim);
   const res = checkStateAt(snap, sim.turtle.x, sim.turtle.y, 0, 0, 0);
   return res.clearance;

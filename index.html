@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#08090b" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Terrapin Tunnel" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+<title>Terrapin Tunnel — ASCII CRT Arcade Flyer</title>
+<meta name="description" content="Pilot an ASCII flying turtle up 9 subterranean biomes, dodging turrets, sweeping lasers, and heat-seeking missiles to breach the Big Sky. Free arcade." />
+<meta name="robots" content="index, follow" />
+<link rel="canonical" href="https://turtle-tunnel.pages.dev/" />
+
+<!-- Favicons & Web App Manifest -->
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+<link rel="manifest" href="/site.webmanifest" />
+
+<!-- Open Graph -->
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Terrapin Tunnel" />
+<meta property="og:title" content="Terrapin Tunnel — ASCII CRT Arcade Flyer" />
+<meta property="og:description" content="Pilot an ASCII flying turtle up 9 subterranean biomes—dodging wall turrets, sweeping lasers, and heat-seeking missiles—to breach the Big Sky." />
+<meta property="og:url" content="https://turtle-tunnel.pages.dev/" />
+<meta property="og:image" content="https://turtle-tunnel.pages.dev/og-card.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Terrapin Tunnel ASCII CRT arcade cabinet showing a flying turtle weaving past a sweeping laser beam and glowing copper cavern walls." />
+
+<!-- Twitter / X Card -->
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Terrapin Tunnel — ASCII CRT Arcade Flyer" />
+<meta name="twitter:description" content="Pilot an ASCII flying turtle up 9 subterranean biomes to breach the Big Sky. Free browser arcade with keyboard and 1:1 touch controls." />
+<meta name="twitter:image" content="https://turtle-tunnel.pages.dev/og-card.png" />
+<meta name="twitter:image:alt" content="Terrapin Tunnel ASCII CRT arcade cabinet showing live gameplay in Sunken Clockwork." />
+
+<!-- Structured Data (schema.org/VideoGame) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "Terrapin Tunnel",
+  "description": "Zero-dependency ASCII CRT arcade flyer. Pilot a flying turtle upward through 9 subterranean biomes—dodging patrol drones, wall turrets, sweeping lasers, and heat-seeking missiles you can bait into walls or hazards—to reach the 10,500m Big Sky summit.",
+  "url": "https://turtle-tunnel.pages.dev/",
+  "image": "https://turtle-tunnel.pages.dev/og-card.png",
+  "genre": ["Arcade", "Action", "Shoot 'em up"],
+  "gamePlatform": ["Web Browser", "Desktop", "Mobile"],
+  "applicationCategory": "Game",
+  "operatingSystem": "Any",
+  "playMode": "SinglePlayer",
+  "isAccessibleForFree": true,
+  "inLanguage": "en",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD",
+    "availability": "https://schema.org/InStock"
+  }
+}
+</script>
+</head>
+<body>
+<main class="cabinet-wrap" id="cabinetWrap" data-layout="desktop">
+  <div class="crt-housing" id="crtHousing">
+    <header class="crt-top-bar" id="crtTopBar">
+      <div class="brand-plate">
+        <span class="brand-badge">TT-84</span>
+        <h1 class="brand-title">TERRAPIN TUNNEL</h1>
+      </div>
+      <div class="power-cluster">
+        <span id="seedLabel">SEED: TERRAPIN-07</span>
+        <span class="power-led" id="powerLed" aria-hidden="true"></span>
+      </div>
+      <div class="mobile-quick-bar" id="mobileQuickBar">
+        <button class="quick-btn" id="btnQuickPause" type="button" aria-label="Pause or resume game" aria-pressed="false">||</button>
+        <button class="quick-btn" id="btnSettings" type="button" aria-label="Open system settings" aria-haspopup="dialog" aria-expanded="false">SYS</button>
+      </div>
+    </header>
+
+    <div class="crt-well" id="crtWell">
+      <div class="crt-screen power-on" id="crtScreen">
+        <canvas id="gameCanvas" role="img" aria-label="Terrapin Tunnel ASCII CRT arcade game">
+          <p>Terrapin Tunnel is a free browser ASCII CRT arcade flyer. Pilot a flying turtle upward through 9 subterranean biomes to reach the 10,500m Big Sky summit.</p>
+          <dl>
+            <dt>Controls</dt>
+            <dd>Steer with WASD, Arrow keys, or direct 1:1 relative touch steering. Press Space to start, P to pause, N to cycle seeds, C to switch CRT phosphor palettes, and M to toggle audio.</dd>
+            <dt>Biomes</dt>
+            <dd>Moss Grotto, Crystal Aquifer, Ancient Ruins, Sunken Clockwork, Magma Chimney, Glacial Rift, Bioluminescent Abyss, Astral Void, and the Solar Corona breach into Free Sky and Deep Space.</dd>
+            <dt>Challenges</dt>
+            <dd>Stalactites, boulders, patrol drones, pulsing laser gates, wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or hazards for chain kills.</dd>
+          </dl>
+        </canvas>
+        <div class="crt-roll" aria-hidden="true"></div>
+        <div class="crt-overlay" aria-hidden="true"></div>
+      </div>
+    </div>
+
+    <div class="touch-deck" id="touchDeck" aria-label="Touch steering pad">
+      <div class="touch-deck-hint" id="touchDeckHint">SLIDE THUMB ANYWHERE &bull; 1:1 STEER</div>
+      <div class="touch-deck-anchor" id="touchDeckAnchor" aria-hidden="true"></div>
+      <div class="touch-deck-puck" id="touchDeckPuck" aria-hidden="true"></div>
+    </div>
+
+    <div class="crt-controls" id="crtControls" role="toolbar" aria-label="Arcade cabinet controls">
+      <div class="hw-group">
+        <button class="hw-btn" id="btnSeed" type="button" title="Cycle Seed (N)">
+          <span class="dot" aria-hidden="true"></span>SEED: 07
+        </button>
+        <button class="hw-btn off" id="btnAuto" type="button" aria-pressed="false" title="Toggle Autopilot (B)">
+          <span class="dot" aria-hidden="true"></span>AI: OFF
+        </button>
+        <button class="hw-btn" id="btnPhosphor" type="button" title="Cycle CRT Phosphor Palette (C)">
+          <span class="dot" aria-hidden="true"></span>CRT: RGB
+        </button>
+        <button class="hw-btn" id="btnSfx" type="button" aria-pressed="true" title="Toggle Arcade Audio (M)">
+          <span class="dot" aria-hidden="true"></span>SFX: ON
+        </button>
+        <button class="hw-btn" id="btnScan" type="button" aria-pressed="true" title="Toggle CRT Scanlines &amp; Glow (V)">
+          <span class="dot" aria-hidden="true"></span>SCAN: ON
+        </button>
+        <button class="hw-btn" id="btnPause" type="button" aria-pressed="false" title="Pause / Resume (P)">
+          <span class="dot" aria-hidden="true"></span>PAUSE
+        </button>
+        <button class="hw-btn hidden-cap" id="btnTouchMode" type="button" title="Toggle Relative or Offset-Follow Touch Steering">
+          <span class="dot" aria-hidden="true"></span>STEER: REL
+        </button>
+        <button class="hw-btn hidden-cap" id="btnSens" type="button" title="Cycle Touch Sensitivity">
+          <span class="dot" aria-hidden="true"></span>SENS: 1.0x
+        </button>
+        <button class="hw-btn hidden-cap" id="btnFullscreen" type="button" title="Toggle Fullscreen (F)">
+          <span class="dot" aria-hidden="true"></span>FULL
+        </button>
+      </div>
+      <div class="hw-hint">WASD / 1:1 TOUCH &bull; SPACE START</div>
+      <div class="rail-zone-hint" aria-hidden="true">THUMB<br/>STEER<br/>ZONE</div>
+    </div>
+  </div>
+</main>
+
+<noscript>
+  <div class="noscript-fallback">
+    <div class="noscript-box">
+      <h2>TERRAPIN TUNNEL</h2>
+      <p>JavaScript is required to run the ASCII CRT arcade engine. Enable JavaScript to pilot the flying turtle through 9 subterranean biomes to the 10,500m Big Sky summit.</p>
+    </div>
+  </div>
+</noscript>
+
+<div class="settings-overlay" id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="settings-sheet">
+    <div class="ascii-rule" aria-hidden="true">+==============================+</div>
+    <div class="settings-header">
+      <span class="settings-title" id="settingsTitle">== TT-84 SYSTEM MENU ==</span>
+      <span class="power-led" aria-hidden="true"></span>
+    </div>
+    <div class="settings-grid">
+      <button class="sheet-btn" id="btnMobSeed" type="button"><span class="dot" aria-hidden="true"></span>SEED: 07</button>
+      <button class="sheet-btn off" id="btnMobAuto" type="button" aria-pressed="false"><span class="dot" aria-hidden="true"></span>AI: OFF</button>
+      <button class="sheet-btn" id="btnMobPhosphor" type="button"><span class="dot" aria-hidden="true"></span>CRT: RGB</button>
+      <button class="sheet-btn" id="btnMobSfx" type="button" aria-pressed="true"><span class="dot" aria-hidden="true"></span>SFX: ON</button>
+      <button class="sheet-btn" id="btnMobScan" type="button" aria-pressed="true"><span class="dot" aria-hidden="true"></span>SCAN: ON</button>
+      <button class="sheet-btn" id="btnMobTouchMode" type="button"><span class="dot" aria-hidden="true"></span>STEER: REL</button>
+      <button class="sheet-btn" id="btnMobSens" type="button"><span class="dot" aria-hidden="true"></span>SENS: 1.0x</button>
+      <button class="sheet-btn" id="btnMobGuide" type="button" aria-pressed="true"><span class="dot" aria-hidden="true"></span>GUIDE: ON</button>
+      <button class="sheet-btn hidden-cap" id="btnMobFullscreen" type="button"><span class="dot" aria-hidden="true"></span>FULLSCREEN</button>
+      <button class="sheet-btn primary" id="btnMobClose" type="button">[ RESUME FLIGHT ]</button>
+    </div>
+    <div class="ascii-rule" aria-hidden="true">+==============================+</div>
+  </div>
+</div>
+
+<div class="initials-overlay" id="initialsOverlay" role="dialog" aria-modal="true" aria-labelledby="initialsTitle">
+  <div class="initials-box">
+    <div class="ascii-rule" aria-hidden="true">+==========================+</div>
+    <div class="initials-title" id="initialsTitle">*** NEW HIGH SCORE ***</div>
+    <input
+      id="initialsInput"
+      class="initials-input"
+      type="text"
+      inputmode="text"
+      enterkeyhint="done"
+      autocapitalize="characters"
+      maxlength="3"
+      autocomplete="off"
+      spellcheck="false"
+      value="AAA"
+      aria-label="Enter 3-letter arcade initials"
+    />
+    <div class="initials-sub">ENTER 3 INITIALS &amp; PRESS RETURN</div>
+    <button id="initialsSave" class="initials-save" type="button">[ SAVE SCORE ]</button>
+    <div class="ascii-rule" aria-hidden="true">+==========================+</div>
+  </div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

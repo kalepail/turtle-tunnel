@@ -11,6 +11,9 @@ wrangler.toml
 .env.*
 !.env.example
 
+# Build output
+dist/
+
 # Dependencies & logs
 node_modules/
 *.log
