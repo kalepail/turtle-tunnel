@@ -2588,8 +2588,8 @@ import { SkilledSolver } from './solver.js';
         pendingTouchDy = 0;
       }
 
-      pendingTouchDx = Math.max(-6.0, Math.min(6.0, pendingTouchDx + dxGrid));
-      pendingTouchDy = Math.max(-4.5, Math.min(4.5, pendingTouchDy + dyGrid));
+      pendingTouchDx = Math.max(-2.6, Math.min(2.6, pendingTouchDx + dxGrid));
+      pendingTouchDy = Math.max(-2.0, Math.min(2.0, pendingTouchDy + dyGrid));
 
       pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
       pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
@@ -3296,11 +3296,9 @@ import { SkilledSolver } from './solver.js';
       }
     }
 
-    // 5. Flying ASCII Turtle
-    // When pointer-driven, present the latest collision-checked pose (zero 1-tick interpolation lag).
-    // On keyboard/attract, interpolate smoothly with the world.
+    // 5. Flying ASCII Turtle (unified smooth interpolation across keyboard, mouse, and touch)
     if (sim.state !== STATES.CRASHING && sim.state !== STATES.GAMEOVER) {
-      const turtleAlpha = (pointerActive || t.pointerDriven) ? 1 : interpA;
+      const turtleAlpha = interpA;
       const tx = prevTurtleX + (t.x - prevTurtleX) * turtleAlpha;
       const ty = PLAY_TOP + prevTurtleY + (t.y - prevTurtleY) * turtleAlpha;
       const renderBank = prevTurtleBank + (t.bank - prevTurtleBank) * turtleAlpha;

@@ -27,11 +27,37 @@ export const SHELL_HALF = 1.55;
 export const TURTLE_ACCEL = 135;
 export const TURTLE_MAX_VX = 28;
 export const TURTLE_MAX_VY = 18;
-// Direct-step pointer/touch speed ceilings (cols/s, rows/s):
-// Fast enough to match brisk cross-cavern thumb flicks 1:1 with zero rubber-band tail;
-// continuous multi-substep collision checks prevent tunneling on fast pointer steps.
-export const POINTER_MAX_VX = 280;
-export const POINTER_MAX_VY = 180;
+// Fair cross-device parity: pointer/mouse/touch share the exact same velocity
+// and acceleration envelope as keyboard inputs (no instant teleportation).
+export const POINTER_MAX_VX = TURTLE_MAX_VX;
+export const POINTER_MAX_VY = TURTLE_MAX_VY;
+
+// Kinematical target-pursuit clamped strictly to the exact one-tick reachable velocity
+// interval of legal keyboard inputs ({hold -, release/damp, hold +}).
+function steerAxisTowardTarget(currVel, dist, maxNegV, maxPosV, accelNeg, accelPos, dampBase, dt) {
+  const dampFactor = Math.pow(dampBase, dt);
+  const vMinus = Math.max(-maxNegV, currVel - accelNeg * dt);
+  const vPlus = Math.min(maxPosV, currVel + accelPos * dt);
+  const vZero = currVel * dampFactor;
+  const minReachable = Math.min(vMinus, vZero);
+  const maxReachable = Math.max(vPlus, vZero);
+
+  if (Math.abs(dist) < 0.001) {
+    return Math.abs(vZero) < 0.25 ? 0 : vZero;
+  }
+
+  const absDist = Math.abs(dist);
+  const maxSpeed = dist > 0 ? maxPosV : maxNegV;
+  const slickScale = dampBase > 0.005 ? 0.65 : 1.0;
+  const brakeA = (dist > 0 ? accelNeg : accelPos) * slickScale;
+  const halfStep = brakeA * dt * 0.5;
+  const stoppingV = Math.sqrt(2 * brakeA * absDist + halfStep * halfStep) - halfStep;
+  const desiredV = Math.sign(dist) * Math.min(maxSpeed, absDist / dt, Math.max(0, stoppingV));
+
+  let next = Math.max(minReachable, Math.min(maxReachable, desiredV));
+  if (Math.abs(next) < 0.15 && Math.abs(desiredV) < 0.15) return 0;
+  return next;
+}
 export const TURTLE_MIN_X = 2.5;
 export const TURTLE_MAX_X = COLS - 3.5;
 export const TURTLE_MIN_Y = 1.6;
@@ -1128,37 +1154,33 @@ export class TerrapinSim {
         this.tunnelRows.unshift(this.makeTunnelRow(this.generatedRows++, false));
       }
 
-      // Free-flight steering across the full open sky (keyboard or direct-step touch)
+      // Free-flight steering across the full open sky (shared kinematic limits for keyboard & pointer)
       const inp = input || {};
+      const skyMaxVx = TURTLE_MAX_VX * 0.85;
+      const skyMaxVy = TURTLE_MAX_VY * 0.85;
+      const skyAccelX = TURTLE_ACCEL * 0.85;
+      const skyAccelY = TURTLE_ACCEL * 0.75;
       if (inp.pointerActive) {
-        const maxStepX = POINTER_MAX_VX * dt;
-        const maxStepY = POINTER_MAX_VY * dt;
-        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
-        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
-        t.vx = stepX / dt;
-        t.vy = stepY / dt;
+        t.vx = steerAxisTowardTarget(t.vx, inp.pointerTargetX - t.x, skyMaxVx, skyMaxVx, skyAccelX, skyAccelX, 0.015, dt);
+        t.vy = steerAxisTowardTarget(t.vy, inp.pointerTargetY - t.y, skyMaxVy, skyMaxVy, skyAccelY, skyAccelY, 0.015, dt);
         t.pointerDriven = true;
       } else {
-        if (t.pointerDriven) {
-          t.vx = 0;
-          t.vy = 0;
-          t.pointerDriven = false;
-        }
+        t.pointerDriven = false;
         let ax = 0;
         let ay = 0;
-        if (inp.left) ax -= TURTLE_ACCEL * 0.85;
-        if (inp.right) ax += TURTLE_ACCEL * 0.85;
-        if (inp.up) ay -= TURTLE_ACCEL * 0.75;
-        if (inp.down) ay += TURTLE_ACCEL * 0.75;
+        if (inp.left) ax -= skyAccelX;
+        if (inp.right) ax += skyAccelX;
+        if (inp.up) ay -= skyAccelY;
+        if (inp.down) ay += skyAccelY;
 
         if (ax !== 0) {
-          t.vx = Math.max(-TURTLE_MAX_VX * 0.85, Math.min(TURTLE_MAX_VX * 0.85, t.vx + ax * dt));
+          t.vx = Math.max(-skyMaxVx, Math.min(skyMaxVx, t.vx + ax * dt));
         } else {
           t.vx *= Math.pow(0.015, dt);
           if (Math.abs(t.vx) < 0.2) t.vx = 0;
         }
         if (ay !== 0) {
-          t.vy = Math.max(-TURTLE_MAX_VY * 0.85, Math.min(TURTLE_MAX_VY * 0.85, t.vy + ay * dt));
+          t.vy = Math.max(-skyMaxVy, Math.min(skyMaxVy, t.vy + ay * dt));
         } else {
           t.vy *= Math.pow(0.015, dt);
           if (Math.abs(t.vy) < 0.2) t.vy = 0;
@@ -1323,29 +1345,31 @@ export class TerrapinSim {
       // Glacial Rift (Zone 6, idx 5) has subtle slick cryo-drift when releasing lateral keys
       const dampXBase = this.zoneIdx === 5 ? 0.015 : 0.0005;
 
+      const accelUp = TURTLE_ACCEL * 0.85;
+
       if (inp.pointerActive) {
-        // Direct-step 1:1 tracking (Phoenix 2 / DoDonPachi model):
-        // Zero acceleration ramp and zero stopping overshoot; continuous multi-substep
-        // collision sweeps below prevent tunneling through walls, lasers, or hazards.
-        const maxStepX = POINTER_MAX_VX * dt;
-        const maxStepY = POINTER_MAX_VY * dt;
-        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
-        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
-        t.vx = stepX / dt;
-        t.vy = stepY / dt;
+        // Kinematically fair pointer/touch pursuit: obeys the exact same speed,
+        // acceleration, passive damping, and Glacial Rift drift limits as keyboard.
+        t.vx = steerAxisTowardTarget(
+          t.vx, inp.pointerTargetX - t.x,
+          TURTLE_MAX_VX, TURTLE_MAX_VX,
+          TURTLE_ACCEL, TURTLE_ACCEL,
+          dampXBase, dt
+        );
+        t.vy = steerAxisTowardTarget(
+          t.vy, inp.pointerTargetY - t.y,
+          maxVyUp, maxVyDown,
+          accelUp, accelDown,
+          0.001, dt
+        );
         t.pointerDriven = true;
       } else {
-        if (t.pointerDriven) {
-          // Stop cleanly on finger release instead of coasting into a wall
-          t.vx = 0;
-          t.vy = 0;
-          t.pointerDriven = false;
-        }
+        t.pointerDriven = false;
         let ax = 0;
         let ay = 0;
         if (inp.left) ax -= TURTLE_ACCEL;
         if (inp.right) ax += TURTLE_ACCEL;
-        if (inp.up) ay -= TURTLE_ACCEL * 0.85;
+        if (inp.up) ay -= accelUp;
         if (inp.down) ay += accelDown;
 
         if (ax !== 0) {
@@ -1364,13 +1388,10 @@ export class TerrapinSim {
       }
 
       if (curFx !== 0) {
-        const curCapX = t.pointerDriven ? POINTER_MAX_VX : TURTLE_MAX_VX;
-        t.vx = Math.max(-curCapX, Math.min(curCapX, t.vx + curFx * dt));
+        t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + curFx * dt));
       }
       if (curFy !== 0) {
-        const curCapUp = t.pointerDriven ? POINTER_MAX_VY : maxVyUp;
-        const curCapDown = t.pointerDriven ? POINTER_MAX_VY : maxVyDown;
-        t.vy = Math.max(-curCapUp, Math.min(curCapDown, t.vy + curFy * dt));
+        t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + curFy * dt));
       }
 
       t._sweepPrevX = t.x;
