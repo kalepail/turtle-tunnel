@@ -933,7 +933,7 @@
     </div>
 
     <div class="touch-deck" id="touchDeck" aria-label="Relative Touch Steering Pad">
-      <div class="touch-deck-hint" id="touchDeckHint">SLIDE THUMB ANYWHERE &bull; ZERO-JUMP STEER</div>
+      <div class="touch-deck-hint" id="touchDeckHint">SLIDE THUMB ANYWHERE &bull; 1:1 STEER</div>
       <div class="touch-deck-anchor" id="touchDeckAnchor"></div>
       <div class="touch-deck-puck" id="touchDeckPuck"></div>
     </div>
@@ -958,14 +958,17 @@
         <button class="hw-btn" id="btnPause" type="button" title="Pause / Resume (P)">
           <span class="dot"></span>PAUSE
         </button>
+        <button class="hw-btn hidden-cap" id="btnTouchMode" type="button" title="Toggle Relative vs Offset-Follow Touch Steering">
+          <span class="dot"></span>STEER: REL
+        </button>
         <button class="hw-btn hidden-cap" id="btnSens" type="button" title="Cycle Touch Sensitivity">
-          <span class="dot"></span>SENS: 1.25x
+          <span class="dot"></span>SENS: 1.0x
         </button>
         <button class="hw-btn hidden-cap" id="btnFullscreen" type="button" title="Toggle Fullscreen (F)">
           <span class="dot"></span>FULL
         </button>
       </div>
-      <div class="hw-hint">WASD / RELATIVE TOUCH &bull; SPACE START</div>
+      <div class="hw-hint">WASD / 1:1 TOUCH &bull; SPACE START</div>
       <div class="rail-zone-hint">THUMB<br/>STEER<br/>ZONE</div>
     </div>
   </div>
@@ -984,7 +987,8 @@
       <button class="sheet-btn" id="btnMobPhosphor" type="button"><span class="dot"></span>CRT: RGB</button>
       <button class="sheet-btn" id="btnMobSfx" type="button"><span class="dot"></span>SFX: ON</button>
       <button class="sheet-btn" id="btnMobScan" type="button"><span class="dot"></span>SCAN: ON</button>
-      <button class="sheet-btn" id="btnMobSens" type="button"><span class="dot"></span>SENS: 1.25x</button>
+      <button class="sheet-btn" id="btnMobTouchMode" type="button"><span class="dot"></span>STEER: REL</button>
+      <button class="sheet-btn" id="btnMobSens" type="button"><span class="dot"></span>SENS: 1.0x</button>
       <button class="sheet-btn" id="btnMobGuide" type="button"><span class="dot"></span>GUIDE: ON</button>
       <button class="sheet-btn hidden-cap" id="btnMobFullscreen" type="button"><span class="dot"></span>FULLSCREEN</button>
       <button class="sheet-btn primary" id="btnMobClose" type="button">[ RESUME FLIGHT ]</button>
@@ -1060,11 +1064,13 @@ import { SkilledSolver } from './solver.js';
   const btnSfx = document.getElementById('btnSfx');
   const btnScan = document.getElementById('btnScan');
   const btnPause = document.getElementById('btnPause');
+  const btnTouchMode = document.getElementById('btnTouchMode');
   const btnSens = document.getElementById('btnSens');
   const btnFullscreen = document.getElementById('btnFullscreen');
   const btnQuickPause = document.getElementById('btnQuickPause');
   const btnSettings = document.getElementById('btnSettings');
   const touchDeck = document.getElementById('touchDeck');
+  const touchDeckHint = document.getElementById('touchDeckHint');
   const touchDeckAnchor = document.getElementById('touchDeckAnchor');
   const touchDeckPuck = document.getElementById('touchDeckPuck');
   const settingsOverlay = document.getElementById('settingsOverlay');
@@ -1073,6 +1079,7 @@ import { SkilledSolver } from './solver.js';
   const btnMobPhosphor = document.getElementById('btnMobPhosphor');
   const btnMobSfx = document.getElementById('btnMobSfx');
   const btnMobScan = document.getElementById('btnMobScan');
+  const btnMobTouchMode = document.getElementById('btnMobTouchMode');
   const btnMobSens = document.getElementById('btnMobSens');
   const btnMobGuide = document.getElementById('btnMobGuide');
   const btnMobFullscreen = document.getElementById('btnMobFullscreen');
@@ -1094,20 +1101,26 @@ import { SkilledSolver } from './solver.js';
   let chromeReady = false;
   let touchDeckVisible = false;
   let canvasRect = null;
+  let touchDeckRect = null;
   let crtEffectsOn = true;
 
   // Touch & UX preferences persisted locally
-  const TOUCH_SENS_PRESETS = [1.0, 1.25, 1.5, 1.75];
-  let touchSensIdx = 1; // default 1.25x for effortless single-thumb cavern sweep
+  const TOUCH_SENS_PRESETS = [0.85, 1.0, 1.15, 1.3, 1.5];
+  let touchSensIdx = 1; // default 1.0x true spatial 1:1 lock (zero gain distortion)
+  let touchMode = 'relative'; // 'relative' (Phoenix 2 / DoDonPachi 1:1 drag) | 'offset' (Sky Force offset-follow)
   let touchGuideOn = true;
   let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
   try {
-    const rawSens = localStorage.getItem('terrapin_touch_sens_idx');
+    const rawSens = localStorage.getItem('terrapin_touch_sens_v3');
     if (rawSens !== null) {
       const savedSens = Number(rawSens);
       if (Number.isInteger(savedSens) && savedSens >= 0 && savedSens < TOUCH_SENS_PRESETS.length) {
         touchSensIdx = savedSens;
       }
+    }
+    const savedMode = localStorage.getItem('terrapin_touch_mode');
+    if (savedMode === 'relative' || savedMode === 'offset') {
+      touchMode = savedMode;
     }
     const savedGuide = localStorage.getItem('terrapin_touch_guide');
     if (savedGuide === '0') touchGuideOn = false;
@@ -1122,6 +1135,7 @@ import { SkilledSolver } from './solver.js';
     btnMobFullscreen.classList.remove('hidden-cap');
   }
   if (hasSeenTouch) {
+    btnTouchMode.classList.remove('hidden-cap');
     btnSens.classList.remove('hidden-cap');
   }
 
@@ -1289,13 +1303,28 @@ import { SkilledSolver } from './solver.js';
   }
 
   function updateTouchPrefsChrome() {
+    const isOffset = touchMode === 'offset';
+    const modeHtml = `<span class="dot"></span>STEER: ${isOffset ? 'OFFSET' : 'REL'}`;
+    btnTouchMode.innerHTML = modeHtml;
+    btnMobTouchMode.innerHTML = modeHtml;
     const sensVal = TOUCH_SENS_PRESETS[touchSensIdx];
-    const sensHtml = `<span class="dot"></span>SENS: ${sensVal}x`;
+    const sensText = isOffset ? 'SENS: 1:1' : `SENS: ${sensVal.toFixed(sensVal % 1 === 0 ? 1 : 2)}x`;
+    const sensHtml = `<span class="dot"></span>${sensText}`;
     btnSens.innerHTML = sensHtml;
     btnMobSens.innerHTML = sensHtml;
+    btnSens.classList.toggle('off', isOffset);
+    btnMobSens.classList.toggle('off', isOffset);
     btnMobGuide.innerHTML = `<span class="dot"></span>GUIDE: ${touchGuideOn ? 'ON' : 'OFF'}`;
     btnMobGuide.classList.toggle('off', !touchGuideOn);
-    if (hasSeenTouch) btnSens.classList.remove('hidden-cap');
+    if (touchDeckHint) {
+      touchDeckHint.innerHTML = isOffset
+        ? 'DECK: 1:1 STEER &bull; CANVAS: OFFSET FOLLOW'
+        : 'SLIDE THUMB ANYWHERE &bull; 1:1 STEER';
+    }
+    if (hasSeenTouch) {
+      btnTouchMode.classList.remove('hidden-cap');
+      btnSens.classList.remove('hidden-cap');
+    }
   }
 
   function getViewportSize() {
@@ -1364,17 +1393,11 @@ import { SkilledSolver } from './solver.js';
       const remainingH = availH - fullWidthCanvasH;
 
       if (remainingH >= 64) {
-        // Plenty of vertical headroom on tall modern phones -> show dedicated thumb deck below!
+        // Tall modern phone: natural leftover space below full-width CRT becomes an unobstructed
+        // thumb rest without shrinking the playable CRT canvas by a single pixel.
         touchDeckVisible = true;
-        const deckReserve = Math.min(210, Math.max(68, remainingH - 6));
-        availH = Math.max(180, availH - deckReserve);
-      } else if (availH >= 470 && fullWidthCanvasH > availH - 58) {
-        // Medium portrait phone (e.g. iPhone SE 375x667) -> give comfortable thumb deck if glyphs stay crisp
-        const deckReserve = 66;
-        if ((availH - deckReserve) / ROWS >= 9.5) {
-          touchDeckVisible = true;
-          availH -= deckReserve;
-        }
+        const deckReserve = Math.min(220, Math.max(64, remainingH - 6));
+        availH = Math.max(fullWidthCanvasH, availH - deckReserve);
       }
       touchDeck.classList.toggle('visible', touchDeckVisible);
     } else if (layoutMode === 'landscape') {
@@ -1488,6 +1511,7 @@ import { SkilledSolver } from './solver.js';
     }
 
     canvasRect = canvas.getBoundingClientRect();
+    touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
     if (chromeReady) updateSeedChrome();
   }
 
@@ -1704,8 +1728,10 @@ import { SkilledSolver } from './solver.js';
   // =========================================================================
   const urlParams = new URLSearchParams(window.location.search);
   let verifiedSeeds = [
-    'TERRAPIN-07', 'TERRAPIN-08', 'TERRAPIN-09',
-    'TERRAPIN-11', 'TERRAPIN-19', 'TERRAPIN-22',
+    'TERRAPIN-07', 'TERRAPIN-08', 'TERRAPIN-09', 'TERRAPIN-11',
+    'TERRAPIN-19', 'TERRAPIN-22', 'TERRAPIN-34', 'TERRAPIN-37',
+    'TERRAPIN-45', 'TERRAPIN-46', 'TERRAPIN-47', 'TERRAPIN-53',
+    'TERRAPIN-54', 'TERRAPIN-60',
   ];
   let seedIdx = 0;
   let activeSeed = urlParams.get('seed')
@@ -1965,6 +1991,14 @@ import { SkilledSolver } from './solver.js';
     activeSeed = normalizeSeedLabel(seedOverride);
     sim.reset(targetState, activeSeed);
     solver.reset();
+    pendingTouchDx = 0;
+    pendingTouchDy = 0;
+    pendingReleaseFlush = false;
+    offsetArmed = false;
+    offsetEaseX = 0;
+    offsetEaseY = 0;
+    visualBankDir = 0;
+    syncRenderSnapshot();
     shakeTimer = 0;
     flashTimer = 0;
     bannerTimer = 0;
@@ -2127,39 +2161,113 @@ import { SkilledSolver } from './solver.js';
   }
 
   // =========================================================================
-  // INPUT STATE — KEYBOARD + RELATIVE MULTI-TOUCH RELAY STEERING
+  // INPUT STATE — KEYBOARD + RAW 1:1 DIRECT-STEP TOUCH STEERING
   // =========================================================================
   const keys = { left: false, right: false, up: false, down: false };
 
-  // Relative touch/pointer steering:
-  // Touching down ANYWHERE (canvas, thumb deck, or side rail) ZEROS the finger offset
-  // against the turtle's current position so the ship NEVER leaps to your thumb!
-  // Multi-touch relay: planting a second thumb and lifting the first transfers steering
-  // seamlessly with zero jump and zero accidental palm-tap hijacks.
+  // Unified full-surface touch/pointer steering:
+  // - 'relative' (default, Phoenix 2 / DoDonPachi model): touch down anywhere with zero jump,
+  //   driving the turtle with raw 1:1 incremental grid deltas (zero filter lag, zero short-stop
+  //   on 2px micro-dodges, instant direction reversal, zero wall-edge deadzone).
+  // - 'offset' (optional, Sky Force model): when touching on the canvas, the turtle smoothly
+  //   tracks directly above the fingertip (with bottom-edge lift taper and safe touchdown ease
+  //   so tapping to start never dashes into a wall); touching the bottom thumb deck or side
+  //   rails automatically uses 1:1 relative drag so full vertical range always works.
+  // Multi-touch relay: planting a second thumb and lifting the first transfers steering cleanly.
   const activePointers = new Map();
   let activePointerId = null;
   let pointerActive = false;
+  let pendingReleaseFlush = false;
   let lastPointerType = 'mouse';
-  let pointerOriginX = 0;
-  let pointerOriginY = 0;
-  let turtleOriginX = COLS / 2;
-  let turtleOriginY = PLAY_ROWS - 6.5;
+  let activeGestureMode = 'relative'; // effective mode for the current touch gesture
+  let lastRawClientX = 0;
+  let lastRawClientY = 0;
+  let pendingTouchDx = 0;
+  let pendingTouchDy = 0;
   let pointerTargetX = COLS / 2;
   let pointerTargetY = PLAY_ROWS - 6.5;
   let pointerGain = 1.0;
 
-  // Visual touch feedback state (purely cosmetic, never touches sim RNG)
+  // Offset-follow safety & smooth arrival state
+  let offsetArmed = false;
+  let offsetEaseX = 0;
+  let offsetEaseY = 0;
+  let offsetDownClientX = 0;
+  let offsetDownClientY = 0;
+
+  // Visual touch feedback state (purely cosmetic, flushed once per rAF in render())
   let touchAnchorClientX = 0;
   let touchAnchorClientY = 0;
   let touchCurrClientX = 0;
   let touchCurrClientY = 0;
   let touchVisualAlpha = 0;
+  let deckPuckShouldShow = false;
+  let deckPuckLastActive = false;
+  let deckPuckLastKey = '';
+  let pointerMoveEventCount = 0;
+
+  // Fixed-timestep world interpolation snapshots (zero per-tick GC allocation)
+  let prevTurtleX = COLS / 2;
+  let prevTurtleY = PLAY_ROWS - 6.5;
+  let prevTurtleBank = 0;
+  let prevTotalScroll = 0;
+  let lastRenderAlpha = 1;
+  let visualBankDir = 0;
+  const prevEntityPos = new WeakMap();
+
+  function recordEntityPrev(obj, x, y, phase = 0) {
+    let rec = prevEntityPos.get(obj);
+    if (rec) {
+      rec.x = x;
+      rec.y = y;
+      rec.phase = phase;
+    } else {
+      prevEntityPos.set(obj, { x, y, phase });
+    }
+  }
+
+  function syncRenderSnapshot() {
+    prevTurtleX = sim.turtle.x;
+    prevTurtleY = sim.turtle.y;
+    prevTurtleBank = sim.turtle.bank;
+    prevTotalScroll = sim.generatedRows + sim.scrollRowAccum;
+    for (let i = 0; i < sim.collectibles.length; i++) {
+      const c = sim.collectibles[i];
+      recordEntityPrev(c, c.x, c.y);
+    }
+    for (let i = 0; i < sim.obstacles.length; i++) {
+      const ob = sim.obstacles[i];
+      recordEntityPrev(ob, ob.x, ob.y, ob.phase || 0);
+    }
+    if (sim.projectiles) {
+      for (let i = 0; i < sim.projectiles.length; i++) {
+        const pr = sim.projectiles[i];
+        recordEntityPrev(pr, pr.x, pr.y);
+      }
+    }
+    if (sim.currents) {
+      for (let i = 0; i < sim.currents.length; i++) {
+        const cur = sim.currents[i];
+        recordEntityPrev(cur, 0, cur.y);
+      }
+    }
+  }
+
+  function getPlayBounds() {
+    const isSky = sim.state === STATES.FREE_SKY;
+    return {
+      minX: isSky ? TURTLE_MIN_X + 0.5 : TURTLE_MIN_X,
+      maxX: isSky ? TURTLE_MAX_X - 0.5 : TURTLE_MAX_X,
+      minY: isSky ? SKY_MIN_Y : TURTLE_MIN_Y,
+      maxY: isSky ? SKY_MAX_Y : TURTLE_MAX_Y,
+    };
+  }
 
   function getEffectivePointerGain(pointerType) {
     if (pointerType !== 'touch') return 1.0;
-    const base = TOUCH_SENS_PRESETS[touchSensIdx] || 1.25;
-    // Slightly boost on large tablet touch screens so a single thumb sweep still spans the cavern
-    const tabletBoost = (layoutMode === 'tablet' || canvasCssW >= 540) ? 1.15 : 1.0;
+    const base = TOUCH_SENS_PRESETS[touchSensIdx] || 1.0;
+    // Gentle 1.05x comfort boost only on wide tablets so default phone sensitivity is true 1.0x
+    const tabletBoost = (layoutMode === 'tablet' && canvasCssW >= 700) ? 1.05 : 1.0;
     return Number((base * tabletBoost).toFixed(3));
   }
 
@@ -2171,47 +2279,117 @@ import { SkilledSolver } from './solver.js';
     };
   }
 
-  function updateDeckPuckVisual(show) {
-    if (!touchDeckVisible || !touchGuideOn || !show || lastPointerType !== 'touch') {
-      touchDeckPuck.classList.remove('active');
-      touchDeckAnchor.classList.remove('active');
+  function isPointInsideCanvas(clientX, clientY) {
+    const rect = canvasRect && canvasRect.width > 0 ? canvasRect : canvas.getBoundingClientRect();
+    return clientX >= rect.left && clientX <= rect.right &&
+           clientY >= rect.top && clientY <= rect.bottom;
+  }
+
+  function computeOffsetTarget(clientX, clientY) {
+    const { cx, cy } = clientToGrid(clientX, clientY);
+    const { minX, maxX, minY, maxY } = getPlayBounds();
+    // Base vertical lift ~58-74px above fingertip, smoothly tapered in the bottom 25% of canvas
+    // so bottom rows remain reachable even in landscape or on compact phones without a deck.
+    const baseLiftPx = Math.max(54, Math.min(76, canvasCssH * 0.145));
+    const baseLiftRows = Math.max(3.2, Math.min(5.2, baseLiftPx / Math.max(1, cellH)));
+    const bottomFrac = Math.max(0, Math.min(1, (cy - PLAY_ROWS * 0.72) / (PLAY_ROWS * 0.28)));
+    const liftRows = baseLiftRows * (1 - bottomFrac * 0.58);
+    return {
+      tx: Math.max(minX, Math.min(maxX, cx)),
+      ty: Math.max(minY, Math.min(maxY, cy - liftRows)),
+    };
+  }
+
+  // Zero-reflow deck puck renderer: reads ONLY cached touchDeckRect, called once per rAF inside render()
+  function flushDeckPuckVisual() {
+    const show = deckPuckShouldShow && touchDeckVisible && touchGuideOn && lastPointerType === 'touch' && touchDeckRect;
+    if (!show) {
+      if (deckPuckLastActive) {
+        touchDeckPuck.classList.remove('active');
+        touchDeckAnchor.classList.remove('active');
+        deckPuckLastActive = false;
+        deckPuckLastKey = '';
+      }
       return;
     }
-    const dr = touchDeck.getBoundingClientRect();
+    const dr = touchDeckRect;
     const inDeck = touchCurrClientY >= dr.top - 10 && touchCurrClientY <= dr.bottom + 10 &&
                    touchCurrClientX >= dr.left - 10 && touchCurrClientX <= dr.right + 10;
     if (!inDeck) {
-      touchDeckPuck.classList.remove('active');
-      touchDeckAnchor.classList.remove('active');
+      if (deckPuckLastActive) {
+        touchDeckPuck.classList.remove('active');
+        touchDeckAnchor.classList.remove('active');
+        deckPuckLastActive = false;
+        deckPuckLastKey = '';
+      }
       return;
     }
     const ax = Math.max(8, Math.min(dr.width - 8, touchAnchorClientX - dr.left));
     const ay = Math.max(8, Math.min(dr.height - 8, touchAnchorClientY - dr.top));
     const px = Math.max(12, Math.min(dr.width - 12, touchCurrClientX - dr.left));
     const py = Math.max(12, Math.min(dr.height - 12, touchCurrClientY - dr.top));
-    touchDeckAnchor.style.transform = `translate3d(${ax.toFixed(1)}px, ${ay.toFixed(1)}px, 0)`;
-    touchDeckPuck.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
-    touchDeckAnchor.classList.add('active');
-    touchDeckPuck.classList.add('active');
+    const key = `${ax.toFixed(1)},${ay.toFixed(1)},${px.toFixed(1)},${py.toFixed(1)}`;
+    if (key !== deckPuckLastKey) {
+      touchDeckAnchor.style.transform = `translate3d(${ax.toFixed(1)}px, ${ay.toFixed(1)}px, 0)`;
+      touchDeckPuck.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+      deckPuckLastKey = key;
+    }
+    if (!deckPuckLastActive) {
+      touchDeckAnchor.classList.add('active');
+      touchDeckPuck.classList.add('active');
+      deckPuckLastActive = true;
+    }
   }
 
-  function anchorRelativePointer(clientX, clientY, pointerType) {
-    canvasRect = canvas.getBoundingClientRect();
-    const { cx, cy } = clientToGrid(clientX, clientY);
-    pointerOriginX = cx;
-    pointerOriginY = cy;
-    turtleOriginX = sim.turtle.x;
-    turtleOriginY = sim.turtle.y;
-    pointerTargetX = sim.turtle.x;
-    pointerTargetY = sim.turtle.y;
+  function updateDeckPuckVisual(show) {
+    deckPuckShouldShow = Boolean(show);
+  }
+
+  function anchorRelativePointer(clientX, clientY, pointerType, opts = {}) {
+    // Only measure rects on fresh discrete touchdown, never during mid-flight re-anchors
+    if (!opts.skipRectRefresh) {
+      canvasRect = canvas.getBoundingClientRect();
+      touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
+    }
     lastPointerType = pointerType || 'mouse';
     pointerGain = getEffectivePointerGain(lastPointerType);
+    pendingTouchDx = 0;
+    pendingTouchDy = 0;
+    pendingReleaseFlush = false;
+    lastRawClientX = clientX;
+    lastRawClientY = clientY;
     touchAnchorClientX = clientX;
     touchAnchorClientY = clientY;
     touchCurrClientX = clientX;
     touchCurrClientY = clientY;
+
+    // Offset follow applies ONLY when touching inside the playable canvas; touching the
+    // thumb deck or landscape rails always steers 1:1 relatively for full vertical range.
+    const wantsOffset = lastPointerType === 'touch' && touchMode === 'offset' && isPointInsideCanvas(clientX, clientY);
+    activeGestureMode = wantsOffset ? 'offset' : 'relative';
+
+    if (wantsOffset) {
+      const { tx, ty } = computeOffsetTarget(clientX, clientY);
+      offsetEaseX = sim.turtle.x - tx;
+      offsetEaseY = sim.turtle.y - ty;
+      offsetDownClientX = clientX;
+      offsetDownClientY = clientY;
+      // On start/resume taps, wait for deliberate drag (>= 4px) before pulling toward finger
+      // so edge-tapping to start never dashes the turtle into a cavern wall.
+      offsetArmed = !opts.waitForDrag;
+      pointerTargetX = sim.turtle.x;
+      pointerTargetY = sim.turtle.y;
+    } else {
+      offsetArmed = false;
+      offsetEaseX = 0;
+      offsetEaseY = 0;
+      pointerTargetX = sim.turtle.x;
+      pointerTargetY = sim.turtle.y;
+    }
+
     if (lastPointerType === 'touch') {
       hasSeenTouch = true;
+      btnTouchMode.classList.remove('hidden-cap');
       btnSens.classList.remove('hidden-cap');
       touchVisualAlpha = 1.0;
     }
@@ -2222,49 +2400,127 @@ import { SkilledSolver } from './solver.js';
     if (!pointerActive || activePointerId === null) return;
     const rec = activePointers.get(activePointerId);
     if (!rec) return;
-    anchorRelativePointer(rec.clientX, rec.clientY, rec.pointerType);
+    anchorRelativePointer(rec.clientX, rec.clientY, rec.pointerType, { skipRectRefresh: true });
   }
 
   function updateRelativePointer(clientX, clientY) {
-    const { cx, cy } = clientToGrid(clientX, clientY);
-    let rawX = turtleOriginX + (cx - pointerOriginX) * pointerGain;
-    let rawY = turtleOriginY + (cy - pointerOriginY) * pointerGain;
+    const isTouch = lastPointerType === 'touch';
+    const dxPx = clientX - lastRawClientX;
+    const dyPx = clientY - lastRawClientY;
+    lastRawClientX = clientX;
+    lastRawClientY = clientY;
 
-    // Boundary re-anchoring: if finger slides past playfield limits, slide the origin
-    // with the excess so reversing direction responds on the very first pixel (zero deadzone).
-    if (rawX < TURTLE_MIN_X) {
-      const excessX = (rawX - TURTLE_MIN_X) / pointerGain;
-      pointerOriginX += excessX;
-      touchAnchorClientX += excessX * cellW;
-      rawX = TURTLE_MIN_X;
-    } else if (rawX > TURTLE_MAX_X) {
-      const excessX = (rawX - TURTLE_MAX_X) / pointerGain;
-      pointerOriginX += excessX;
-      touchAnchorClientX += excessX * cellW;
-      rawX = TURTLE_MAX_X;
-    }
-    const minY = sim.state === STATES.FREE_SKY ? SKY_MIN_Y : TURTLE_MIN_Y;
-    const maxY = sim.state === STATES.FREE_SKY ? SKY_MAX_Y : TURTLE_MAX_Y;
-    if (rawY < minY) {
-      const excessY = (rawY - minY) / pointerGain;
-      pointerOriginY += excessY;
-      touchAnchorClientY += excessY * cellH;
-      rawY = minY;
-    } else if (rawY > maxY) {
-      const excessY = (rawY - maxY) / pointerGain;
-      pointerOriginY += excessY;
-      touchAnchorClientY += excessY * cellH;
-      rawY = maxY;
+    const { minX, maxX, minY, maxY } = getPlayBounds();
+
+    if (isTouch && activeGestureMode === 'offset') {
+      if (!offsetArmed) {
+        if (Math.hypot(clientX - offsetDownClientX, clientY - offsetDownClientY) >= 4) {
+          offsetArmed = true;
+          const { tx, ty } = computeOffsetTarget(clientX, clientY);
+          offsetEaseX = sim.turtle.x - tx;
+          offsetEaseY = sim.turtle.y - ty;
+        }
+      }
+      if (offsetArmed) {
+        const { tx, ty } = computeOffsetTarget(clientX, clientY);
+        pointerTargetX = Math.max(minX, Math.min(maxX, tx + offsetEaseX));
+        pointerTargetY = Math.max(minY, Math.min(maxY, ty + offsetEaseY));
+      }
+    } else {
+      const safeCellW = Math.max(1, cellW);
+      const safeCellH = Math.max(1, cellH);
+      const dxGrid = (dxPx / safeCellW) * pointerGain;
+      const dyGrid = (dyPx / safeCellH) * pointerGain;
+
+      // Instant reversal: if finger reverses direction while a fast-flick tail remains,
+      // discard the stale opposite-direction tail immediately so zig-zags have zero fight.
+      if (dxGrid !== 0 && pendingTouchDx !== 0 && Math.sign(dxGrid) !== Math.sign(pendingTouchDx)) {
+        pendingTouchDx = 0;
+      }
+      if (dyGrid !== 0 && pendingTouchDy !== 0 && Math.sign(dyGrid) !== Math.sign(pendingTouchDy)) {
+        pendingTouchDy = 0;
+      }
+
+      pendingTouchDx = Math.max(-6.0, Math.min(6.0, pendingTouchDx + dxGrid));
+      pendingTouchDy = Math.max(-4.5, Math.min(4.5, pendingTouchDy + dyGrid));
+
+      pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
+      pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
     }
 
-    pointerTargetX = rawX;
-    pointerTargetY = rawY;
     touchCurrClientX = clientX;
     touchCurrClientY = clientY;
-    if (lastPointerType === 'touch') {
+    if (isTouch) {
       touchVisualAlpha = 1.0;
     }
     updateDeckPuckVisual(true);
+  }
+
+  function advanceOffsetEase(dt) {
+    if (!pointerActive || lastPointerType !== 'touch' || activeGestureMode !== 'offset' || !offsetArmed) return;
+    // Smooth ~180ms arrival ease from touchdown offset to fingertip+lift
+    const decay = Math.exp(-16 * dt);
+    offsetEaseX *= decay;
+    offsetEaseY *= decay;
+    if (Math.abs(offsetEaseX) < 0.02) offsetEaseX = 0;
+    if (Math.abs(offsetEaseY) < 0.02) offsetEaseY = 0;
+    const { minX, maxX, minY, maxY } = getPlayBounds();
+    const { tx, ty } = computeOffsetTarget(lastRawClientX, lastRawClientY);
+    pointerTargetX = Math.max(minX, Math.min(maxX, tx + offsetEaseX));
+    pointerTargetY = Math.max(minY, Math.min(maxY, ty + offsetEaseY));
+  }
+
+  function reconcilePendingPointerAfterStep(prevX, prevY) {
+    if (!pointerActive) return;
+
+    if (lastPointerType === 'touch' && activeGestureMode === 'offset') {
+      if (pendingReleaseFlush) {
+        pendingReleaseFlush = false;
+        pointerActive = false;
+        activePointerId = null;
+        offsetArmed = false;
+        updateDeckPuckVisual(false);
+      }
+      return;
+    }
+
+    const { minX, maxX, minY, maxY } = getPlayBounds();
+
+    if (pendingTouchDx !== 0) {
+      // Discard playfield-edge excess immediately so reversing direction responds on pixel 1
+      const clampedTargetX = Math.max(minX, Math.min(maxX, prevX + pendingTouchDx));
+      pendingTouchDx = clampedTargetX - prevX;
+      const actualDx = sim.turtle.x - prevX;
+      if (Math.sign(actualDx) === Math.sign(pendingTouchDx)) {
+        if (Math.abs(actualDx) >= Math.abs(pendingTouchDx)) pendingTouchDx = 0;
+        else pendingTouchDx -= actualDx;
+      }
+      if (Math.abs(pendingTouchDx) < 0.001) pendingTouchDx = 0;
+    }
+
+    if (pendingTouchDy !== 0) {
+      const clampedTargetY = Math.max(minY, Math.min(maxY, prevY + pendingTouchDy));
+      pendingTouchDy = clampedTargetY - prevY;
+      const actualDy = sim.turtle.y - prevY;
+      if (Math.sign(actualDy) === Math.sign(pendingTouchDy)) {
+        if (Math.abs(actualDy) >= Math.abs(pendingTouchDy)) pendingTouchDy = 0;
+        else pendingTouchDy -= actualDy;
+      }
+      if (Math.abs(pendingTouchDy) < 0.001) pendingTouchDy = 0;
+    }
+
+    pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
+    pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
+
+    // After flushing the final pre-lift tick, end pointer steering cleanly with zero coast
+    if (pendingReleaseFlush) {
+      pendingReleaseFlush = false;
+      pointerActive = false;
+      activePointerId = null;
+      pendingTouchDx = 0;
+      pendingTouchDy = 0;
+      updateDeckPuckVisual(false);
+    }
   }
 
   function clearAllInputs() {
@@ -2275,6 +2531,12 @@ import { SkilledSolver } from './solver.js';
     activePointers.clear();
     activePointerId = null;
     pointerActive = false;
+    pendingReleaseFlush = false;
+    pendingTouchDx = 0;
+    pendingTouchDy = 0;
+    offsetArmed = false;
+    offsetEaseX = 0;
+    offsetEaseY = 0;
     updateDeckPuckVisual(false);
   }
 
@@ -2282,12 +2544,18 @@ import { SkilledSolver } from './solver.js';
     if (autoPlayEnabled && (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
       return solver.decide(sim);
     }
+    const isOffsetGesture = pointerActive && lastPointerType === 'touch' && activeGestureMode === 'offset';
+    if (pointerActive && !isOffsetGesture) {
+      const { minX, maxX, minY, maxY } = getPlayBounds();
+      pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
+      pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
+    }
     return {
       left: keys.left,
       right: keys.right,
       up: keys.up,
       down: keys.down,
-      pointerActive,
+      pointerActive: isOffsetGesture ? offsetArmed : pointerActive,
       pointerTargetX,
       pointerTargetY,
     };
@@ -2529,13 +2797,20 @@ import { SkilledSolver } from './solver.js';
     return ['>', '\\', 'v', '/', '<', '\\', '^', '/'][oct];
   }
 
-  function render() {
+  function render(alpha = 1) {
     const p = pal();
     const cssW = canvasCssW;
     const cssH = canvasCssH;
     const t = sim.turtle;
     const halfW = cellW * 0.5;
     const halfH = cellH * 0.5;
+    const interpA = (sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER)
+      ? 1
+      : Math.max(0, Math.min(1, alpha));
+    lastRenderAlpha = interpA;
+
+    // Flush zero-reflow touch-deck puck visual at rAF cadence (never during pointermove)
+    flushDeckPuckVisual();
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = p.bg;
@@ -2627,8 +2902,10 @@ import { SkilledSolver } from './solver.js';
     // 1b. Non-lethal environmental currents (Cross-Currents, Thermal Updrafts, Gravity & Solar Winds)
     if (sim.currents && sim.currents.length > 0 && sim.state !== STATES.FREE_SKY) {
       for (const cur of sim.currents) {
-        const yTop = cur.y - cur.h * 0.5;
-        const yBot = cur.y + cur.h * 0.5;
+        const prev = prevEntityPos.get(cur);
+        const curY = prev ? (prev.y + (cur.y - prev.y) * interpA) : cur.y;
+        const yTop = curY - cur.h * 0.5;
+        const yBot = curY + cur.h * 0.5;
         if (yBot < -1 || yTop > PLAY_ROWS + 1) continue;
         const isVert = Math.abs(cur.fy) > Math.abs(cur.fx);
         const glyph = isVert ? '^' : (cur.fx > 0 ? '>' : '<');
@@ -2641,7 +2918,7 @@ import { SkilledSolver } from './solver.js';
         ctx.globalAlpha = 0.34;
         const drift = (cur.phase * (cur.fx >= 0 ? 1.6 : -1.6)) % 4;
         for (let rOff = -2; rOff <= 2; rOff += 2) {
-          const rowY = cur.y + rOff;
+          const rowY = curY + rOff;
           if (rowY < 0 || rowY >= PLAY_ROWS) continue;
           const tRow = sim.getRowAtY(rowY);
           const minC = tRow && tRow.left >= 0 ? tRow.left + 2 : 3;
@@ -2678,10 +2955,16 @@ import { SkilledSolver } from './solver.js';
     }
 
     // 2. Tunnel walls & fork pillars (batched by color/glow tier to minimize Canvas2D state churn)
+    const currTotalScroll = sim.generatedRows + sim.scrollRowAccum;
+    const scrollDelta = currTotalScroll - prevTotalScroll;
+    const renderScrollAccum = (scrollDelta >= -0.001 && scrollDelta <= 3.0)
+      ? (prevTotalScroll + scrollDelta * interpA) - sim.generatedRows
+      : sim.scrollRowAccum;
+
     for (let i = 0; i < sim.tunnelRows.length; i++) {
       const row = sim.tunnelRows[i];
       if (row.openSky) continue;
-      const screenRow = PLAY_TOP + (i - 2) + sim.scrollRowAccum;
+      const screenRow = PLAY_TOP + (i - 2) + renderScrollAccum;
       if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_BOT + 0.5) continue;
 
       const zPal = p.zones[row.zone] || p.zones[0];
@@ -2738,18 +3021,21 @@ import { SkilledSolver } from './solver.js';
       }
     }
 
-    // 3. Collectibles
+    // 3. Collectibles (interpolated for 90Hz/120Hz smoothness)
     for (const c of sim.collectibles) {
-      const sy = PLAY_TOP + c.y;
+      const prev = prevEntityPos.get(c);
+      const rx = prev ? (prev.x + (c.x - prev.x) * interpA) : c.x;
+      const ry = prev ? (prev.y + (c.y - prev.y) * interpA) : c.y;
+      const sy = PLAY_TOP + ry;
       if (sy < PLAY_TOP - 1 || sy > PLAY_BOT + 1) continue;
       const blink = Math.sin(c.pulse) > 0;
 
       if (c.type === 'STAR') {
-        drawStrFloat(blink ? '*' : '+', c.x, sy, p.star, 9, true);
+        drawStrFloat(blink ? '*' : '+', rx, sy, p.star, 9, true);
       } else if (c.type === 'GEM') {
-        drawStrFloat(blink ? '<*>' : '<+>', c.x, sy, p.gem, 11, true);
+        drawStrFloat(blink ? '<*>' : '<+>', rx, sy, p.gem, 11, true);
       } else if (c.type === 'RELIC') {
-        drawStrFloat(blink ? '[$]' : '{$}', c.x, sy, p.relic, 13, true);
+        drawStrFloat(blink ? '[$]' : '{$}', rx, sy, p.relic, 13, true);
       } else {
         const badgeMap = {
           SHIELD: { txt: '[S]', col: p.shield },
@@ -2761,33 +3047,36 @@ import { SkilledSolver } from './solver.js';
         const b = badgeMap[c.type];
         if (b) {
           const txt = blink ? b.txt : b.txt.replace('[', '<').replace(']', '>');
-          drawStrFloat(txt, c.x, sy, b.col, 14, true);
+          drawStrFloat(txt, rx, sy, b.col, 14, true);
         }
       }
     }
 
-    // 4. Obstacles
+    // 4. Obstacles (interpolated for 90Hz/120Hz smoothness)
     for (const ob of sim.obstacles) {
-      const sy = PLAY_TOP + ob.y;
+      const prev = prevEntityPos.get(ob);
+      const rx = prev ? (prev.x + (ob.x - prev.x) * interpA) : ob.x;
+      const ry = prev ? (prev.y + (ob.y - prev.y) * interpA) : ob.y;
+      const sy = PLAY_TOP + ry;
       if (sy < PLAY_TOP - 6 || sy > PLAY_BOT + 6) continue;
 
       if (ob.type === 'SPIKE') {
         const bodyLen = Math.max(2, Math.round(ob.w) - 1);
         const txt = ob.side < 0 ? '='.repeat(bodyLen) + '>' : '<' + '='.repeat(bodyLen);
-        drawStrFloat(txt, ob.x, sy, p.hazard, 10, true);
+        drawStrFloat(txt, rx, sy, p.hazard, 10, true);
       } else if (ob.type === 'ROCK') {
-        drawStrFloat('.-.', ob.x, sy - 0.85, p.hazardHot, 6, true);
-        drawStrFloat('(###)', ob.x, sy, p.hazard, 9, true);
-        drawStrFloat("'-'", ob.x, sy + 0.85, p.hazardHot, 6, true);
+        drawStrFloat('.-.', rx, sy - 0.85, p.hazardHot, 6, true);
+        drawStrFloat('(###)', rx, sy, p.hazard, 9, true);
+        drawStrFloat("'-'", rx, sy + 0.85, p.hazardHot, 6, true);
       } else if (ob.type === 'DRONE') {
         const core = Math.floor(sim.globalTime * 10) % 2 === 0 ? 'O' : 'X';
-        drawStrFloat(`<-${core}->`, ob.x, sy, p.hazardHot, 12, true);
+        drawStrFloat(`<-${core}->`, rx, sy, p.hazardHot, 12, true);
       } else if (ob.type === 'TURRET') {
         const charging = ob.shotsLeft > 0 && ob.y >= 0.4 && (ob.charge / ob.fireInterval) >= 0.4;
         const flash = charging && Math.floor(sim.globalTime * 18) % 2 === 0;
         const core = ob.shotsLeft <= 0 ? 'x' : (flash ? '!' : 'o');
         const txt = ob.side < 0 ? `[=${core}>` : `<${core}=]`;
-        drawStrFloat(txt, ob.x, sy, flash ? p.warning : (ob.shotsLeft <= 0 ? p.hudDim : p.hazard), flash ? 14 : 9, true);
+        drawStrFloat(txt, rx, sy, flash ? p.warning : (ob.shotsLeft <= 0 ? p.hudDim : p.hazard), flash ? 14 : 9, true);
       } else if (ob.type === 'MISSILE_POD') {
         const locking = ob.armed && !ob.launched;
         const flash = locking && Math.floor(sim.globalTime * 22) % 2 === 0;
@@ -2795,9 +3084,10 @@ import { SkilledSolver } from './solver.js';
         if (ob.launched) txt = '[--]';
         else txt = ob.side < 0 ? (flash ? '[!M>' : '[=M>') : (flash ? '<M!]' : '<M=]');
         const col = ob.launched ? p.hudDim : (flash ? p.warning : p.hazardHot);
-        drawStrFloat(txt, ob.x, sy, col, flash ? 15 : 10, true);
+        drawStrFloat(txt, rx, sy, col, flash ? 15 : 10, true);
       } else if (ob.type === 'SWEEP_LASER') {
-        const seg = getSweepLaserSegment(ob);
+        const rPhase = prev ? (prev.phase + ((ob.phase || 0) - prev.phase) * interpA) : ob.phase;
+        const seg = getSweepLaserSegment(ob, ry, rPhase);
         const steps = Math.max(4, Math.ceil(ob.len));
         const dxStep = (seg.bx - seg.ax) / steps;
         const dyStep = (seg.by - seg.ay) / steps;
@@ -2835,21 +3125,24 @@ import { SkilledSolver } from './solver.js';
       }
     }
 
-    // 4b. Active Projectiles (Turret Bolts & Heat-Seeking Missiles)
+    // 4b. Active Projectiles (Turret Bolts & Heat-Seeking Missiles, interpolated)
     if (sim.projectiles && sim.projectiles.length > 0) {
       for (const pr of sim.projectiles) {
-        const py = PLAY_TOP + pr.y;
+        const prev = prevEntityPos.get(pr);
+        const rx = prev ? (prev.x + (pr.x - prev.x) * interpA) : pr.x;
+        const ry = prev ? (prev.y + (pr.y - prev.y) * interpA) : pr.y;
+        const py = PLAY_TOP + ry;
         if (py < PLAY_TOP - 2 || py > PLAY_BOT + 2) continue;
         if (pr.type === 'BOLT') {
           const txt = pr.vx >= 0 ? '==>' : '<==';
-          drawStrFloat(txt, pr.x, py, p.warning, 13, true);
+          drawStrFloat(txt, rx, py, p.warning, 13, true);
         } else if (pr.type === 'SEEKER') {
           const nose = seekerGlyph(pr.ang);
           const blink = Math.floor(sim.globalTime * 20) % 2 === 0;
           const col = blink ? p.hazardHot : p.warning;
           // Draw glowing directional missile nose + flickering exhaust core
-          drawStrFloat(nose, pr.x, py, col, 16, true);
-          const tailX = pr.x - Math.cos(pr.ang) * 1.1;
+          drawStrFloat(nose, rx, py, col, 16, true);
+          const tailX = rx - Math.cos(pr.ang) * 1.1;
           const tailY = py - Math.sin(pr.ang) * 0.72;
           drawStrFloat(blink ? '*' : 'o', tailX, tailY, p.hazard, 12, true);
         }
@@ -2857,9 +3150,23 @@ import { SkilledSolver } from './solver.js';
     }
 
     // 5. Flying ASCII Turtle
+    // When pointer-driven, present the latest collision-checked pose (zero 1-tick interpolation lag).
+    // On keyboard/attract, interpolate smoothly with the world.
     if (sim.state !== STATES.CRASHING && sim.state !== STATES.GAMEOVER) {
-      const tx = t.x;
-      const ty = PLAY_TOP + t.y;
+      const turtleAlpha = (pointerActive || t.pointerDriven) ? 1 : interpA;
+      const tx = prevTurtleX + (t.x - prevTurtleX) * turtleAlpha;
+      const ty = PLAY_TOP + prevTurtleY + (t.y - prevTurtleY) * turtleAlpha;
+      const renderBank = prevTurtleBank + (t.bank - prevTurtleBank) * turtleAlpha;
+      if (visualBankDir === 0) {
+        if (renderBank < -0.38) visualBankDir = -1;
+        else if (renderBank > 0.38) visualBankDir = 1;
+      } else if (visualBankDir < 0) {
+        if (renderBank > 0.38) visualBankDir = 1;
+        else if (renderBank > -0.22) visualBankDir = 0;
+      } else {
+        if (renderBank < -0.38) visualBankDir = -1;
+        else if (renderBank < 0.22) visualBankDir = 0;
+      }
       const blinkHide = t.invulnTimer > 0 && Math.floor(sim.globalTime * 18) % 2 === 0;
 
       if (!blinkHide) {
@@ -2879,11 +3186,11 @@ import { SkilledSolver } from './solver.js';
           const flap = Math.floor(sim.globalTime * 11) % 2 === 0;
           let head = '(o)';
           let row1, row2;
-          if (t.bank < -0.35) {
+          if (visualBankDir < 0) {
             head = '(o) ';
             row1 = '_/###\\';
             row2 = '\\[#@#]>';
-          } else if (t.bank > 0.35) {
+          } else if (visualBankDir > 0) {
             head = ' (o)';
             row1 = '/###\\_';
             row2 = '<[#@#]/';
@@ -2952,8 +3259,6 @@ import { SkilledSolver } from './solver.js';
       const fx = touchCurrClientX - rect.left;
       const fy = touchCurrClientY - rect.top;
       if (fx >= -20 && fx <= cssW + 20 && fy >= PLAY_TOP * cellH - 20 && fy <= PLAY_BOT * cellH + 20) {
-        const ax = touchAnchorClientX - rect.left;
-        const ay = touchAnchorClientY - rect.top;
         const rThumb = Math.max(12, Math.min(24, cellH * 1.35));
         ctx.save();
         ctx.shadowBlur = 0;
@@ -2961,22 +3266,36 @@ import { SkilledSolver } from './solver.js';
         ctx.fillStyle = p.accent;
         ctx.lineWidth = Math.max(1, cellH * 0.09);
 
-        // Faint anchor ring
-        ctx.globalAlpha = 0.18 * touchVisualAlpha;
-        ctx.beginPath();
-        ctx.arc(ax, ay, rThumb * 0.35, 0, Math.PI * 2);
-        ctx.stroke();
+        if (activeGestureMode === 'offset') {
+          const targetPxX = t.x * cellW + halfW;
+          const targetPxY = (PLAY_TOP + t.y) * cellH + halfH;
+          ctx.globalAlpha = 0.20 * touchVisualAlpha;
+          ctx.setLineDash([2, 4]);
+          ctx.beginPath();
+          ctx.moveTo(fx, fy - rThumb);
+          ctx.lineTo(targetPxX, targetPxY + cellH * 1.1);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          const ax = touchAnchorClientX - rect.left;
+          const ay = touchAnchorClientY - rect.top;
+          // Faint anchor ring
+          ctx.globalAlpha = 0.18 * touchVisualAlpha;
+          ctx.beginPath();
+          ctx.arc(ax, ay, rThumb * 0.35, 0, Math.PI * 2);
+          ctx.stroke();
 
-        // Subtle dashed tether
-        ctx.globalAlpha = 0.22 * touchVisualAlpha;
-        ctx.setLineDash([3, 4]);
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(fx, fy);
-        ctx.stroke();
-        ctx.setLineDash([]);
+          // Subtle dashed tether
+          ctx.globalAlpha = 0.22 * touchVisualAlpha;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(fx, fy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
-        // Tactile outer halo around thumb
+        // Tactile outer halo around thumb (drawn at raw finger position, zero lag)
         ctx.globalAlpha = 0.34 * touchVisualAlpha;
         ctx.beginPath();
         ctx.arc(fx, fy, rThumb, 0, Math.PI * 2);
@@ -3209,7 +3528,10 @@ import { SkilledSolver } from './solver.js';
       drawStr('>>> PRESS SPACE OR TOUCH TO FLY <<<', COLS / 2, by + 13.4, p.hudBright, 13, true);
     }
 
-    drawStr('RELATIVE TOUCH: PLACE THUMB ANYWHERE', COLS / 2, by + 15.6, p.hudDim, 0, true);
+    const touchHintLine = touchMode === 'offset'
+      ? 'OFFSET FOLLOW: TURTLE FLOATS ABOVE THUMB'
+      : '1:1 TOUCH: SLIDE THUMB ANYWHERE BELOW';
+    drawStr(touchHintLine, COLS / 2, by + 15.6, p.hudDim, 0, true);
     drawStr('* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 16.8, p.star, 6, true);
     drawStr('[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 18.0, p.shield, 6, true);
     drawStr('[C] CHRONO SLOW     [2] 2X OVERDRIVE', COLS / 2, by + 19.2, p.double, 6, true);
@@ -3449,9 +3771,24 @@ import { SkilledSolver } from './solver.js';
     btnMobScan.classList.toggle('off', !crtEffectsOn);
   }
 
+  function toggleTouchMode() {
+    touchMode = touchMode === 'relative' ? 'offset' : 'relative';
+    try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
+    pendingTouchDx = 0;
+    pendingTouchDy = 0;
+    pendingReleaseFlush = false;
+    offsetArmed = false;
+    offsetEaseX = 0;
+    offsetEaseY = 0;
+    updateTouchPrefsChrome();
+    if (pointerActive) reanchorActivePointerToTurtle();
+  }
+
   function cycleTouchSens() {
+    if (touchMode === 'offset') return;
     touchSensIdx = (touchSensIdx + 1) % TOUCH_SENS_PRESETS.length;
-    try { localStorage.setItem('terrapin_touch_sens_idx', String(touchSensIdx)); } catch (_) {}
+    try { localStorage.setItem('terrapin_touch_sens_v3', String(touchSensIdx)); } catch (_) {}
+    pointerGain = getEffectivePointerGain(lastPointerType);
     updateTouchPrefsChrome();
   }
 
@@ -3538,6 +3875,7 @@ import { SkilledSolver } from './solver.js';
 
     if (e.pointerType === 'touch') {
       hasSeenTouch = true;
+      btnTouchMode.classList.remove('hidden-cap');
       btnSens.classList.remove('hidden-cap');
     }
 
@@ -3565,7 +3903,7 @@ import { SkilledSolver } from './solver.js';
       startOrRestart();
       activePointerId = e.pointerId;
       pointerActive = true;
-      anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
+      anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { waitForDrag: true });
       try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
@@ -3574,7 +3912,7 @@ import { SkilledSolver } from './solver.js';
       startOrRestart();
       activePointerId = e.pointerId;
       pointerActive = true;
-      anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
+      anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { waitForDrag: true });
       try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
@@ -3583,16 +3921,16 @@ import { SkilledSolver } from './solver.js';
 
     // Only claim primary steering if no active primary pointer is held (protects against palm taps);
     // secondary fingers remain tracked in activePointers for seamless relay on lift!
-    if (!pointerActive || activePointerId === null) {
+    if (!pointerActive || activePointerId === null || pendingReleaseFlush) {
       activePointerId = e.pointerId;
       pointerActive = true;
-      anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
+      anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { waitForDrag: false });
     }
     try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
   });
 
   cabinetWrap.addEventListener('pointermove', (e) => {
-    if (!pointerActive) {
+    if (!pointerActive || pendingReleaseFlush) {
       if (e.target === canvas) {
         const over = hitTestVictoryButton(e.clientX, e.clientY);
         hoveredVictoryBtn = over;
@@ -3602,7 +3940,8 @@ import { SkilledSolver } from './solver.js';
     }
     if (!activePointers.has(e.pointerId)) return;
     const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
-    const latest = (coalesced && coalesced.length > 0) ? coalesced[coalesced.length - 1] : e;
+    const samples = (coalesced && coalesced.length > 0) ? coalesced : [e];
+    const latest = samples[samples.length - 1];
 
     const rec = activePointers.get(e.pointerId);
     rec.clientX = latest.clientX;
@@ -3610,14 +3949,19 @@ import { SkilledSolver } from './solver.js';
 
     if (e.pointerId !== activePointerId) return;
     e.preventDefault();
-    updateRelativePointer(latest.clientX, latest.clientY);
+    pointerMoveEventCount++;
+    for (let i = 0; i < samples.length; i++) {
+      updateRelativePointer(samples[i].clientX, samples[i].clientY);
+    }
   });
 
   const endPointer = (e) => {
     if (!activePointers.has(e.pointerId) && e.pointerId !== activePointerId) return;
+    const isCancel = e.type === 'pointercancel';
+    const wasPrimary = e.pointerId === activePointerId;
     activePointers.delete(e.pointerId);
 
-    if (e.pointerId !== activePointerId) return;
+    if (!wasPrimary) return;
 
     // Seamless two-thumb relay: if another finger is still down, transfer primary control
     // cleanly with a fresh zeroed anchor so the turtle never jumps!
@@ -3630,10 +3974,39 @@ import { SkilledSolver } from './solver.js';
       }
       activePointerId = nextId;
       pointerActive = true;
-      anchorRelativePointer(nextRec.clientX, nextRec.clientY, nextRec.pointerType);
+      anchorRelativePointer(nextRec.clientX, nextRec.clientY, nextRec.pointerType, { skipRectRefresh: true, waitForDrag: true });
+      return;
+    }
+
+    if (isCancel) {
+      // System interruption / cancel: discard any unconsumed delta immediately
+      pointerActive = false;
+      activePointerId = null;
+      pendingReleaseFlush = false;
+      pendingTouchDx = 0;
+      pendingTouchDy = 0;
+      offsetArmed = false;
+      updateDeckPuckVisual(false);
+      return;
+    }
+
+    // Normal pointerup: incorporate final release position and flush it on the next sim tick
+    // so short flick-and-lift gestures between ticks are never silently dropped.
+    if (e.type === 'pointerup' && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+      updateRelativePointer(e.clientX, e.clientY);
+    }
+
+    if (activeGestureMode !== 'offset' && (Math.abs(pendingTouchDx) > 0.001 || Math.abs(pendingTouchDy) > 0.001)) {
+      pendingReleaseFlush = true;
+      activePointerId = null;
+      updateDeckPuckVisual(false);
     } else {
       pointerActive = false;
       activePointerId = null;
+      pendingReleaseFlush = false;
+      pendingTouchDx = 0;
+      pendingTouchDy = 0;
+      offsetArmed = false;
       updateDeckPuckVisual(false);
     }
   };
@@ -3665,6 +4038,7 @@ import { SkilledSolver } from './solver.js';
   btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
   btnScan.addEventListener('click', () => { toggleScan(); btnScan.blur(); });
   btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
+  btnTouchMode.addEventListener('click', () => { toggleTouchMode(); btnTouchMode.blur(); });
   btnSens.addEventListener('click', () => { cycleTouchSens(); btnSens.blur(); });
   btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
 
@@ -3693,16 +4067,28 @@ import { SkilledSolver } from './solver.js';
   btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
   btnMobSfx.addEventListener('click', () => { toggleSfx(); });
   btnMobScan.addEventListener('click', () => { toggleScan(); });
+  btnMobTouchMode.addEventListener('click', () => { toggleTouchMode(); });
   btnMobSens.addEventListener('click', () => { cycleTouchSens(); });
   btnMobGuide.addEventListener('click', () => { toggleTouchGuide(); });
   btnMobFullscreen.addEventListener('click', () => { toggleFullscreen(); });
   btnMobClose.addEventListener('click', () => { closeSettings(); });
 
   // =========================================================================
-  // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR FOR BIT-EXACT DETERMINISM)
+  // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR + DT-SNAPPING + INTERPOLATION)
   // =========================================================================
   let lastTs = performance.now();
   let accumulator = 0;
+
+  // Snap 1ms-quantized rAF deltas (e.g., iOS Safari 16/17/17ms) to the nearest canonical
+  // display refresh interval within ±1.5ms so 60Hz devices never produce 0/2-step hitches.
+  const REFRESH_PERIODS = [1 / 60, 1 / 120, 1 / 90, 1 / 144];
+  function snapFrameDt(dt) {
+    for (let i = 0; i < REFRESH_PERIODS.length; i++) {
+      const p = REFRESH_PERIODS[i];
+      if (Math.abs(dt - p) <= 0.0015) return p;
+    }
+    return dt;
+  }
 
   function frame(ts) {
     // Detect monitor DPR changes (e.g. moving window between Retina and standard display)
@@ -3711,23 +4097,29 @@ import { SkilledSolver } from './solver.js';
       resizeCanvas();
     }
 
-    const rawDt = Math.min(0.1, Math.max(0, (ts - lastTs) / 1000));
+    const rawDt = snapFrameDt(Math.min(0.1, Math.max(0, (ts - lastTs) / 1000)));
     lastTs = ts;
     accumulator += rawDt;
 
     // Cap catch-up substeps per frame so tab backgrounding never freezes
     let steps = 0;
-    while (accumulator >= FIXED_DT && steps < 6) {
+    while (accumulator >= FIXED_DT - 1e-6 && steps < 6) {
+      syncRenderSnapshot();
+      advanceOffsetEase(FIXED_DT);
+      const stepPrevX = sim.turtle.x;
+      const stepPrevY = sim.turtle.y;
       const input = getCurrentInput();
       sim.step(FIXED_DT, input);
+      reconcilePendingPointerAfterStep(stepPrevX, stepPrevY);
       consumeSimEvents();
       updateVisualFx(FIXED_DT);
-      accumulator -= FIXED_DT;
+      accumulator = Math.max(0, accumulator - FIXED_DT);
       steps++;
     }
     if (steps >= 6) accumulator = 0;
 
-    render();
+    const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
+    render(renderAlpha);
     requestAnimationFrame(frame);
   }
 
@@ -3746,6 +4138,10 @@ import { SkilledSolver } from './solver.js';
       loopCount: sim.loopCount,
       turtleX: Number(sim.turtle.x.toFixed(2)),
       turtleY: Number(sim.turtle.y.toFixed(2)),
+      turtleVx: Number(sim.turtle.vx.toFixed(2)),
+      turtleVy: Number(sim.turtle.vy.toFixed(2)),
+      turtleBank: Number(sim.turtle.bank.toFixed(3)),
+      visualBankDir,
       shield: sim.turtle.shield,
       collectibles: sim.collectibles.length,
       obstacles: sim.obstacles.length,
@@ -3755,9 +4151,18 @@ import { SkilledSolver } from './solver.js';
       missileKills: sim.missileKills,
       pointerActive,
       activePointerCount: activePointers.size,
+      touchMode,
+      activeGestureMode,
+      touchSens: TOUCH_SENS_PRESETS[touchSensIdx],
       pointerGain,
+      pendingTouchDx: Number(pendingTouchDx.toFixed(3)),
+      pendingTouchDy: Number(pendingTouchDy.toFixed(3)),
+      pendingReleaseFlush,
+      offsetArmed,
       pointerTargetX: Number(pointerTargetX.toFixed(2)),
       pointerTargetY: Number(pointerTargetY.toFixed(2)),
+      pointerMoveEventCount,
+      renderAlpha: Number(lastRenderAlpha.toFixed(3)),
       layoutMode,
       touchDeckVisible,
       settingsOpen,
@@ -3771,6 +4176,27 @@ import { SkilledSolver } from './solver.js';
       topScore: highScores[0] ? highScores[0].score : 0,
     }),
     setSeed: (s) => resetGame(STATES.PLAYING, s),
+    setTouchMode: (m) => {
+      if (m === 'relative' || m === 'offset') {
+        touchMode = m;
+        try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
+        pendingTouchDx = 0;
+        pendingTouchDy = 0;
+        pendingReleaseFlush = false;
+        offsetArmed = false;
+        updateTouchPrefsChrome();
+        if (pointerActive) reanchorActivePointerToTurtle();
+      }
+    },
+    setTouchSens: (val) => {
+      const idx = TOUCH_SENS_PRESETS.indexOf(Number(val));
+      if (idx >= 0) {
+        touchSensIdx = idx;
+        try { localStorage.setItem('terrapin_touch_sens_v3', String(touchSensIdx)); } catch (_) {}
+        pointerGain = getEffectivePointerGain(lastPointerType);
+        updateTouchPrefsChrome();
+      }
+    },
     setAutoPlay: (on) => {
       autoPlayEnabled = Boolean(on);
       updateSeedChrome();
@@ -3782,6 +4208,7 @@ import { SkilledSolver } from './solver.js';
       resetGame(STATES.PLAYING, activeSeed);
       runUsedPreview = true;
       sim.jumpNearSummit(dist);
+      syncRenderSnapshot();
     },
   };
 
@@ -3807,6 +4234,7 @@ import { SkilledSolver } from './solver.js';
   } else if (autoPlayEnabled) {
     showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
   }
+  syncRenderSnapshot();
   loadVerifiedSeeds();
   fetchGlobalScores();
   requestAnimationFrame(frame);
