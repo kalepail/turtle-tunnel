@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Terrapin Tunnel">
+  <rect width="64" height="64" rx="12" fill="#080b0a"/>
+  <rect x="3" y="3" width="58" height="58" rx="9" fill="#040706" stroke="#2eb865" stroke-width="2.5"/>
+  <!-- Subtle CRT scanlines -->
+  <g opacity="0.16" fill="#4dff88">
+    <rect x="5" y="10" width="54" height="1"/>
+    <rect x="5" y="18" width="54" height="1"/>
+    <rect x="5" y="26" width="54" height="1"/>
+    <rect x="5" y="34" width="54" height="1"/>
+    <rect x="5" y="42" width="54" height="1"/>
+    <rect x="5" y="50" width="54" height="1"/>
+  </g>
+  <!-- Flying Terrapin Head -->
+  <rect x="26" y="12" width="12" height="9" rx="3" fill="#a8ffd0"/>
+  <rect x="29" y="15" width="2" height="2" fill="#040706"/>
+  <rect x="33" y="15" width="2" height="2" fill="#040706"/>
+  <!-- Flippers -->
+  <rect x="11" y="24" width="9" height="6" rx="2" fill="#25d46b"/>
+  <rect x="44" y="24" width="9" height="6" rx="2" fill="#25d46b"/>
+  <rect x="14" y="37" width="8" height="5" rx="2" fill="#25d46b"/>
+  <rect x="42" y="37" width="8" height="5" rx="2" fill="#25d46b"/>
+  <!-- Armored Shell -->
+  <rect x="19" y="21" width="26" height="22" rx="6" fill="#4dff88"/>
+  <rect x="24" y="26" width="16" height="12" rx="3" fill="#0d381e"/>
+  <rect x="28" y="29" width="8" height="6" rx="1.5" fill="#4dff88"/>
+  <!-- Thruster Exhaust -->
+  <rect x="27" y="45" width="10" height="4" rx="1.5" fill="#ffae38"/>
+  <rect x="30" y="49" width="4" height="5" rx="1" fill="#fff1a8"/>
+</svg>

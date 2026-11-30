@@ -3,6 +3,9 @@ wrangler.toml
 .wrangler/
 .dev.vars
 
+# Design skill render captures
+.design/
+
 # Environment & secrets
 .env
 .env.*
