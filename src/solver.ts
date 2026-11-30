@@ -118,6 +118,7 @@ interface WorldSnapshot {
   timeScale: number;
   laserPhaseRate: number;
   activeLaserTargetY: number | null;
+  needsVerticalDodge: boolean;
 }
 
 interface RolloutState {
@@ -132,9 +133,22 @@ interface RolloutState {
   minClear: number;
   scoreBonus: number;
   collectedMask: number;
+  wp1x: number;
+  wp1y: number;
+  wp2x: number;
+  wp2y: number;
   lastAction: ActionOption;
   firstAction: ActionOption | null;
   _rank?: number;
+}
+
+interface DetailedPlan {
+  action: ActionOption;
+  wp1x: number;
+  wp1y: number;
+  wp2x: number;
+  wp2y: number;
+  minClear: number;
 }
 
 const ACTIONS: ActionOption[] = [
@@ -249,6 +263,8 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
         let sx = pr.x;
         let sy = pr.y;
         let ang = pr.ang;
+        let spdSeeker = pr.speed;
+        let boost = pr.boostTimer;
         let fuel = pr.fuel;
         let arm = pr.armTimer;
         px[0] = sx;
@@ -256,16 +272,24 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
         alive[0] = 1;
         for (let k = 1; k <= MAX_HORIZON_TICKS; k++) {
           fuel -= FIXED_DT * timeScale;
-          if (arm > 0) arm -= FIXED_DT * timeScale;
+          if (arm > 0) arm = Math.max(0, arm - FIXED_DT * timeScale);
+          if (boost > 0) {
+            boost = Math.max(0, boost - FIXED_DT * timeScale);
+          } else if (fuel > 1.0) {
+            spdSeeker = Math.min(pr.maxSpeed, spdSeeker + 42 * FIXED_DT * timeScale);
+          } else {
+            spdSeeker = Math.max(pr.maxSpeed * 0.72, spdSeeker - 6.5 * FIXED_DT * timeScale);
+          }
           if (fuel <= 0) break;
           const desired = Math.atan2((ty0 - sy) / SEEKER_Y_SCALE, tx0 - sx);
           let diff = desired - ang;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          const maxTurn = pr.turnRate * FIXED_DT * timeScale;
+          const turnScale = fuel <= 1.0 ? 0.42 : (boost > 0 ? 0.72 : 1.0);
+          const maxTurn = pr.turnRate * turnScale * FIXED_DT * timeScale;
           ang += Math.max(-maxTurn, Math.min(maxTurn, diff));
-          sx += Math.cos(ang) * pr.speed * FIXED_DT * timeScale;
-          sy += Math.sin(ang) * pr.speed * SEEKER_Y_SCALE * FIXED_DT * timeScale;
+          sx += Math.cos(ang) * spdSeeker * FIXED_DT * timeScale;
+          sy += Math.sin(ang) * spdSeeker * SEEKER_Y_SCALE * FIXED_DT * timeScale;
           if (sy < -3 || sy > PLAY_ROWS + 3 || sx < 0.5 || sx > COLS - 0.5) break;
           // Stop tracking if missile would detonate on a cavern wall
           if (arm <= 0) {
@@ -303,14 +327,24 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
     for (let i = 0; i < sim.collectibles.length && loot.length < 24; i++) {
       const c = sim.collectibles[i];
       if (c.y < -12 || c.y > PLAY_ROWS - 1) continue;
+      // Filter out risky wall-hugging / pillar-hugging collectibles so the AI only chases safe lines
+      const rIdx = Math.max(0, Math.min(nRows - 1, Math.floor(c.y - (-2 + sim.scrollRowAccum))));
+      const l = leftArr[rIdx];
+      const r = rightArr[rIdx];
+      const fl = fLeftArr[rIdx];
+      const fr = fRightArr[rIdx];
+      const wallMargin = SHELL_HALF + 1.85;
+      if (l >= 0 && (c.x - l < wallMargin || r - c.x < wallMargin)) continue;
+      if (fl > 0 && fr >= fl && c.x > fl - wallMargin && c.x < fr + wallMargin) continue;
+
       let value = 0;
-      if (c.type === 'STAR') value = 3.5;
-      else if (c.type === 'GEM') value = 7.5;
-      else if (c.type === 'RELIC') value = 14.0;
+      if (c.type === 'STAR') value = 4.8;
+      else if (c.type === 'GEM') value = 10.5;
+      else if (c.type === 'RELIC') value = 18.0;
       else if (!sim.ignorePowerups) {
-        if (c.type === 'SHIELD') value = 16.0;
-        else if (c.type === 'MAGNET' || c.type === 'DOUBLE') value = 11.0;
-        else value = 9.0;
+        if (c.type === 'SHIELD') value = 19.0;
+        else if (c.type === 'MAGNET' || c.type === 'DOUBLE') value = 13.0;
+        else value = 10.0;
       }
       if (value > 0) loot.push({ x: c.x, y: c.y, value });
     }
@@ -365,6 +399,11 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
     }
   }
 
+  const needsVerticalDodge = activeLaserTargetY !== null
+    || seekers.length > 0
+    || currents.some((c) => Math.abs(c.fy) > 0.5)
+    || obs.some((o) => o.type === 'SWEEP_LASER' && o.y > -4 && o.y < PLAY_ROWS);
+
   return {
     nRows,
     leftArr,
@@ -384,6 +423,7 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
     timeScale,
     laserPhaseRate,
     activeLaserTargetY,
+    needsVerticalDodge,
   };
 }
 
@@ -550,14 +590,14 @@ function checkStateAt(
 function actionTransitionCost(prev: ActionOption, next: ActionOption): number {
   let cost = 0;
   if (prev.dx !== next.dx) {
-    if (prev.dx * next.dx < 0) cost += 3.2;      // penalize rapid left<->right buzz
-    else if (prev.dx === 0) cost += 0.95;        // avoid twitching from neutral for tiny errors
-    else cost += 0.2;                            // smooth release to coast
+    if (prev.dx * next.dx < 0) cost += 5.5;      // strongly resist rapid left<->right buzz
+    else if (prev.dx === 0) cost += 1.4;         // only start steering for a deliberate move
+    else cost += 0.25;                           // natural release to coast
   }
   if (prev.dy !== next.dy) {
-    if (prev.dy * next.dy < 0) cost += 2.6;      // penalize rapid up<->down bobbing
-    else if (prev.dy === 0) cost += 0.85;
-    else cost += 0.2;
+    if (prev.dy * next.dy < 0) cost += 5.0;      // strongly resist up<->down yo-yoing
+    else if (prev.dy === 0) cost += 1.6;         // keep altitude steady unless genuinely needed
+    else cost += 0.25;
   }
   return cost;
 }
@@ -571,7 +611,7 @@ function rolloutSegment(
   action: ActionOption,
   ticks: number,
   safetyPad: number,
-  preferredY = 18.5,
+  preferredY = 21.0,
 ): RolloutState {
   let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus, collectedMask } = state;
   scoreBonus -= actionTransitionCost(state.lastAction, action);
@@ -585,9 +625,12 @@ function rolloutSegment(
   const dampY = Math.pow(0.000001, FIXED_DT);
   const dScroll = snap.speed * FIXED_DT;
   const hasLaserTarget = snap.activeLaserTargetY !== null;
+  const needsVert = snap.needsVerticalDodge;
   const guideY = hasLaserTarget ? snap.activeLaserTargetY! : preferredY;
-  const guideWeight = hasLaserTarget ? 0.16 : 0.04;
-  const guideDeadband = hasLaserTarget ? 0.35 : 1.1;
+  const guideWeight = hasLaserTarget ? 0.18 : (needsVert ? 0.065 : 0.14);
+  const guideDeadband = hasLaserTarget ? 0.35 : (needsVert ? 0.9 : 0.5);
+  // Strong vertical effort cost when no vertical threat exists: prevents horizon-gaming Y yo-yo
+  const verticalEffortCost = (!needsVert && action.dy !== 0) ? 0.48 : 0;
   const currents = snap.currents;
   const loot = snap.loot;
 
@@ -647,6 +690,10 @@ function rolloutSegment(
         minClear: -1,
         scoreBonus: scoreBonus - 10000 + elapsed * 1000,
         collectedMask,
+        wp1x: state.wp1x,
+        wp1y: state.wp1y,
+        wp2x: state.wp2x,
+        wp2y: state.wp2y,
         lastAction: action,
         firstAction: state.firstAction,
       };
@@ -654,8 +701,8 @@ function rolloutSegment(
     if (res.clearance < minClear) minClear = res.clearance;
     if (res.clearance < 1.8) {
       scoreBonus -= (1.8 - res.clearance) * 1.4;
-    } else if (res.clearance >= 2.4 && loot.length > 0) {
-      // Opportunistically sweep stars, gems, relics, and power-ups when the lane has generous safety clearance
+    } else if (res.clearance >= 2.35 && stepIdx <= 48 && loot.length > 0 && (needsVert || Math.abs(y - preferredY) <= 2.4)) {
+      // Collect stars/gems/relics/power-ups along safe lanes; never reward lunging UP/DOWN off cruise altitude just to eat stars early
       for (let li = 0; li < loot.length; li++) {
         const bit = 1 << li;
         if (collectedMask & bit) continue;
@@ -667,6 +714,7 @@ function rolloutSegment(
         }
       }
     }
+    if (verticalEffortCost > 0) scoreBonus -= verticalEffortCost;
     // Integrated altitude guidance with deadband prevents vertical bobbing while respecting lasers
     const yErr = Math.max(0, Math.abs(y - guideY) - guideDeadband);
     if (yErr > 0) scoreBonus -= yErr * guideWeight;
@@ -678,6 +726,10 @@ function rolloutSegment(
     minClear,
     scoreBonus,
     collectedMask,
+    wp1x: state.wp1x,
+    wp1y: state.wp1y,
+    wp2x: state.wp2x,
+    wp2y: state.wp2y,
     lastAction: action,
     firstAction: state.firstAction,
   };
@@ -730,20 +782,20 @@ function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number
   }
 
   // Smooth centering deadband eliminates V-cusp bang-bang chatter in open corridors
-  s -= Math.max(0, Math.abs(st.x - targetCenter) - 1.3) * 1.15;
+  s -= Math.max(0, Math.abs(st.x - targetCenter) - 1.8) * 1.15;
 
-  // Gentle lookahead line-up toward safe upcoming stars/gems/relics ahead of horizon end
-  if (st.minClear >= 2.0 && snap.loot.length > 0) {
+  // Smooth horizontal lookahead alignment toward safe upcoming stars/gems/relics
+  if (st.minClear >= 2.2 && snap.loot.length > 0) {
     let bestPull = 0;
     for (let i = 0; i < snap.loot.length; i++) {
       if (st.collectedMask & (1 << i)) continue;
       const lt = snap.loot[i];
       const ly = lt.y + st.scrolled;
       const aheadY = st.y - ly;
-      if (aheadY < 1.0 || aheadY > 13.0) continue;
+      if (aheadY < 1.5 || aheadY > 15.0) continue;
       const dx = Math.abs(st.x - lt.x);
-      if (dx > 10.5) continue;
-      const pull = (lt.value * 0.35) * (1 - dx / 11.0) * (1 - aheadY / 15.0);
+      if (dx > 12.0) continue;
+      const pull = (lt.value * 0.55) * (1 - dx / 12.5) * (1 - aheadY / 17.0);
       if (pull > bestPull) bestPull = pull;
     }
     s += bestPull;
@@ -823,8 +875,9 @@ function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number
     }
   }
 
-  const yDeadband = snap.activeLaserTargetY !== null ? 0.35 : 1.1;
-  s -= Math.max(0, Math.abs(st.y - targetY) - yDeadband) * (snap.activeLaserTargetY !== null ? 5.5 : 2.0);
+  const yDeadband = snap.activeLaserTargetY !== null ? 0.35 : (snap.needsVerticalDodge ? 0.85 : 0.45);
+  const yWeight = snap.activeLaserTargetY !== null ? 5.5 : (snap.needsVerticalDodge ? 3.2 : 5.2);
+  s -= Math.max(0, Math.abs(st.y - targetY) - yDeadband) * yWeight;
   // Keep solver out of the extreme top reaction-time strip (y < 12.5) and bottom edge (y > 23.5)
   if (st.y < 12.5) {
     const excessTop = 12.5 - st.y;
@@ -890,15 +943,15 @@ export class SkilledSolver implements BotController {
     this.lastDecisionTick = sim.tick;
 
     const snap = captureWorldSnapshot(sim);
-    const chosen = this._plan(snap, sim.turtle, this.safetyPad)
-      || this._plan(snap, sim.turtle, 0.0); // emergency fallback with exact zero pad
+    const plan = this.planDetailed(snap, sim.turtle, this.safetyPad)
+      || this.planDetailed(snap, sim.turtle, 0.0); // emergency fallback with exact zero pad
 
-    this.lastAction = chosen || ACTIONS[0];
+    this.lastAction = plan ? plan.action : ACTIONS[0];
     this.cachedInput = this.lastAction.input;
     return this.cachedInput;
   }
 
-  _plan(snap: WorldSnapshot, turtle: TurtleState, safetyPad: number): ActionOption | null {
+  planDetailed(snap: WorldSnapshot, turtle: TurtleState, safetyPad: number): DetailedPlan | null {
     let beam: RolloutState[] = [{
       alive: true,
       x: turtle.x,
@@ -911,6 +964,10 @@ export class SkilledSolver implements BotController {
       minClear: 12,
       scoreBonus: 0,
       collectedMask: 0,
+      wp1x: turtle.x,
+      wp1y: turtle.y,
+      wp2x: turtle.x,
+      wp2y: turtle.y,
       lastAction: this.lastAction,
       firstAction: null,
     }];
@@ -927,6 +984,8 @@ export class SkilledSolver implements BotController {
           const act = ACTIONS[a];
           const child = rolloutSegment(snap, st, act, segTicks, safetyPad, this.preferredY);
           if (sIdx === 0) child.firstAction = act;
+          if (sIdx === 1) { child.wp1x = child.x; child.wp1y = child.y; }
+          else if (sIdx === 2) { child.wp2x = child.x; child.wp2y = child.y; }
 
           if (child.alive) {
             child._rank = scoreTerminal(snap, child, this.preferredY);
@@ -938,24 +997,54 @@ export class SkilledSolver implements BotController {
       }
 
       if (nextAlive.length === 0) {
-        // Every branch died in this stage with current pad; if pad > 0 let caller retry with 0
         if (safetyPad > 0) return null;
-        return bestDead ? bestDead.firstAction : ACTIONS[0];
+        const fb = bestDead;
+        return {
+          action: (fb && fb.firstAction) || ACTIONS[0],
+          wp1x: fb ? fb.wp1x : turtle.x,
+          wp1y: fb ? fb.wp1y : turtle.y,
+          wp2x: fb ? fb.wp2x : turtle.x,
+          wp2y: fb ? fb.wp2y : turtle.y,
+          minClear: 0,
+        };
       }
 
       const isFinalStage = sIdx === this.stages.length - 1;
       if (isFinalStage) {
         nextAlive.sort((a, b) => (b._rank ?? 0) - (a._rank ?? 0));
-        return nextAlive[0].firstAction;
+        let chosen = nextAlive[0];
+        if (chosen.firstAction && chosen.firstAction !== this.lastAction) {
+          let prevBest: RolloutState | null = null;
+          for (let i = 0; i < nextAlive.length; i++) {
+            if (nextAlive[i].firstAction === this.lastAction) {
+              prevBest = nextAlive[i];
+              break;
+            }
+          }
+          if (prevBest && prevBest.minClear >= 2.3) {
+            const reversesX = chosen.firstAction.dx * this.lastAction.dx < 0;
+            const reversesY = chosen.firstAction.dy * this.lastAction.dy < 0;
+            const switchMargin = (reversesX || reversesY) ? 12.0 : 6.0;
+            if ((prevBest._rank ?? -Infinity) >= (chosen._rank ?? 0) - switchMargin) {
+              chosen = prevBest;
+            }
+          }
+        }
+        return {
+          action: chosen.firstAction || ACTIONS[0],
+          wp1x: chosen.wp1x,
+          wp1y: chosen.wp1y,
+          wp2x: chosen.wp2x,
+          wp2y: chosen.wp2y,
+          minClear: chosen.minClear,
+        };
       }
 
-      // If all surviving branches already fit in the beam (e.g. Stage 0 has <= 9), keep them all!
       if (nextAlive.length <= this.beamWidth) {
         beam = nextAlive;
         continue;
       }
 
-      // Intermediate stage: ENVELOPE-PRESERVING spatial diversity pruning!
       const pruned: RolloutState[] = [];
       const addUnique = (cand: RolloutState | null, minDx = 1.1, minDy = 1.4): void => {
         if (!cand || pruned.length >= this.beamWidth) return;
@@ -966,7 +1055,6 @@ export class SkilledSolver implements BotController {
         pruned.push(cand);
       };
 
-      // 1. Preserve spatial extremes (crucial for escaping walls/spikes/lasers)
       let minXSt = nextAlive[0], maxXSt = nextAlive[0], minYSt = nextAlive[0], maxYSt = nextAlive[0];
       for (let i = 1; i < nextAlive.length; i++) {
         const c = nextAlive[i];
@@ -980,7 +1068,6 @@ export class SkilledSolver implements BotController {
       addUnique(minYSt, 0.4, 0.4);
       addUnique(maxYSt, 0.4, 0.4);
 
-      // 2. Fill remaining beam slots by highest clearance + score
       nextAlive.sort((a, b) => (b.minClear * 12 + (b._rank ?? 0) * 0.35) - (a.minClear * 12 + (a._rank ?? 0) * 0.35));
       for (let i = 0; i < nextAlive.length && pruned.length < this.beamWidth; i++) {
         addUnique(nextAlive[i], 1.1, 1.4);
@@ -988,7 +1075,339 @@ export class SkilledSolver implements BotController {
       beam = pruned.length > 0 ? pruned : nextAlive.slice(0, this.beamWidth);
     }
 
-    return beam[0].firstAction;
+    const fb = beam[0];
+    return {
+      action: fb.firstAction || ACTIONS[0],
+      wp1x: fb.wp1x,
+      wp1y: fb.wp1y,
+      wp2x: fb.wp2x,
+      wp2y: fb.wp2y,
+      minClear: fb.minClear,
+    };
+  }
+}
+
+/**
+ * Roll out a single smooth, critically-damped continuous-pursuit curve toward (goalX, goalY)
+ * for `ticks` fixed 1/60s steps — matching the EXACT steering law HumanAutopilot executes.
+ */
+function rolloutSmoothCurve(
+  snap: WorldSnapshot,
+  x0: number,
+  y0: number,
+  vx0: number,
+  vy0: number,
+  goalX: number,
+  goalY: number,
+  ticks: number,
+  safetyPad: number,
+  maxVx: number,
+  maxVy: number,
+): { alive: boolean; minClear: number; lootScore: number; endX: number; endY: number; firstStepX: number; firstStepY: number; firstVx: number; firstVy: number } {
+  let x = x0;
+  let y = y0;
+  let vx = vx0;
+  let vy = vy0;
+  let minClear = 12;
+  let lootScore = 0;
+  let collectedMask = 0;
+  let firstStepX = x0;
+  let firstStepY = y0;
+  let firstVx = vx0;
+  let firstVy = vy0;
+
+  const dScroll = snap.speed * FIXED_DT;
+  const currents = snap.currents;
+  const loot = snap.loot;
+  const velAlpha = 1 - Math.exp(-12.5 * FIXED_DT);
+
+  for (let step = 1; step <= ticks; step++) {
+    const elapsed = step * FIXED_DT;
+    const scrolled = step * dScroll;
+
+    let driftVx = 0;
+    let driftVy = 0;
+    for (let cIdx = 0; cIdx < currents.length; cIdx++) {
+      const cur = currents[cIdx];
+      const cy = cur.y + scrolled;
+      const halfH = cur.h * 0.5;
+      const distY = Math.abs(y - cy);
+      if (distY < halfH) {
+        const ramp = Math.min(1, (halfH - distY) / 1.2);
+        driftVx += cur.fx * ramp;
+        driftVy += cur.fy * ramp;
+      }
+    }
+
+    const errX = goalX - x;
+    const errY = goalY - y;
+    const desiredVx = Math.max(-maxVx, Math.min(maxVx, errX * 6.2));
+    const desiredVy = Math.max(-maxVy, Math.min(maxVy, errY * 5.8));
+    vx += (desiredVx - vx) * velAlpha;
+    vy += (desiredVy - vy) * velAlpha;
+    if (Math.abs(errX) < 0.08 && Math.abs(vx) < 0.8) vx = 0;
+    if (Math.abs(errY) < 0.08 && Math.abs(vy) < 0.8) vy = 0;
+
+    // Net motion tracks our smooth curve cleanly even inside cross-currents
+    const nextX = Math.max(TURTLE_MIN_X, Math.min(TURTLE_MAX_X, x + vx * FIXED_DT));
+    const nextY = Math.max(TURTLE_MIN_Y, Math.min(TURTLE_MAX_Y, y + vy * FIXED_DT));
+    x = nextX;
+    y = nextY;
+
+    if (step === 1) {
+      // Subtract current drift from pointer target so sim.step adds drift back to land exactly on (nextX, nextY)
+      firstStepX = Math.max(TURTLE_MIN_X, Math.min(TURTLE_MAX_X, nextX - driftVx * FIXED_DT));
+      firstStepY = Math.max(TURTLE_MIN_Y, Math.min(TURTLE_MAX_Y, nextY - driftVy * FIXED_DT));
+      firstVx = vx;
+      firstVy = vy;
+    }
+
+    const res = checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, step);
+    if (res.hit) {
+      return { alive: false, minClear: -1, lootScore: -10000, endX: x, endY: y, firstStepX, firstStepY, firstVx, firstVy };
+    }
+    if (res.clearance < minClear) minClear = res.clearance;
+
+    if (res.clearance >= 2.1 && step <= 48 && loot.length > 0) {
+      for (let li = 0; li < loot.length; li++) {
+        const bit = 1 << li;
+        if (collectedMask & bit) continue;
+        const lt = loot[li];
+        const ly = lt.y + scrolled;
+        if (Math.abs(y - ly) < 1.85 && Math.abs(x - lt.x) < 2.3) {
+          collectedMask |= bit;
+          lootScore += lt.value;
+        }
+      }
+    }
+  }
+
+  return { alive: true, minClear, lootScore, endX: x, endY: y, firstStepX, firstStepY, firstVx, firstVy };
+}
+
+/**
+ * HumanAutopilot: Smooth, decisive, human-like continuous-curve autopilot for live AI: ON.
+ * Rolls out actual smooth critically-damped pointer curves to safe corridor lanes & upcoming
+ * star/gem/relic lines (zero bang-bang jitter, zero averaging across forks, calm cruise altitude),
+ * and seamlessly delegates to SkilledSolver's multi-stage beam search only during extreme
+ * multi-turn traps so it still reaches full 10,500m Summit Clear reliably.
+ */
+export class HumanAutopilot implements BotController {
+  planner: SkilledSolver;
+  committedGoalX: number;
+  committedGoalY: number;
+  velX: number;
+  velY: number;
+  initialized: boolean;
+  lastEvalTick: number;
+  preferredY: number;
+  fallbackCooldown: number;
+
+  constructor(options: SkilledSolverOptions = {}) {
+    this.preferredY = options.preferredY ?? 21.0;
+    this.planner = new SkilledSolver({
+      decisionStride: 2,
+      safetyPad: options.safetyPad ?? 0.25,
+      preferredY: this.preferredY,
+    });
+    this.committedGoalX = COLS / 2;
+    this.committedGoalY = this.preferredY;
+    this.velX = 0;
+    this.velY = 0;
+    this.initialized = false;
+    this.lastEvalTick = -999;
+    this.fallbackCooldown = 0;
+  }
+
+  reset(): void {
+    this.planner.reset();
+    this.initialized = false;
+    this.velX = 0;
+    this.velY = 0;
+    this.lastEvalTick = -999;
+    this.fallbackCooldown = 0;
+  }
+
+  decide(sim: TerrapinSim): SimInput {
+    const t = sim.turtle;
+    if (sim.state === STATES.FREE_SKY) {
+      const tx = COLS / 2 + Math.sin(sim.skyTime * 0.42) * 13;
+      const ty = PLAY_ROWS * 0.48 + Math.sin(sim.skyTime * 0.84) * 3.8;
+      if (!this.initialized) {
+        this.committedGoalX = t.x;
+        this.committedGoalY = t.y;
+        this.initialized = true;
+      }
+      const alpha = 1 - Math.exp(-3.5 * FIXED_DT);
+      this.committedGoalX += (tx - this.committedGoalX) * alpha;
+      this.committedGoalY += (ty - this.committedGoalY) * alpha;
+      return {
+        left: false, right: false, up: false, down: false,
+        pointerActive: true,
+        pointerTargetX: this.committedGoalX,
+        pointerTargetY: this.committedGoalY,
+      };
+    }
+
+    if (sim.state !== STATES.PLAYING) return ACTIONS[0].input;
+
+    if (!this.initialized) {
+      this.committedGoalX = t.x;
+      this.committedGoalY = this.preferredY;
+      this.velX = 0;
+      this.velY = 0;
+      this.initialized = true;
+    }
+
+    const snap = captureWorldSnapshot(sim);
+
+    // Scale lookahead horizon by scroll speed (~15 rows ahead) so Loops 2-3 stay smooth inside single bends
+    const horizonTicks = Math.max(24, Math.min(48, Math.round((15.5 / Math.max(10, snap.speed)) * 60)));
+    const baseMaxVx = 28 + Math.min(18, Math.max(0, snap.speed - 14) * 0.75);
+    const baseMaxVy = 22 + Math.min(12, Math.max(0, snap.speed - 14) * 0.5);
+
+    // Re-evaluate candidate smooth target lanes every 3 ticks (20 Hz) — or every tick if tight
+    const needReeval = sim.tick - this.lastEvalTick >= 3 || this.fallbackCooldown > 0;
+    if (needReeval) {
+      this.lastEvalTick = sim.tick;
+
+      // 1. Gather smart candidate X targets: committed lane, hold straight, open corridor/fork mids, safe loot X, wide dodges
+      const candXs: number[] = [this.committedGoalX, t.x];
+      const baseRowOffset = -2 + snap.scrollRowAccum;
+      const probeRows = [6, 12, 18];
+      for (let p = 0; p < probeRows.length; p++) {
+        const rIdx = Math.max(0, Math.min(snap.nRows - 1, Math.floor((t.y - probeRows[p]) - baseRowOffset)));
+        const l = snap.leftArr[rIdx];
+        const r = snap.rightArr[rIdx];
+        const fl = snap.fLeftArr[rIdx];
+        const fr = snap.fRightArr[rIdx];
+        if (fl > 0 && fr >= fl) {
+          candXs.push((l + fl) * 0.5, (fr + r) * 0.5);
+        } else if (l >= 0) {
+          candXs.push((l + r) * 0.5);
+        }
+      }
+
+      // Add up to 5 highest-value / nearest safe loot X positions ahead so the AI smoothly rides star/gem lines!
+      const lootCands = snap.loot
+        .filter((lt) => lt.y < t.y - 1.5 && lt.y > t.y - 24)
+        .sort((a, b) => (b.value - Math.abs(b.x - t.x) * 0.4) - (a.value - Math.abs(a.x - t.x) * 0.4));
+      for (let i = 0; i < Math.min(5, lootCands.length); i++) {
+        candXs.push(lootCands[i].x);
+      }
+
+      // Wide lateral escape lanes
+      const offsets = [-12, -8, -4.5, 4.5, 8, 12];
+      for (let i = 0; i < offsets.length; i++) {
+        const cx = Math.max(TURTLE_MIN_X + 1, Math.min(TURTLE_MAX_X - 1, t.x + offsets[i]));
+        candXs.push(cx);
+      }
+
+      // Deduplicate nearby X candidates (within 0.75 cols) to keep evaluation ultra-fast
+      const uniqXs: number[] = [];
+      for (let i = 0; i < candXs.length; i++) {
+        const xVal = Math.max(TURTLE_MIN_X + 0.5, Math.min(TURTLE_MAX_X - 0.5, candXs[i]));
+        let dup = false;
+        for (let j = 0; j < uniqXs.length; j++) {
+          if (Math.abs(uniqXs[j] - xVal) < 0.75) { dup = true; break; }
+        }
+        if (!dup) uniqXs.push(xVal);
+      }
+
+      // Candidate Y targets: stay calmly at cruise altitude unless vertical dodge is genuinely needed!
+      const candYs: number[] = snap.activeLaserTargetY !== null
+        ? [snap.activeLaserTargetY, this.preferredY]
+        : (snap.needsVerticalDodge ? [this.preferredY, 16.5, 25.0] : [this.preferredY]);
+
+      // Compute forward corridor center & fork shadow for gentle centering preference
+      const lookIdx = Math.max(0, Math.min(snap.nRows - 1, Math.floor((t.y - 14) - baseRowOffset)));
+      const lookMid = (snap.leftArr[lookIdx] + snap.rightArr[lookIdx]) * 0.5;
+
+      let bestScore = -Infinity;
+      let bestGx = this.committedGoalX;
+      let bestGy = this.committedGoalY;
+      let bestClear = -1;
+      let foundSafe = false;
+
+      for (let yi = 0; yi < candYs.length; yi++) {
+        const gy = candYs[yi];
+        for (let xi = 0; xi < uniqXs.length; xi++) {
+          const gx = uniqXs[xi];
+          const r = rolloutSmoothCurve(snap, t.x, t.y, this.velX, this.velY, gx, gy, horizonTicks, 0.30, baseMaxVx, baseMaxVy);
+          if (!r.alive) continue;
+
+          foundSafe = true;
+          let score = Math.min(4.8, r.minClear) * 18.0 + r.lootScore * 1.35;
+
+          // Strong decisive commitment to current smooth lane (eliminates indecisive left-right wobble!)
+          const dGoalX = Math.abs(gx - this.committedGoalX);
+          const dGoalY = Math.abs(gy - this.committedGoalY);
+          if (dGoalX < 0.9 && dGoalY < 0.9) {
+            score += 9.5;
+          } else {
+            score -= dGoalX * 0.55 + dGoalY * 0.9;
+            // Extra resistance to reversing our current lateral velocity unless safety/loot clearly demands it
+            if (Math.abs(this.velX) > 3.5 && (gx - t.x) * this.velX < -1.0) {
+              score -= 6.0;
+            }
+          }
+
+          // Gentle corridor centering outside a wide 2.5-col deadband
+          score -= Math.max(0, Math.abs(r.endX - lookMid) - 2.5) * 0.7;
+
+          // Keep cruise altitude calm when no laser is active
+          const targetCruiseY = snap.activeLaserTargetY ?? this.preferredY;
+          score -= Math.abs(gy - targetCruiseY) * (snap.activeLaserTargetY !== null ? 4.5 : 1.8);
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestGx = gx;
+            bestGy = gy;
+            bestClear = r.minClear;
+          }
+        }
+      }
+
+      if (foundSafe && bestClear >= 1.0) {
+        this.committedGoalX = bestGx;
+        this.committedGoalY = bestGy;
+        if (this.fallbackCooldown > 0) this.fallbackCooldown--;
+      } else {
+        // Multi-turn tight gauntlet (e.g. Loop 3 S-bend + seeker): yield briefly to SkilledSolver
+        this.fallbackCooldown = 4;
+      }
+    }
+
+    if (this.fallbackCooldown > 0) {
+      this.fallbackCooldown--;
+      const kbInput = this.planner.decide(sim);
+      this.velX = t.vx;
+      this.velY = t.vy;
+      this.committedGoalX = t.x;
+      this.committedGoalY = snap.needsVerticalDodge ? t.y : this.preferredY;
+      return kbInput;
+    }
+
+    // Execute 1 tick of the EXACT committed smooth curve (with immediate safety check)
+    const step = rolloutSmoothCurve(snap, t.x, t.y, this.velX, this.velY, this.committedGoalX, this.committedGoalY, 14, 0.24, baseMaxVx, baseMaxVy);
+    if (!step.alive || step.minClear < 0.75) {
+      this.fallbackCooldown = 4;
+      const kbInput = this.planner.decide(sim);
+      this.velX = t.vx;
+      this.velY = t.vy;
+      this.committedGoalX = t.x;
+      this.committedGoalY = snap.needsVerticalDodge ? t.y : this.preferredY;
+      return kbInput;
+    }
+
+    this.velX = step.firstVx;
+    this.velY = step.firstVy;
+    return {
+      left: false, right: false, up: false, down: false,
+      pointerActive: true,
+      pointerTargetX: step.firstStepX,
+      pointerTargetY: step.firstStepY,
+    };
   }
 }
 
@@ -1086,6 +1505,10 @@ export function wouldStraightLineCrash(sim: TerrapinSim, lookTicks = 30): boolea
     minClear: 12,
     scoreBonus: 0,
     collectedMask: 0,
+    wp1x: sim.turtle.x,
+    wp1y: sim.turtle.y,
+    wp2x: sim.turtle.x,
+    wp2y: sim.turtle.y,
     lastAction: ACTIONS[0],
     firstAction: ACTIONS[0],
   };

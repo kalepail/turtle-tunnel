@@ -17,7 +17,7 @@ import {
   TerrapinSim,
   normalizeSeedLabel,
 } from './game-core.ts';
-import type { SkilledSolver } from './solver.ts';
+import type { HumanAutopilot } from './solver.ts';
 import { PHOSPHOR_MODES } from './palettes.ts';
 import { createAudioEngine } from './audio.ts';
 import {
@@ -476,10 +476,10 @@ resizeCanvas();
 // =========================================================================
 const urlParams = new URLSearchParams(window.location.search);
 let verifiedSeeds = [
-  'TERRAPIN-07', 'TERRAPIN-04', 'TERRAPIN-16', 'TERRAPIN-17',
-  'TERRAPIN-21', 'TERRAPIN-22', 'TERRAPIN-24', 'TERRAPIN-26',
-  'TERRAPIN-28', 'TERRAPIN-30', 'TERRAPIN-33', 'TERRAPIN-34',
-  'TERRAPIN-35', 'TERRAPIN-42',
+  'TERRAPIN-07', 'TERRAPIN-04', 'TERRAPIN-05', 'TERRAPIN-08',
+  'TERRAPIN-09', 'TERRAPIN-12', 'TERRAPIN-14', 'TERRAPIN-15',
+  'TERRAPIN-21', 'TERRAPIN-26', 'TERRAPIN-28', 'TERRAPIN-30',
+  'TERRAPIN-34', 'TERRAPIN-35',
 ];
 let seedIdx = 0;
 let activeSeed = urlParams.get('seed')
@@ -492,14 +492,14 @@ const startDistanceParam = startParamRaw !== null && Number.isFinite(Number(star
   ? Math.max(0, Math.min(SUMMIT_ALTITUDE - 20, Number(startParamRaw)))
   : null;
 
-let solver: SkilledSolver | null = null;
-let solverPromise: Promise<SkilledSolver> | null = null;
+let solver: HumanAutopilot | null = null;
+let solverPromise: Promise<HumanAutopilot> | null = null;
 
-function ensureSolver(): Promise<SkilledSolver> {
+function ensureSolver(): Promise<HumanAutopilot> {
   if (solver) return Promise.resolve(solver);
   if (!solverPromise) {
-    solverPromise = import('./solver.ts').then(({ SkilledSolver }) => {
-      solver = new SkilledSolver({ decisionStride: 3, safetyPad: 0.24 });
+    solverPromise = import('./solver.ts').then(({ HumanAutopilot }) => {
+      solver = new HumanAutopilot({ safetyPad: 0.25 });
       return solver;
     });
   }
@@ -1439,28 +1439,29 @@ function updateVisualFx(dt: number): void {
         particles.push({
           x: sim.turtle.x + (Math.random() * 4.4 - 2.2),
           y: sim.turtle.y + (Math.random() * 2.4 - 1.2),
-          vx: isVertGust ? (Math.random() * 2 - 1) : (sim.lastDriftX >= 0 ? 18 : -18),
-          vy: isVertGust ? (sim.lastDriftY <= 0 ? -16 : 16) : (speed * 0.25),
+          vx: isVertGust ? (Math.random() * 1.6 - 0.8) : (sim.lastDriftX >= 0 ? 8.5 : -8.5),
+          vy: isVertGust ? (sim.lastDriftY <= 0 ? -7.5 : 7.5) : (speed * 0.2),
           ch: isVertGust ? (sim.lastDriftY <= 0 ? '^' : 'v') : (sim.lastDriftX >= 0 ? '>' : '<'),
           color: gustCol,
-          life: 0.24,
-          maxLife: 0.28,
+          life: 0.28,
+          maxLife: 0.32,
         });
       }
-      // Seeker missile smoke & ember trail
+      // Seeker missile smoke & ember trail (heavy sputter smoke in final 1.0s of fuel)
       if (sim.projectiles && sim.projectiles.length > 0) {
         for (let i = 0; i < sim.projectiles.length; i++) {
           const pr = sim.projectiles[i];
           if (pr.type !== 'SEEKER') continue;
+          const lowFuel = pr.fuel <= 1.0;
           particles.push({
             x: pr.x - Math.cos(pr.ang) * 0.9,
             y: pr.y - Math.sin(pr.ang) * 0.65,
-            vx: -Math.cos(pr.ang) * 2.5 + (Math.random() * 1.4 - 0.7),
-            vy: -Math.sin(pr.ang) * 1.8 + 2.0,
-            ch: Math.random() < 0.45 ? ':' : '.',
-            color: Math.random() < 0.4 ? p.warning : p.hazard,
-            life: 0.28,
-            maxLife: 0.32,
+            vx: -Math.cos(pr.ang) * (lowFuel ? 1.4 : 2.8) + (Math.random() * 1.6 - 0.8),
+            vy: -Math.sin(pr.ang) * (lowFuel ? 1.0 : 2.0) + 2.0,
+            ch: lowFuel ? (Math.random() < 0.5 ? 'o' : ':') : (Math.random() < 0.45 ? ':' : '.'),
+            color: lowFuel ? p.hudDim : (Math.random() < 0.4 ? p.warning : p.hazard),
+            life: lowFuel ? 0.42 : 0.28,
+            maxLife: lowFuel ? 0.46 : 0.32,
           });
         }
       }

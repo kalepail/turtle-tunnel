@@ -164,6 +164,8 @@ export interface SeekerProjectile {
   y: number;
   ang: number;
   speed: number;
+  maxSpeed: number;
+  boostTimer: number;
   turnRate: number;
   fuel: number;
   armTimer: number;

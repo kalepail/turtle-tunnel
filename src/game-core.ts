@@ -871,7 +871,7 @@ export class TerrapinSim {
         const allowLaser = z === 2 || z === 6 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 2);
         const allowSweep = z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 1);
         const allowTurret = z === 2 || z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || loop >= 2;
-        const allowMissile = z === 4 || z === 6 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 3);
+        const allowMissile = z >= 2 || loop >= 2;
 
         const tryWallMount = <T extends Obstacle>(
           width: number,
@@ -967,14 +967,14 @@ export class TerrapinSim {
           this.missileCooldown = Math.max(this.missileCooldown, 20);
           this.turretCooldown = Math.max(this.turretCooldown, 12);
         }
-        // C. Seeker Missile Launcher Pod (Magma Z5, Abyss Z7, Astral Z8, Solar Corona, Loop 2+)
+        // C. Heat-Seeking Missile Turret (Ancient Ruins Z3+ onward; signature in Magma Z5, Abyss Z7, Astral Z8, Solar Corona)
         else if (
           allowMissile &&
           row.forkLeft < 0 &&
           spanW >= 14 &&
           this.missileCooldown <= 0 &&
           this.rowsSinceObstacle >= 6 &&
-          roll < ((z === 4 || z === 6 || z === FINALE_ZONE_IDX) ? 0.43 : 0.35)
+          roll < ((z === 4 || z === 6 || z === FINALE_ZONE_IDX) ? 0.44 : (z <= 3 ? 0.28 : 0.36))
         ) {
           spawned = tryWallMount(2.6, 1.5, (side, mx) => ({
             type: 'MISSILE_POD',
@@ -990,7 +990,7 @@ export class TerrapinSim {
           }));
           if (spawned) {
             this.obstacleCooldown = minCd + 4;
-            this.missileCooldown = loop >= 2 ? 28 : 36;
+            this.missileCooldown = loop >= 2 ? 26 : (z <= 3 ? 42 : 34);
             this.laserCooldown = Math.max(this.laserCooldown, 18);
           }
         }
@@ -1444,7 +1444,7 @@ export class TerrapinSim {
       for (let i = this.currents.length - 1; i >= 0; i--) {
         const cur = this.currents[i];
         cur.y += deltaRows;
-        cur.phase += dt * 13;
+        cur.phase += dt * 4.5;
         const halfH = cur.h * 0.5;
         const distY = Math.abs(t.y - cur.y);
         if (distY < halfH) {
@@ -1613,7 +1613,7 @@ export class TerrapinSim {
           }
         }
       } else if (ob.type === 'MISSILE_POD' && !isAttract) {
-        if (!ob.launched && ob.y >= 1.2 && ob.y <= 12.5) {
+        if (!ob.launched && ob.y >= 1.0 && ob.y <= 13.0) {
           if (!ob.armed) {
             let activeSeekers = 0;
             for (let pIdx = 0; pIdx < this.projectiles.length; pIdx++) {
@@ -1621,7 +1621,7 @@ export class TerrapinSim {
             }
             if (activeSeekers < 2) {
               ob.armed = true;
-              ob.lockTimer = 0.32;
+              ob.lockTimer = 0.42; // clear 0.42s laser sightline lock-on telegraph
               this.emit({ type: 'MISSILE_LOCK', x: ob.x, y: ob.y });
             }
           } else {
@@ -1629,23 +1629,26 @@ export class TerrapinSim {
             if (ob.lockTimer <= 0) {
               ob.launched = true;
               const dir = ob.side < 0 ? 1 : -1;
-              const baseAng = dir > 0 ? 0 : Math.PI;
+              // Angle ~32 deg downward into the open tunnel lane so missiles clear the barrel & actively chase
+              const baseAng = dir > 0 ? 0.55 : Math.PI - 0.55;
               const rawAim = Math.atan2((t.y - ob.y) / SEEKER_Y_SCALE, t.x - ob.x);
               let aimDelta = rawAim - baseAng;
               while (aimDelta > Math.PI) aimDelta -= Math.PI * 2;
               while (aimDelta < -Math.PI) aimDelta += Math.PI * 2;
-              const initAng = baseAng + Math.max(-0.28, Math.min(0.28, aimDelta));
+              const initAng = baseAng + Math.max(-0.52, Math.min(0.52, aimDelta));
               const nominalSpd = this.getNominalScrollSpeed(this.distance);
-              const seekerSpd = Math.min(22.5, Math.max(15.8, nominalSpd * 0.57 + 5.2));
+              const maxSpd = Math.min(24.5, Math.max(18.5, nominalSpd * 0.62 + 6.5));
               this.projectiles.push({
                 type: 'SEEKER',
                 x: ob.x + dir * 1.85,
                 y: ob.y,
                 ang: initAng,
-                speed: seekerSpd,
-                turnRate: 2.18,
-                fuel: 4.1,
-                armTimer: 0.23,
+                speed: 10.5,         // Stage 1: gentle tube ejection before booster ignites
+                maxSpeed: maxSpd,    // Stage 2: brisk booster chase speed
+                boostTimer: 0.24,
+                turnRate: 2.55,      // Fair capped turn rate (~2.4 deg/frame): fast enough to chase, escapable via sharp cuts
+                fuel: 4.4,
+                armTimer: 0.26,
                 nearMissed: false,
               });
               this.emit({ type: 'MISSILE_LAUNCH', x: ob.x, y: ob.y });
@@ -1826,18 +1829,32 @@ export class TerrapinSim {
       if (pr.type === 'SEEKER') {
         pr.fuel -= dt * timeScale;
         if (pr.armTimer > 0) pr.armTimer = Math.max(0, pr.armTimer - dt * timeScale);
+        if (pr.boostTimer > 0) {
+          pr.boostTimer = Math.max(0, pr.boostTimer - dt * timeScale);
+        } else if (pr.fuel > 1.0) {
+          // Stage 2 booster acceleration up to maxSpeed
+          pr.speed = Math.min(pr.maxSpeed, pr.speed + 42 * dt * timeScale);
+        } else {
+          // Low-fuel sputter phase (final 1.0s): speed & homing taper as fuel drains
+          pr.speed = Math.max(pr.maxSpeed * 0.72, pr.speed - 6.5 * dt * timeScale);
+        }
         if (pr.fuel <= 0) {
+          if (!isAttract) {
+            this.comboTimer = Math.max(this.comboTimer, 3.2);
+            this.awardPoints(120, pr.x, pr.y, 'hudBright', 'OUTRAN +');
+          }
           this.emit({ type: 'MISSILE_FIZZLE', x: pr.x, y: pr.y });
           this.projectiles.splice(i, 1);
           continue;
         }
 
-        // Smooth capped-turn-rate homing toward the turtle
+        // Smooth capped-turn-rate homing toward the turtle (weakens in low-fuel sputter window)
         const desiredAng = Math.atan2((t.y - pr.y) / SEEKER_Y_SCALE, t.x - pr.x);
         let angDiff = desiredAng - pr.ang;
         while (angDiff > Math.PI) angDiff -= Math.PI * 2;
         while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-        const maxTurn = pr.turnRate * dt * timeScale;
+        const turnScale = pr.fuel <= 1.0 ? 0.42 : (pr.boostTimer > 0 ? 0.72 : 1.0);
+        const maxTurn = pr.turnRate * turnScale * dt * timeScale;
         pr.ang += Math.max(-maxTurn, Math.min(maxTurn, angDiff));
 
         const prevPrX = pr.x;

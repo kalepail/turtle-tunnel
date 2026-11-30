@@ -387,10 +387,10 @@ export function createRenderer(
     drawChip('[C]', t.chronoTimer > 0, t.chronoTimer, 7.0, p.chrono);
     drawChip('[2]', t.doubleTimer > 0, t.doubleTimer, 10.0, p.double);
 
-    const hasSeeker = sim.projectiles && sim.projectiles.some(pr => pr.type === 'SEEKER');
-    if (hasSeeker && sim.state === STATES.PLAYING) {
+    const seekerCount = sim.projectiles ? sim.projectiles.reduce((n, pr) => n + (pr.type === 'SEEKER' ? 1 : 0), 0) : 0;
+    if (seekerCount > 0 && sim.state === STATES.PLAYING) {
       const lockBlink = Math.floor(sim.globalTime * 10) % 2 === 0;
-      const alertTxt = '! SEEKER !';
+      const alertTxt = seekerCount > 1 ? `! ${seekerCount}x SEEKER !` : '! SEEKER !';
       drawStr(alertTxt, COLS - alertTxt.length - 1, botRow, lockBlink ? p.hazardHot : p.warning, lockBlink ? 12 : 6);
     } else if (sim.activeCurrentKind && sim.state === STATES.PLAYING) {
       const gustBlink = Math.floor(sim.globalTime * 12) % 2 === 0;
@@ -673,10 +673,10 @@ export function createRenderer(
         const activeOnTurtle = Math.abs(t.y - curY) < halfBand;
         applyTextStyle(col, activeOnTurtle ? 6 : 3);
 
-        // Soft translucent band tint inside the cavern opening so gusts telegraph cleanly ahead
+        // Calm, clearly readable ASCII flow speed (~5 cols/s lateral, ~3 rows/s vertical)
         const stepRows = 1.65;
-        const driftX = (cur.phase * (cur.fx >= 0 ? 2.4 : -2.4)) % 5;
-        const driftY = isVert ? ((cur.phase * 1.4) % stepRows) * (cur.fy <= 0 ? -1 : 1) : 0;
+        const driftX = (cur.phase * (cur.fx >= 0 ? 1.1 : -1.1)) % 5;
+        const driftY = isVert ? ((cur.phase * 0.65) % stepRows) * (cur.fy <= 0 ? -1 : 1) : 0;
         for (let rOff = -halfBand + 0.6; rOff <= halfBand - 0.5; rOff += stepRows) {
           const rowY = curY + rOff + driftY;
           if (rowY < 0 || rowY >= PLAY_ROWS) continue;
@@ -847,6 +847,21 @@ export function createRenderer(
       } else if (ob.type === 'MISSILE_POD') {
         const locking = ob.armed && !ob.launched;
         const flash = locking && Math.floor(sim.globalTime * 22) % 2 === 0;
+        if (locking && sim.state === STATES.PLAYING) {
+          // Clear radar lock-on laser sightline from missile turret to the turtle
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = flash ? p.warning : p.hazard;
+          ctx.lineWidth = Math.max(1, cellH * 0.08);
+          ctx.globalAlpha = flash ? 0.55 : 0.25;
+          ctx.setLineDash([4, 5]);
+          ctx.beginPath();
+          ctx.moveTo(rx * cellW + halfW, sy * cellH + halfH);
+          ctx.lineTo(t.x * cellW + halfW, (PLAY_TOP + t.y) * cellH + halfH);
+          ctx.stroke();
+          ctx.restore();
+          resetDrawCache();
+        }
         const txt = ob.launched
           ? '[--]'
           : (ob.side < 0 ? (flash ? '[!M>' : '[=M>') : (flash ? '<M!]' : '<M=]'));
@@ -901,13 +916,37 @@ export function createRenderer(
           const txt = pr.vx >= 0 ? '==>' : '<==';
           drawStrFloat(txt, rx, py, p.warning, 13, true);
         } else if (pr.type === 'SEEKER') {
+          const lowFuel = pr.fuel <= 1.0;
+          const ejecting = pr.boostTimer > 0;
           const nose = seekerGlyph(pr.ang);
-          const blink = Math.floor(sim.globalTime * 20) % 2 === 0;
-          const col = blink ? p.hazardHot : p.warning;
-          drawStrFloat(nose, rx, py, col, 16, true);
+          const blink = Math.floor(sim.globalTime * (lowFuel ? 12 : 20)) % 2 === 0;
+          // Faint lock-on tether when actively hunting within close range (fades when fuel sputters)
+          if (!lowFuel && !ejecting && sim.state === STATES.PLAYING) {
+            const distToShip = Math.hypot(t.x - rx, t.y - ry);
+            if (distToShip < 13) {
+              ctx.save();
+              ctx.shadowBlur = 0;
+              ctx.strokeStyle = p.warning;
+              ctx.lineWidth = Math.max(1, cellH * 0.06);
+              ctx.globalAlpha = Math.max(0.08, (1 - distToShip / 13) * 0.28);
+              ctx.setLineDash([2, 6]);
+              ctx.beginPath();
+              ctx.moveTo(rx * cellW + halfW, py * cellH + halfH);
+              ctx.lineTo(t.x * cellW + halfW, (PLAY_TOP + t.y) * cellH + halfH);
+              ctx.stroke();
+              ctx.restore();
+              resetDrawCache();
+            }
+          }
+          const col = lowFuel
+            ? (blink ? p.warning : p.hudDim)
+            : (ejecting ? p.warning : (blink ? p.hazardHot : p.warning));
+          drawStrFloat(nose, rx, py, col, lowFuel ? 7 : 16, true);
           const tailX = rx - Math.cos(pr.ang) * 1.1;
           const tailY = py - Math.sin(pr.ang) * 0.72;
-          drawStrFloat(blink ? '*' : 'o', tailX, tailY, p.hazard, 12, true);
+          const tailCh = lowFuel ? (blink ? ':' : '.') : (ejecting ? '.' : (blink ? '*' : 'o'));
+          const tailCol = lowFuel ? p.hudDim : p.hazard;
+          drawStrFloat(tailCh, tailX, tailY, tailCol, lowFuel ? 3 : 12, true);
         }
       }
     }
