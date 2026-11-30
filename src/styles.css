@@ -222,22 +222,96 @@ html, body {
   touch-action: none;
 }
 
-.crt-screen.power-on {
-  animation: crtPowerOn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+.crt-screen.crt-booting #gameCanvas {
+  opacity: 0;
+  transform: scaleX(0.03) scaleY(0.006);
 }
 
-@keyframes crtPowerOn {
+.crt-screen.power-on #gameCanvas {
+  transform-origin: 50% 50%;
+  will-change: transform, filter, opacity;
+  animation: crtBeamWarmup 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.crt-boot-flash {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  border-radius: inherit;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+
+.crt-screen.power-on .crt-boot-flash {
+  display: block;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.96) 0%, var(--accent) 34%, transparent 74%),
+    linear-gradient(
+      to bottom,
+      transparent 44%,
+      rgba(255, 255, 255, 0.95) 49.5%,
+      rgba(255, 255, 255, 0.95) 50.5%,
+      transparent 56%
+    );
+  mix-blend-mode: screen;
+  animation: crtBeamFlash 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes crtBeamWarmup {
   0% {
-    transform: scaleY(0.18) scaleX(0.85);
-    filter: brightness(2.2) contrast(1.3);
+    opacity: 0;
+    transform: scaleX(0.03) scaleY(0.008);
+    filter: brightness(3.2) contrast(1.45);
   }
-  55% {
-    transform: scaleY(1.01) scaleX(1);
-    filter: brightness(1.35) contrast(1.1);
+  8% {
+    opacity: 1;
+    transform: scaleX(0.16) scaleY(0.01);
+    filter: brightness(3.0) contrast(1.4);
+  }
+  26% {
+    opacity: 1;
+    transform: scaleX(1.03) scaleY(0.014);
+    filter: brightness(2.6) contrast(1.3);
+  }
+  56% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1.024);
+    filter: brightness(1.55) contrast(1.16);
+  }
+  78% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(0.994);
+    filter: brightness(1.14) contrast(1.04);
   }
   100% {
-    transform: scaleY(1) scaleX(1);
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
     filter: brightness(1) contrast(1);
+  }
+}
+
+@keyframes crtBeamFlash {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.04) scaleY(0.03);
+  }
+  10% {
+    opacity: 1;
+    transform: scaleX(0.28) scaleY(0.04);
+  }
+  26% {
+    opacity: 0.95;
+    transform: scaleX(1.04) scaleY(0.05);
+  }
+  52% {
+    opacity: 0.42;
+    transform: scaleX(1) scaleY(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1) scaleY(1);
   }
 }
 
@@ -904,7 +978,12 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .crt-screen.power-on { animation: none; }
+  .crt-screen.crt-booting #gameCanvas {
+    opacity: 1;
+    transform: none;
+  }
+  .crt-screen.power-on #gameCanvas { animation: none; }
+  .crt-screen.power-on .crt-boot-flash { display: none; animation: none; }
   .crt-roll { display: none; }
   .crt-housing,
   .power-led,

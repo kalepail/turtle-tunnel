@@ -441,7 +441,7 @@ function resizeCanvas() {
     crtControls.style.maxWidth = '';
   }
 
-  canvasRect = canvas.getBoundingClientRect();
+  canvasRect = getCanvasBounds();
   touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
   if (chromeReady) updateSeedChrome();
 }
@@ -1033,8 +1033,14 @@ function getEffectivePointerGain(pointerType: string): number {
   return Number((base * tabletBoost).toFixed(3));
 }
 
+function getCanvasBounds(): DOMRect {
+  return crtScreen.classList.contains('power-on')
+    ? crtScreen.getBoundingClientRect()
+    : canvas.getBoundingClientRect();
+}
+
 function clientToGrid(clientX: number, clientY: number): { cx: number; cy: number } {
-  const rect = canvasRect && canvasRect.width > 0 ? canvasRect : canvas.getBoundingClientRect();
+  const rect = canvasRect && canvasRect.width > 0 ? canvasRect : getCanvasBounds();
   return {
     cx: ((clientX - rect.left) / Math.max(1, rect.width)) * COLS,
     cy: ((clientY - rect.top) / Math.max(1, rect.height)) * ROWS - PLAY_TOP,
@@ -1042,7 +1048,7 @@ function clientToGrid(clientX: number, clientY: number): { cx: number; cy: numbe
 }
 
 function isPointInsideCanvas(clientX: number, clientY: number): boolean {
-  const rect = canvasRect && canvasRect.width > 0 ? canvasRect : canvas.getBoundingClientRect();
+  const rect = canvasRect && canvasRect.width > 0 ? canvasRect : getCanvasBounds();
   return clientX >= rect.left && clientX <= rect.right &&
          clientY >= rect.top && clientY <= rect.bottom;
 }
@@ -1115,7 +1121,7 @@ function anchorRelativePointer(
 ): void {
   // Only measure rects on fresh discrete touchdown, never during mid-flight re-anchors
   if (!opts.skipRectRefresh) {
-    canvasRect = canvas.getBoundingClientRect();
+    canvasRect = getCanvasBounds();
     touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
   }
   lastPointerType = pointerType || 'mouse';
@@ -2142,14 +2148,32 @@ if (previewSummitMode) {
 } else if (autoPlayEnabled) {
   showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
 }
+function triggerCrtPowerOn(): void {
+  render(1);
+  crtScreen.classList.remove('crt-booting');
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reducedMotion) return;
+  // Force style flush so the beam animation always starts cleanly from 0% on the first painted frame
+  void crtScreen.offsetWidth;
+  crtScreen.classList.add('power-on');
+  const cleanup = () => {
+    crtScreen.classList.remove('power-on');
+    canvasRect = getCanvasBounds();
+  };
+  canvas.addEventListener('animationend', cleanup, { once: true });
+  window.setTimeout(cleanup, 700);
+}
+
 syncRenderSnapshot();
 loadVerifiedSeeds();
 fetchGlobalScores();
 if (autoPlayEnabled) {
   ensureSolver().then(() => {
+    triggerCrtPowerOn();
     lastTs = performance.now();
     requestAnimationFrame(frame);
   });
 } else {
+  triggerCrtPowerOn();
   requestAnimationFrame(frame);
 }
