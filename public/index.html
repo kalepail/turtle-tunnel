@@ -101,7 +101,8 @@
     overflow: hidden;
     overscroll-behavior: none;
     touch-action: none;
-    background:
+    background-color: var(--room-bg);
+    background-image:
       radial-gradient(circle at 50% 42%, #131920 0%, #090b0e 58%, #040507 100%);
     color: #d7e2dc;
     font-family: 'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace;
@@ -949,6 +950,7 @@
     flex: 1 1 0;
     min-width: 78px;
     max-width: 180px;
+    margin: 0;
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -1220,6 +1222,7 @@ import { SkilledSolver } from './solver.js';
   let glyphFont = "700 16px 'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace";
   let glowScale = 1.0;
   let layoutMode = 'desktop';
+  let lastViewportW = 0;
   let chromeReady = false;
   let touchDeckVisible = false;
   let canvasRect = null;
@@ -1473,8 +1476,11 @@ import { SkilledSolver } from './solver.js';
     if (document.activeElement === initialsInput) return;
 
     const { vw, vh } = getViewportSize();
+    const prevLayoutMode = layoutMode;
+    const prevVw = lastViewportW;
+    lastViewportW = vw;
     const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    const isShortLandscape = vh < 560 && vw > vh * 1.15;
+    const isShortLandscape = (vh < 635 || (isCoarse && vh <= 670)) && vw > vh * 1.15;
     const isCompactPortrait = vw < 680 && !isShortLandscape;
     const isTablet = !isShortLandscape && !isCompactPortrait && (vw < 1080 || isCoarse);
 
@@ -1482,6 +1488,20 @@ import { SkilledSolver } from './solver.js';
       : (isCompactPortrait ? 'portrait'
         : (isTablet ? 'tablet' : 'desktop'));
     cabinetWrap.dataset.layout = layoutMode;
+
+    // Auto-pause cleanly when folding/unfolding or switching pose mid-flight (never on SVH/LVH bar shifts)
+    if (
+      chromeReady &&
+      prevVw > 0 &&
+      sim.state === STATES.PLAYING &&
+      !autoPlayEnabled &&
+      (layoutMode !== prevLayoutMode || Math.abs(vw - prevVw) >= 120)
+    ) {
+      clearAllInputs();
+      sim.state = STATES.PAUSED;
+      syncPauseChrome();
+      syncWakeLock(false);
+    }
 
     // Proportional chrome scaling for large 1440p / 4K displays
     const uiScale = layoutMode === 'desktop'
@@ -1515,11 +1535,11 @@ import { SkilledSolver } from './solver.js';
       const fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
       const remainingH = availH - fullWidthCanvasH;
 
-      if (remainingH >= 64) {
-        // Tall modern phone: natural leftover space below full-width CRT becomes an unobstructed
-        // thumb rest without shrinking the playable CRT canvas by a single pixel.
+      if (remainingH >= 54) {
+        // Tall modern phone (incl. iPhone Duo outer portrait SVH): natural leftover space below
+        // full-width CRT becomes an unobstructed thumb rest without shrinking the CRT canvas.
         touchDeckVisible = true;
-        const deckReserve = Math.min(220, Math.max(64, remainingH - 6));
+        const deckReserve = Math.min(220, Math.max(50, remainingH - 6));
         availH = Math.max(fullWidthCanvasH, availH - deckReserve);
       }
       touchDeck.classList.toggle('visible', touchDeckVisible);
