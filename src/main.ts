@@ -210,6 +210,7 @@ function applyPhosphorChrome() {
   document.documentElement.style.setProperty('--accent', p.accent);
   document.documentElement.style.setProperty('--led-color', p.accent);
   document.documentElement.style.setProperty('--ambient-glow', p.glowRgba);
+  crtScreen.dataset.phosphor = p.id;
   const labelHtml = `<span class="dot" aria-hidden="true"></span>${p.label}`;
   btnPhosphor.innerHTML = labelHtml;
   btnMobPhosphor.innerHTML = labelHtml;
@@ -475,10 +476,10 @@ resizeCanvas();
 // =========================================================================
 const urlParams = new URLSearchParams(window.location.search);
 let verifiedSeeds = [
-  'TERRAPIN-07', 'TERRAPIN-08', 'TERRAPIN-09', 'TERRAPIN-11',
-  'TERRAPIN-19', 'TERRAPIN-22', 'TERRAPIN-34', 'TERRAPIN-37',
-  'TERRAPIN-45', 'TERRAPIN-46', 'TERRAPIN-47', 'TERRAPIN-53',
-  'TERRAPIN-54', 'TERRAPIN-60',
+  'TERRAPIN-07', 'TERRAPIN-04', 'TERRAPIN-16', 'TERRAPIN-17',
+  'TERRAPIN-21', 'TERRAPIN-22', 'TERRAPIN-24', 'TERRAPIN-26',
+  'TERRAPIN-28', 'TERRAPIN-30', 'TERRAPIN-33', 'TERRAPIN-34',
+  'TERRAPIN-35', 'TERRAPIN-42',
 ];
 let seedIdx = 0;
 let activeSeed = urlParams.get('seed')
@@ -498,7 +499,7 @@ function ensureSolver(): Promise<SkilledSolver> {
   if (solver) return Promise.resolve(solver);
   if (!solverPromise) {
     solverPromise = import('./solver.ts').then(({ SkilledSolver }) => {
-      solver = new SkilledSolver({ decisionStride: 2, safetyPad: 0.22 });
+      solver = new SkilledSolver({ decisionStride: 3, safetyPad: 0.24 });
       return solver;
     });
   }
@@ -1427,6 +1428,25 @@ function updateVisualFx(dt: number): void {
         life: isTurbo ? 0.34 : 0.24,
         maxLife: 0.35,
       });
+      // Directional wind-buffet streak particles streaming off the turtle inside currents
+      if (sim.activeCurrentKind && sim.state === STATES.PLAYING) {
+        const isVertGust = Math.abs(sim.lastDriftY) > Math.abs(sim.lastDriftX);
+        const gustCol = sim.activeCurrentKind === 'WATER'
+          ? p.zones[1].accent
+          : (sim.activeCurrentKind === 'THERMAL'
+            ? p.exhaust
+            : (sim.activeCurrentKind === 'GRAVITY' ? p.zones[7].accent : p.star));
+        particles.push({
+          x: sim.turtle.x + (Math.random() * 4.4 - 2.2),
+          y: sim.turtle.y + (Math.random() * 2.4 - 1.2),
+          vx: isVertGust ? (Math.random() * 2 - 1) : (sim.lastDriftX >= 0 ? 18 : -18),
+          vy: isVertGust ? (sim.lastDriftY <= 0 ? -16 : 16) : (speed * 0.25),
+          ch: isVertGust ? (sim.lastDriftY <= 0 ? '^' : 'v') : (sim.lastDriftX >= 0 ? '>' : '<'),
+          color: gustCol,
+          life: 0.24,
+          maxLife: 0.28,
+        });
+      }
       // Seeker missile smoke & ember trail
       if (sim.projectiles && sim.projectiles.length > 0) {
         for (let i = 0; i < sim.projectiles.length; i++) {
@@ -2022,6 +2042,13 @@ function frame(ts: number): void {
     advanceOffsetEase(FIXED_DT);
     const input = getCurrentInput();
     sim.step(FIXED_DT, input);
+    // Carry environmental wind/current drift into the locked relative pointer anchor so gusts
+    // genuinely push the turtle through the player's grip and require active counter-steering.
+    if (pointerActive && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
+      grabTurtleX += sim.lastDriftX;
+      grabTurtleY += sim.lastDriftY;
+      syncLockedRelativeTarget();
+    }
     reconcilePendingPointerAfterStep();
     consumeSimEvents();
     updateVisualFx(FIXED_DT);
@@ -2083,6 +2110,10 @@ window.__TERRAPIN__ = {
     glyphFontSize: Number(glyphFontSize.toFixed(2)),
     dpr,
     phosphor: pal().id,
+    crtBootComplete,
+    activeCurrentKind: sim.activeCurrentKind,
+    lastDriftX: Number(sim.lastDriftX.toFixed(4)),
+    lastDriftY: Number(sim.lastDriftY.toFixed(4)),
     showVictoryPlaque,
     leaderboardGlobal,
     topScore: highScores[0] ? highScores[0].score : 0,
@@ -2148,12 +2179,50 @@ if (previewSummitMode) {
 } else if (autoPlayEnabled) {
   showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
 }
+let crtBootComplete = false;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([
+    promise.catch(() => undefined),
+    new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), ms)),
+  ]);
+}
+
+function waitForWindowLoad(): Promise<void> {
+  if (document.readyState === 'complete') return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    window.addEventListener('load', () => resolve(), { once: true });
+  });
+}
+
+async function waitForBootAssets(): Promise<void> {
+  const fontsReady = document.fonts && document.fonts.ready
+    ? withTimeout(document.fonts.ready, 1000)
+    : Promise.resolve();
+  const tasks: Promise<unknown>[] = [
+    withTimeout(waitForWindowLoad(), 1500),
+    fontsReady,
+    withTimeout(loadVerifiedSeeds(), 1200),
+    withTimeout(fetchGlobalScores(), 1200),
+  ];
+  if (autoPlayEnabled) {
+    tasks.push(ensureSolver());
+  }
+  await Promise.all(tasks);
+}
+
 function triggerCrtPowerOn(): void {
+  if (crtBootComplete) return;
+  crtBootComplete = true;
+  // Re-measure with final loaded fonts/styles and paint frame 1 with real seeds & leaderboard
+  resizeCanvas();
+  syncRenderSnapshot();
   render(1);
+  crtHousing.classList.remove('booting');
   crtScreen.classList.remove('crt-booting');
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reducedMotion) return;
-  // Force style flush so the beam animation always starts cleanly from 0% on the first painted frame
+  // Force style flush so the beam animation starts cleanly from 0% on the first painted frame
   void crtScreen.offsetWidth;
   crtScreen.classList.add('power-on');
   const cleanup = () => {
@@ -2161,19 +2230,11 @@ function triggerCrtPowerOn(): void {
     canvasRect = getCanvasBounds();
   };
   canvas.addEventListener('animationend', cleanup, { once: true });
-  window.setTimeout(cleanup, 700);
+  window.setTimeout(cleanup, 820);
 }
 
-syncRenderSnapshot();
-loadVerifiedSeeds();
-fetchGlobalScores();
-if (autoPlayEnabled) {
-  ensureSolver().then(() => {
-    triggerCrtPowerOn();
-    lastTs = performance.now();
-    requestAnimationFrame(frame);
-  });
-} else {
+void waitForBootAssets().then(() => {
   triggerCrtPowerOn();
+  lastTs = performance.now();
   requestAnimationFrame(frame);
-}
+});

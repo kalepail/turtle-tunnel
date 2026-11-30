@@ -149,6 +149,17 @@ html, body {
   flex-shrink: 0;
 }
 
+.crt-housing.booting .power-led {
+  background: #ffb338;
+  box-shadow: 0 0 10px rgba(255, 179, 56, 0.8), 0 0 2px #fff inset;
+  animation: ledWarmup 0.65s ease-in-out infinite alternate;
+}
+
+@keyframes ledWarmup {
+  0% { opacity: 0.42; }
+  100% { opacity: 1; }
+}
+
 .mobile-quick-bar {
   display: none;
   align-items: center;
@@ -224,13 +235,29 @@ html, body {
 
 .crt-screen.crt-booting #gameCanvas {
   opacity: 0;
-  transform: scaleX(0.03) scaleY(0.006);
+  transform: scaleX(0.02) scaleY(0.006);
+}
+
+.crt-screen.crt-booting::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, var(--ambient-glow) 0%, transparent 46%);
+  opacity: 0.55;
+  animation: filamentStandby 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes filamentStandby {
+  0% { opacity: 0.25; }
+  100% { opacity: 0.65; }
 }
 
 .crt-screen.power-on #gameCanvas {
   transform-origin: 50% 50%;
   will-change: transform, filter, opacity;
-  animation: crtBeamWarmup 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: crtBeamWarmup 0.68s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .crt-boot-flash {
@@ -247,67 +274,72 @@ html, body {
 .crt-screen.power-on .crt-boot-flash {
   display: block;
   background:
-    radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.96) 0%, var(--accent) 34%, transparent 74%),
+    radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.98) 0%, var(--accent) 32%, transparent 72%),
     linear-gradient(
       to bottom,
-      transparent 44%,
-      rgba(255, 255, 255, 0.95) 49.5%,
-      rgba(255, 255, 255, 0.95) 50.5%,
-      transparent 56%
+      transparent 43%,
+      rgba(255, 255, 255, 0.98) 49.4%,
+      rgba(255, 255, 255, 0.98) 50.6%,
+      transparent 57%
     );
   mix-blend-mode: screen;
-  animation: crtBeamFlash 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: crtBeamFlash 0.68s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes crtBeamWarmup {
   0% {
     opacity: 0;
-    transform: scaleX(0.03) scaleY(0.008);
-    filter: brightness(3.2) contrast(1.45);
+    transform: scaleX(0.02) scaleY(0.006) translate3d(0, 0, 0);
+    filter: brightness(3.4) contrast(1.45) saturate(1.3);
   }
-  8% {
+  10% {
     opacity: 1;
-    transform: scaleX(0.16) scaleY(0.01);
-    filter: brightness(3.0) contrast(1.4);
+    transform: scaleX(0.18) scaleY(0.009) translate3d(0, 0, 0);
+    filter: brightness(3.2) contrast(1.4) saturate(1.3);
   }
-  26% {
+  28% {
     opacity: 1;
-    transform: scaleX(1.03) scaleY(0.014);
-    filter: brightness(2.6) contrast(1.3);
+    transform: scaleX(1.035) scaleY(0.012) translate3d(0, 0, 0);
+    filter: brightness(2.7) contrast(1.32) saturate(1.25);
   }
-  56% {
+  58% {
     opacity: 1;
-    transform: scaleX(1) scaleY(1.024);
-    filter: brightness(1.55) contrast(1.16);
+    transform: scaleX(1) scaleY(1.026) translate3d(0, -1px, 0);
+    filter: brightness(1.6) contrast(1.18) saturate(1.2);
   }
-  78% {
+  76% {
     opacity: 1;
-    transform: scaleX(1) scaleY(0.994);
-    filter: brightness(1.14) contrast(1.04);
+    transform: scaleX(1) scaleY(0.993) translate3d(0, 1px, 0);
+    filter: brightness(1.18) contrast(1.06) saturate(1.06);
+  }
+  88% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1.003) translate3d(0, 0, 0);
+    filter: brightness(1.05) contrast(1.02) saturate(1.02);
   }
   100% {
     opacity: 1;
-    transform: scaleX(1) scaleY(1);
-    filter: brightness(1) contrast(1);
+    transform: scaleX(1) scaleY(1) translate3d(0, 0, 0);
+    filter: brightness(1) contrast(1) saturate(1);
   }
 }
 
 @keyframes crtBeamFlash {
   0% {
     opacity: 0;
-    transform: scaleX(0.04) scaleY(0.03);
+    transform: scaleX(0.03) scaleY(0.025);
   }
-  10% {
+  11% {
     opacity: 1;
-    transform: scaleX(0.28) scaleY(0.04);
+    transform: scaleX(0.28) scaleY(0.035);
   }
-  26% {
-    opacity: 0.95;
-    transform: scaleX(1.04) scaleY(0.05);
+  28% {
+    opacity: 0.96;
+    transform: scaleX(1.04) scaleY(0.045);
   }
-  52% {
-    opacity: 0.42;
-    transform: scaleX(1) scaleY(1.05);
+  54% {
+    opacity: 0.44;
+    transform: scaleX(1) scaleY(1.06);
   }
   100% {
     opacity: 0;
@@ -334,22 +366,70 @@ html, body {
   content: "";
   position: absolute;
   inset: 0;
+  /* Coprime 4px scanline period + 3px RGB aperture-grille triad prevents checkerboard moiré */
   background:
     repeating-linear-gradient(
       to bottom,
       rgba(0, 0, 0, 0) 0px,
-      rgba(0, 0, 0, 0) calc(var(--scan-pitch) * 0.5),
-      rgba(0, 0, 0, var(--scan-alpha)) calc(var(--scan-pitch) * 0.75),
+      rgba(0, 0, 0, 0) calc(var(--scan-pitch) * 0.45),
+      rgba(0, 0, 0, var(--scan-alpha)) calc(var(--scan-pitch) * 0.72),
       rgba(0, 0, 0, var(--scan-alpha)) var(--scan-pitch)
     ),
     repeating-linear-gradient(
       to right,
-      rgba(255, 0, 0, 0.022) 0px,
-      rgba(0, 255, 0, 0.022) 1px,
-      rgba(0, 120, 255, 0.022) 2px,
-      transparent 3px
+      rgba(255, 0, 0, 0.045) 0px,
+      rgba(255, 0, 0, 0.045) 1px,
+      rgba(0, 255, 0, 0.025) 1px,
+      rgba(0, 255, 0, 0.025) 2px,
+      rgba(0, 120, 255, 0.045) 2px,
+      rgba(0, 120, 255, 0.045) 3px
     );
   mix-blend-mode: multiply;
+}
+
+/* Monochrome P31 green / P39 amber CRTs use single-phosphor coating (no RGB shadow-mask stripes) */
+.crt-screen[data-phosphor="P31"] .crt-overlay::before,
+.crt-screen[data-phosphor="P39"] .crt-overlay::before {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) calc(var(--scan-pitch) * 0.45),
+      rgba(0, 0, 0, var(--scan-alpha)) calc(var(--scan-pitch) * 0.72),
+      rgba(0, 0, 0, var(--scan-alpha)) var(--scan-pitch)
+    );
+}
+
+/* Soften scanline transitions on fractional/high-DPR screens to prevent subpixel aliasing */
+@media (min-resolution: 1.5dppx) {
+  .crt-overlay::before {
+    background:
+      repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) calc(var(--scan-pitch) * 0.35),
+        rgba(0, 0, 0, calc(var(--scan-alpha) * 0.85)) calc(var(--scan-pitch) * 0.68),
+        rgba(0, 0, 0, calc(var(--scan-alpha) * 0.92)) var(--scan-pitch)
+      ),
+      repeating-linear-gradient(
+        to right,
+        rgba(255, 0, 0, 0.04) 0px,
+        rgba(0, 255, 0, 0.02) 1px,
+        rgba(0, 120, 255, 0.04) 2px,
+        transparent 3px
+      );
+  }
+  .crt-screen[data-phosphor="P31"] .crt-overlay::before,
+  .crt-screen[data-phosphor="P39"] .crt-overlay::before {
+    background:
+      repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) calc(var(--scan-pitch) * 0.35),
+        rgba(0, 0, 0, calc(var(--scan-alpha) * 0.85)) calc(var(--scan-pitch) * 0.68),
+        rgba(0, 0, 0, calc(var(--scan-alpha) * 0.92)) var(--scan-pitch)
+      );
+  }
 }
 
 .crt-overlay::after {
@@ -360,17 +440,19 @@ html, body {
   background:
     radial-gradient(
       ellipse at 50% 48%,
-      transparent 62%,
-      rgba(0, 0, 0, 0.36) 88%,
-      rgba(0, 0, 0, 0.68) 100%
+      transparent 58%,
+      rgba(0, 0, 0, 0.34) 84%,
+      rgba(0, 0, 0, 0.72) 100%
     ),
     linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.055) 0%,
-      rgba(255, 255, 255, 0.012) 22%,
-      transparent 45%
+      rgba(255, 255, 255, 0.065) 0%,
+      rgba(255, 255, 255, 0.016) 20%,
+      transparent 42%
     );
-  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.66);
+  box-shadow:
+    inset 0 0 24px rgba(0, 0, 0, 0.74),
+    inset 0 0 2px var(--ambient-glow);
 }
 
 .crt-screen.no-crt .crt-overlay {
@@ -978,6 +1060,8 @@ html, body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .crt-housing.booting .power-led { animation: none; }
+  .crt-screen.crt-booting::before { display: none; animation: none; }
   .crt-screen.crt-booting #gameCanvas {
     opacity: 1;
     transform: none;

@@ -93,6 +93,12 @@ interface SnapCurrent {
   fy: number;
 }
 
+interface SnapLoot {
+  x: number;
+  y: number;
+  value: number;
+}
+
 interface WorldSnapshot {
   nRows: number;
   leftArr: Float32Array;
@@ -106,6 +112,7 @@ interface WorldSnapshot {
   bolts: SnapBolt[];
   seekers: SnapSeeker[];
   currents: SnapCurrent[];
+  loot: SnapLoot[];
   invulnTimer: number;
   turboTimer: number;
   timeScale: number;
@@ -124,6 +131,8 @@ interface RolloutState {
   stepIdx: number;
   minClear: number;
   scoreBonus: number;
+  collectedMask: number;
+  lastAction: ActionOption;
   firstAction: ActionOption | null;
   _rank?: number;
 }
@@ -289,6 +298,24 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
     }
   }
 
+  const loot: SnapLoot[] = [];
+  if (sim.collectibles && sim.collectibles.length > 0) {
+    for (let i = 0; i < sim.collectibles.length && loot.length < 24; i++) {
+      const c = sim.collectibles[i];
+      if (c.y < -12 || c.y > PLAY_ROWS - 1) continue;
+      let value = 0;
+      if (c.type === 'STAR') value = 3.5;
+      else if (c.type === 'GEM') value = 7.5;
+      else if (c.type === 'RELIC') value = 14.0;
+      else if (!sim.ignorePowerups) {
+        if (c.type === 'SHIELD') value = 16.0;
+        else if (c.type === 'MAGNET' || c.type === 'DOUBLE') value = 11.0;
+        else value = 9.0;
+      }
+      if (value > 0) loot.push({ x: c.x, y: c.y, value });
+    }
+  }
+
   // Precompute the nearest safe crossing altitude if a LASER is approaching above the turtle.
   const laserPhaseRate = timeScale;
   let activeLaserTargetY = null;
@@ -351,6 +378,7 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
     bolts,
     seekers,
     currents,
+    loot,
     invulnTimer: sim.turtle.invulnTimer,
     turboTimer: sim.turtle.turboTimer,
     timeScale,
@@ -519,6 +547,21 @@ function checkStateAt(
   return { hit: false, clearance: minClearance };
 }
 
+function actionTransitionCost(prev: ActionOption, next: ActionOption): number {
+  let cost = 0;
+  if (prev.dx !== next.dx) {
+    if (prev.dx * next.dx < 0) cost += 3.2;      // penalize rapid left<->right buzz
+    else if (prev.dx === 0) cost += 0.95;        // avoid twitching from neutral for tiny errors
+    else cost += 0.2;                            // smooth release to coast
+  }
+  if (prev.dy !== next.dy) {
+    if (prev.dy * next.dy < 0) cost += 2.6;      // penalize rapid up<->down bobbing
+    else if (prev.dy === 0) cost += 0.85;
+    else cost += 0.2;
+  }
+  return cost;
+}
+
 /**
  * Roll forward a turtle kinematic state by `ticks` fixed steps under action (dx, dy).
  */
@@ -530,7 +573,8 @@ function rolloutSegment(
   safetyPad: number,
   preferredY = 18.5,
 ): RolloutState {
-  let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus } = state;
+  let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus, collectedMask } = state;
+  scoreBonus -= actionTransitionCost(state.lastAction, action);
   const maxVyUp = TURTLE_MAX_VY;
   const maxVyDown = Math.max(TURTLE_MAX_VY, snap.speed * 1.1);
   const accelUp = TURTLE_ACCEL * 0.85;
@@ -540,9 +584,12 @@ function rolloutSegment(
   const dampX = Math.pow(snap.zoneIdx === 5 ? 0.0005 : 0.000001, FIXED_DT);
   const dampY = Math.pow(0.000001, FIXED_DT);
   const dScroll = snap.speed * FIXED_DT;
-  const guideY = snap.activeLaserTargetY !== null ? snap.activeLaserTargetY : preferredY;
-  const guideWeight = snap.activeLaserTargetY !== null ? 0.16 : 0.045;
+  const hasLaserTarget = snap.activeLaserTargetY !== null;
+  const guideY = hasLaserTarget ? snap.activeLaserTargetY! : preferredY;
+  const guideWeight = hasLaserTarget ? 0.16 : 0.04;
+  const guideDeadband = hasLaserTarget ? 0.35 : 1.1;
   const currents = snap.currents;
+  const loot = snap.loot;
 
   for (let step = 0; step < ticks; step++) {
     stepIdx++;
@@ -569,22 +616,23 @@ function rolloutSegment(
       if (Math.abs(vy) < 0.35) vy = 0;
     }
 
-    // Apply environmental current forces identically to TerrapinSim
+    // Apply environmental current medium drift velocity identically to TerrapinSim
+    let driftVx = 0;
+    let driftVy = 0;
     for (let cIdx = 0; cIdx < currents.length; cIdx++) {
       const cur = currents[cIdx];
       const cy = cur.y + scrolled;
-      if (Math.abs(y - cy) < cur.h * 0.5) {
-        if (cur.fx !== 0) {
-          vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, vx + cur.fx * FIXED_DT));
-        }
-        if (cur.fy !== 0) {
-          vy = Math.max(-maxVyUp, Math.min(maxVyDown, vy + cur.fy * FIXED_DT));
-        }
+      const halfH = cur.h * 0.5;
+      const distY = Math.abs(y - cy);
+      if (distY < halfH) {
+        const edgeRamp = Math.min(1, (halfH - distY) / 1.2);
+        driftVx += cur.fx * edgeRamp;
+        driftVy += cur.fy * edgeRamp;
       }
     }
 
-    x += vx * FIXED_DT;
-    y += vy * FIXED_DT;
+    x += (vx + driftVx) * FIXED_DT;
+    y += (vy + driftVy) * FIXED_DT;
     if (x < TURTLE_MIN_X) x = TURTLE_MIN_X;
     else if (x > TURTLE_MAX_X) x = TURTLE_MAX_X;
     if (y < TURTLE_MIN_Y) y = TURTLE_MIN_Y;
@@ -598,15 +646,30 @@ function rolloutSegment(
         x, y, vx, vy, elapsed, scrolled, stepIdx,
         minClear: -1,
         scoreBonus: scoreBonus - 10000 + elapsed * 1000,
+        collectedMask,
+        lastAction: action,
         firstAction: state.firstAction,
       };
     }
     if (res.clearance < minClear) minClear = res.clearance;
     if (res.clearance < 1.8) {
       scoreBonus -= (1.8 - res.clearance) * 1.4;
+    } else if (res.clearance >= 2.4 && loot.length > 0) {
+      // Opportunistically sweep stars, gems, relics, and power-ups when the lane has generous safety clearance
+      for (let li = 0; li < loot.length; li++) {
+        const bit = 1 << li;
+        if (collectedMask & bit) continue;
+        const lt = loot[li];
+        const ly = lt.y + scrolled;
+        if (Math.abs(y - ly) < 1.85 && Math.abs(x - lt.x) < 2.35) {
+          collectedMask |= bit;
+          scoreBonus += lt.value;
+        }
+      }
     }
-    // Integrated altitude guidance prevents postponing vertical moves to later stages
-    scoreBonus -= Math.abs(y - guideY) * guideWeight;
+    // Integrated altitude guidance with deadband prevents vertical bobbing while respecting lasers
+    const yErr = Math.max(0, Math.abs(y - guideY) - guideDeadband);
+    if (yErr > 0) scoreBonus -= yErr * guideWeight;
   }
 
   return {
@@ -614,6 +677,8 @@ function rolloutSegment(
     x, y, vx, vy, elapsed, scrolled, stepIdx,
     minClear,
     scoreBonus,
+    collectedMask,
+    lastAction: action,
     firstAction: state.firstAction,
   };
 }
@@ -664,7 +729,25 @@ function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number
     }
   }
 
-  s -= Math.abs(st.x - targetCenter) * 1.25;
+  // Smooth centering deadband eliminates V-cusp bang-bang chatter in open corridors
+  s -= Math.max(0, Math.abs(st.x - targetCenter) - 1.3) * 1.15;
+
+  // Gentle lookahead line-up toward safe upcoming stars/gems/relics ahead of horizon end
+  if (st.minClear >= 2.0 && snap.loot.length > 0) {
+    let bestPull = 0;
+    for (let i = 0; i < snap.loot.length; i++) {
+      if (st.collectedMask & (1 << i)) continue;
+      const lt = snap.loot[i];
+      const ly = lt.y + st.scrolled;
+      const aheadY = st.y - ly;
+      if (aheadY < 1.0 || aheadY > 13.0) continue;
+      const dx = Math.abs(st.x - lt.x);
+      if (dx > 10.5) continue;
+      const pull = (lt.value * 0.35) * (1 - dx / 11.0) * (1 - aheadY / 15.0);
+      if (pull > bestPull) bestPull = pull;
+    }
+    s += bestPull;
+  }
 
   // Penalize lingering in the horizontal shadow of non-laser obstacles ahead, and apply
   // the precomputed laser altitude target (if any) or cruise altitude.
@@ -740,7 +823,8 @@ function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number
     }
   }
 
-  s -= Math.abs(st.y - targetY) * (snap.activeLaserTargetY !== null ? 5.5 : 2.2);
+  const yDeadband = snap.activeLaserTargetY !== null ? 0.35 : 1.1;
+  s -= Math.max(0, Math.abs(st.y - targetY) - yDeadband) * (snap.activeLaserTargetY !== null ? 5.5 : 2.0);
   // Keep solver out of the extreme top reaction-time strip (y < 12.5) and bottom edge (y > 23.5)
   if (st.y < 12.5) {
     const excessTop = 12.5 - st.y;
@@ -767,6 +851,7 @@ export class SkilledSolver implements BotController {
   stages: number[];
   preferredY: number;
   cachedInput: SimInput;
+  lastAction: ActionOption;
   lastDecisionTick: number;
 
   constructor(options: SkilledSolverOptions = {}) {
@@ -776,24 +861,26 @@ export class SkilledSolver implements BotController {
     this.stages = options.stages ?? [6, 10, 14, 18, 22]; // 70 ticks = 1.17s nimble lookahead
     this.preferredY = options.preferredY ?? 20.5;      // centered inside laser reachable band [16, 27.5]
     this.cachedInput = ACTIONS[0].input;
+    this.lastAction = ACTIONS[0];
     this.lastDecisionTick = -999;
   }
 
   reset(): void {
     this.cachedInput = ACTIONS[0].input;
+    this.lastAction = ACTIONS[0];
     this.lastDecisionTick = -999;
   }
 
   decide(sim: TerrapinSim): SimInput {
     if (sim.state === STATES.FREE_SKY) {
-      // Gentle soaring arcs across the open sky & space during autoplay spectate
-      const tx = COLS / 2 + Math.sin(sim.skyTime * 0.55) * 14;
-      const ty = PLAY_ROWS * 0.48 + Math.sin(sim.skyTime * 0.85) * 4.5;
+      // Smooth soaring figure-eight glide across the open sky & deep space
+      const tx = COLS / 2 + Math.sin(sim.skyTime * 0.45) * 12;
+      const ty = PLAY_ROWS * 0.48 + Math.sin(sim.skyTime * 0.72) * 4.0;
       return {
-        left: sim.turtle.x > tx + 1.2,
-        right: sim.turtle.x < tx - 1.2,
-        up: sim.turtle.y > ty + 1.0,
-        down: sim.turtle.y < ty - 1.0,
+        left: sim.turtle.x > tx + 2.4,
+        right: sim.turtle.x < tx - 2.4,
+        up: sim.turtle.y > ty + 1.8,
+        down: sim.turtle.y < ty - 1.8,
       };
     }
     if (sim.state !== STATES.PLAYING) return ACTIONS[0].input;
@@ -806,7 +893,8 @@ export class SkilledSolver implements BotController {
     const chosen = this._plan(snap, sim.turtle, this.safetyPad)
       || this._plan(snap, sim.turtle, 0.0); // emergency fallback with exact zero pad
 
-    this.cachedInput = chosen ? chosen.input : ACTIONS[0].input;
+    this.lastAction = chosen || ACTIONS[0];
+    this.cachedInput = this.lastAction.input;
     return this.cachedInput;
   }
 
@@ -822,6 +910,8 @@ export class SkilledSolver implements BotController {
       stepIdx: 0,
       minClear: 12,
       scoreBonus: 0,
+      collectedMask: 0,
+      lastAction: this.lastAction,
       firstAction: null,
     }];
 
@@ -995,6 +1085,8 @@ export function wouldStraightLineCrash(sim: TerrapinSim, lookTicks = 30): boolea
     stepIdx: 0,
     minClear: 12,
     scoreBonus: 0,
+    collectedMask: 0,
+    lastAction: ACTIONS[0],
     firstAction: ACTIONS[0],
   };
   const res = rolloutSegment(snap, st, ACTIONS[0], lookTicks, 0.0);

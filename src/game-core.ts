@@ -326,6 +326,9 @@ export class TerrapinSim {
   obstacles!: Obstacle[];
   projectiles!: Projectile[];
   currents!: Current[];
+  lastDriftX!: number;
+  lastDriftY!: number;
+  activeCurrentKind!: CurrentKind | null;
   events!: SimEvent[];
   turtle!: TurtleState;
   tunnelRows!: TunnelRow[];
@@ -408,6 +411,9 @@ export class TerrapinSim {
     this.obstacles = [];
     this.projectiles = [];
     this.currents = [];
+    this.lastDriftX = 0;
+    this.lastDriftY = 0;
+    this.activeCurrentKind = null;
     this.events = [];
 
     this.turtle = {
@@ -759,28 +765,34 @@ export class TerrapinSim {
     if (spans.length === 0) return;
 
     // 0. Non-lethal environmental streams (Cross-Currents, Thermal Updrafts, Gravity & Solar Winds)
+    // fx/fy are true medium drift velocities (cols/s, rows/s) so gusts push unmistakably on both keyboard & pointer.
     if (this.currentCooldown <= 0 && row.rowNum > 28 && row.forkLeft < 0) {
       let curKind: CurrentKind | null = null;
       let fx = 0;
       let fy = 0;
+      let h = 9.0;
       if (row.zone === 1 && rng() < 0.055) {
         curKind = 'WATER';
-        fx = (rng() < 0.5 ? -1 : 1) * (18 + diff * 6);
+        fx = (rng() < 0.5 ? -1 : 1) * (9.5 + diff * 3.0);
+        h = 8.0;
       } else if (row.zone === 4 && rng() < 0.055) {
         curKind = 'THERMAL';
-        fy = -16;
+        fy = (rng() < 0.5 ? -1 : 1) * (9.5 + diff * 2.5);
+        h = 8.5;
       } else if (row.zone === 7 && rng() < 0.065) {
         curKind = 'GRAVITY';
-        fx = (rng() < 0.5 ? -1 : 1) * 23;
+        fx = (rng() < 0.5 ? -1 : 1) * (11.5 + diff * 3.0);
+        h = 8.5;
       } else if (row.zone === FINALE_ZONE_IDX && rng() < 0.085) {
         curKind = 'SOLAR';
-        fy = -19;
+        fy = (rng() < 0.5 ? -1 : 1) * 12.5;
+        h = 9.0;
       }
       if (curKind) {
         this.currents.push({
           kind: curKind,
-          y: -2.5,
-          h: 5.5,
+          y: -h * 0.5,
+          h,
           fx,
           fy,
           phase: rng() * Math.PI * 2,
@@ -1232,6 +1244,9 @@ export class TerrapinSim {
     const isAttract = this.state === STATES.ATTRACT;
     const isFreeSky = this.state === STATES.FREE_SKY;
     const t = this.turtle;
+    this.lastDriftX = 0;
+    this.lastDriftY = 0;
+    this.activeCurrentKind = null;
 
     if (isFreeSky) {
       this.skyTime += dt;
@@ -1422,21 +1437,28 @@ export class TerrapinSim {
         t.bank = Math.max(-1, Math.min(1, t.vx / 12));
       }
     } else {
-      // Update environmental currents & sum any active drift on the turtle
+      // Update environmental currents & sum true medium drift velocity on the turtle
       let curFx = 0;
       let curFy = 0;
+      let hitKind: CurrentKind | null = null;
       for (let i = this.currents.length - 1; i >= 0; i--) {
         const cur = this.currents[i];
         cur.y += deltaRows;
-        cur.phase += dt * 7;
-        if (Math.abs(t.y - cur.y) < cur.h * 0.5) {
-          curFx += cur.fx;
-          curFy += cur.fy;
+        cur.phase += dt * 13;
+        const halfH = cur.h * 0.5;
+        const distY = Math.abs(t.y - cur.y);
+        if (distY < halfH) {
+          // Smooth 1.2-row entry/exit feather so gusts feel forceful without sudden teleport jolts
+          const edgeRamp = Math.min(1, (halfH - distY) / 1.2);
+          curFx += cur.fx * edgeRamp;
+          curFy += cur.fy * edgeRamp;
+          hitKind = cur.kind;
         }
-        if (cur.y > PLAY_ROWS + 6) {
+        if (cur.y > PLAY_ROWS + halfH + 4) {
           this.currents.splice(i, 1);
         }
       }
+      this.activeCurrentKind = hitKind;
 
       const inp = input || {};
       // V3 snappy vertical bounds: downward speed always outpaces scroll speed cleanly
@@ -1489,23 +1511,18 @@ export class TerrapinSim {
         }
       }
 
-      if (curFx !== 0) {
-        const curCapX = t.pointerDriven ? POINTER_MAX_VX : TURTLE_MAX_VX;
-        t.vx = Math.max(-curCapX, Math.min(curCapX, t.vx + curFx * dt));
-      }
-      if (curFy !== 0) {
-        const curCapUp = t.pointerDriven ? POINTER_MAX_VY : maxVyUp;
-        const curCapDown = t.pointerDriven ? POINTER_MAX_VY : maxVyDown;
-        t.vy = Math.max(-curCapUp, Math.min(curCapDown, t.vy + curFy * dt));
-      }
+      const driftDx = curFx * dt;
+      const driftDy = curFy * dt;
+      this.lastDriftX = driftDx;
+      this.lastDriftY = driftDy;
 
       t._sweepPrevX = t.x;
       t._sweepPrevY = t.y;
-      t.x += t.vx * dt;
-      t.y += t.vy * dt;
+      t.x += t.vx * dt + driftDx;
+      t.y += t.vy * dt + driftDy;
       t.x = Math.max(TURTLE_MIN_X, Math.min(TURTLE_MAX_X, t.x));
       t.y = Math.max(TURTLE_MIN_Y, Math.min(TURTLE_MAX_Y, t.y));
-      const targetBank = Math.max(-1, Math.min(1, t.vx / 14));
+      const targetBank = Math.max(-1, Math.min(1, (t.vx + curFx * 0.45) / 14));
       if (inp.pointerActive) {
         const bankAlpha = 1 - Math.exp(-16 * dt);
         t.bank += (targetBank - t.bank) * bankAlpha;

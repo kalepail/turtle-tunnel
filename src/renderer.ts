@@ -392,6 +392,23 @@ export function createRenderer(
       const lockBlink = Math.floor(sim.globalTime * 10) % 2 === 0;
       const alertTxt = '! SEEKER !';
       drawStr(alertTxt, COLS - alertTxt.length - 1, botRow, lockBlink ? p.hazardHot : p.warning, lockBlink ? 12 : 6);
+    } else if (sim.activeCurrentKind && sim.state === STATES.PLAYING) {
+      const gustBlink = Math.floor(sim.globalTime * 12) % 2 === 0;
+      const isVertGust = Math.abs(sim.lastDriftY) > Math.abs(sim.lastDriftX);
+      let gustTxt: string;
+      let gustCol: string;
+      if (isVertGust) {
+        const up = sim.lastDriftY <= 0;
+        gustTxt = sim.activeCurrentKind === 'SOLAR'
+          ? (up ? '^^ SOLAR ^^' : 'vv SOLAR vv')
+          : (up ? '^^ UPDRAFT' : 'vv DOWNDRAFT');
+        gustCol = sim.activeCurrentKind === 'SOLAR' ? p.star : p.exhaust;
+      } else {
+        const dirTag = sim.lastDriftX >= 0 ? '>>>' : '<<<';
+        gustTxt = sim.activeCurrentKind === 'GRAVITY' ? `${dirTag} SHEAR` : `${dirTag} CURRENT`;
+        gustCol = sim.activeCurrentKind === 'GRAVITY' ? p.zones[7].accent : p.zones[1].accent;
+      }
+      drawStr(gustTxt, COLS - gustTxt.length - 1, botRow, gustCol, gustBlink ? 11 : 6);
     } else {
       const stateTag = f.autoPlayEnabled && sim.state === STATES.PLAYING
         ? 'AUTOPILOT'
@@ -437,7 +454,7 @@ export function createRenderer(
     drawStr('\\[#@#]/', COLS / 2, by + 11.2 + bob, p.turtleFlipper, 9, true);
 
     if (Math.floor(f.sim.globalTime * 2.4) % 2 === 0) {
-      drawStr('>>> PRESS SPACE OR TOUCH TO FLY <<<', COLS / 2, by + 13.4, p.hudBright, 13, true);
+      drawStr('>>> PRESS SPACE OR TOUCH TO FLY_ <<<', COLS / 2, by + 13.4, p.hudBright, 13, true);
     }
 
     const touchHintLine = f.touchMode === 'offset'
@@ -641,28 +658,42 @@ export function createRenderer(
       for (const cur of sim.currents) {
         const prev = f.prevEntityPos.get(cur);
         const curY = prev ? (prev.y + (cur.y - prev.y) * interpA) : cur.y;
-        const yTop = curY - cur.h * 0.5;
-        const yBot = curY + cur.h * 0.5;
+        const halfBand = cur.h * 0.5;
+        const yTop = curY - halfBand;
+        const yBot = curY + halfBand;
         if (yBot < -1 || yTop > PLAY_ROWS + 1) continue;
         const isVert = Math.abs(cur.fy) > Math.abs(cur.fx);
-        const glyph = isVert ? '^' : (cur.fx > 0 ? '>' : '<');
+        const primaryGlyph = isVert ? (cur.fy <= 0 ? '^' : 'v') : (cur.fx > 0 ? '>' : '<');
+        const streakGlyph = isVert ? '|' : (cur.kind === 'WATER' ? '~' : '-');
         const col = cur.kind === 'WATER'
           ? p.zones[1].accent
           : (cur.kind === 'THERMAL'
             ? p.exhaust
             : (cur.kind === 'GRAVITY' ? p.zones[7].accent : p.star));
-        applyTextStyle(col, 0);
-        ctx.globalAlpha = 0.34;
-        const drift = (cur.phase * (cur.fx >= 0 ? 1.6 : -1.6)) % 4;
-        for (let rOff = -2; rOff <= 2; rOff += 2) {
-          const rowY = curY + rOff;
+        const activeOnTurtle = Math.abs(t.y - curY) < halfBand;
+        applyTextStyle(col, activeOnTurtle ? 6 : 3);
+
+        // Soft translucent band tint inside the cavern opening so gusts telegraph cleanly ahead
+        const stepRows = 1.65;
+        const driftX = (cur.phase * (cur.fx >= 0 ? 2.4 : -2.4)) % 5;
+        const driftY = isVert ? ((cur.phase * 1.4) % stepRows) * (cur.fy <= 0 ? -1 : 1) : 0;
+        for (let rOff = -halfBand + 0.6; rOff <= halfBand - 0.5; rOff += stepRows) {
+          const rowY = curY + rOff + driftY;
           if (rowY < 0 || rowY >= PLAY_ROWS) continue;
+          const edgeFade = Math.min(1, (halfBand - Math.abs(rowY - curY)) / 1.4);
+          if (edgeFade <= 0.05) continue;
           const tRow = sim.getRowAtY(rowY);
           const minC = tRow && tRow.left >= 0 ? tRow.left + 2 : 3;
           const maxC = tRow && tRow.right < COLS ? tRow.right - 2 : COLS - 3;
           const py = (PLAY_TOP + rowY) * cellH + halfH;
-          for (let c = minC + ((drift + (rOff & 2) + 8) % 4); c <= maxC; c += 4) {
-            ctx.fillText(glyph, c * cellW + halfW, py);
+          const rowPhase = Math.round(rOff * 2);
+          ctx.globalAlpha = (activeOnTurtle ? 0.62 : 0.46) * edgeFade;
+          for (let c = minC + (((driftX + (rowPhase & 3) * 1.3) % 5) + 5) % 5; c <= maxC; c += 5) {
+            ctx.fillText(primaryGlyph, c * cellW + halfW, py);
+            const trailC = isVert ? c : (cur.fx > 0 ? c - 1 : c + 1);
+            if (!isVert && trailC >= minC && trailC <= maxC) {
+              ctx.fillText(streakGlyph, trailC * cellW + halfW, py);
+            }
           }
         }
         ctx.globalAlpha = 1;
