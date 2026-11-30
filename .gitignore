@@ -1,0 +1,19 @@
+# Local Wrangler config & state (contains personal KV namespace IDs)
+wrangler.toml
+.wrangler/
+.dev.vars
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies & logs
+node_modules/
+*.log
+npm-debug.log*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp

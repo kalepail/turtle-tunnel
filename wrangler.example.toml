@@ -1,0 +1,7 @@
+name = "turtle-tunnel"
+compatibility_date = "2026-11-27"
+pages_build_output_dir = "public"
+
+[[kv_namespaces]]
+binding = "LEADERBOARD"
+id = "<YOUR_KV_NAMESPACE_ID>"

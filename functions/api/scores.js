@@ -1,0 +1,88 @@
+const KV_KEY = 'top_scores_v1';
+const MAX_ENTRIES = 10;
+
+const DEFAULT_SCORES = [
+  { name: 'TER', score: 4200, depth: 820 },
+  { name: 'SHL', score: 2600, depth: 540 },
+  { name: 'ARC', score: 1500, depth: 340 },
+  { name: 'CRT', score: 850,  depth: 210 },
+  { name: 'BOT', score: 400,  depth: 110 },
+];
+
+const CORS_HEADERS = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: CORS_HEADERS });
+}
+
+function sanitizeList(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_SCORES.map(s => ({ ...s }));
+  }
+  return raw
+    .filter(e => e && typeof e.score === 'number' && Number.isFinite(e.score))
+    .map(e => ({
+      name: String(e.name || 'AAA').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3).padEnd(3, 'A'),
+      score: Math.max(0, Math.min(9999999, Math.floor(e.score))),
+      depth: Math.max(0, Math.min(999999, Math.floor(Number(e.depth) || 0))),
+    }))
+    .sort((a, b) => b.score - a.score || b.depth - a.depth)
+    .slice(0, MAX_ENTRIES);
+}
+
+export async function onRequestOptions() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
+export async function onRequestGet({ env }) {
+  try {
+    const stored = env.LEADERBOARD ? await env.LEADERBOARD.get(KV_KEY, 'json') : null;
+    const scores = sanitizeList(stored);
+    return json({ scores, global: Boolean(env.LEADERBOARD) });
+  } catch (err) {
+    return json({ scores: DEFAULT_SCORES, global: false, error: 'read_failed' }, 500);
+  }
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!env.LEADERBOARD) {
+    return json({ error: 'leaderboard_unconfigured' }, 503);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'invalid_json' }, 400);
+  }
+
+  const rawName = String(body?.name ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const name = (rawName || 'AAA').slice(0, 3).padEnd(3, 'A');
+  const score = Math.floor(Number(body?.score));
+  const depth = Math.floor(Number(body?.depth) || 0);
+
+  if (!Number.isFinite(score) || score < 1 || score > 9999999) {
+    return json({ error: 'invalid_score' }, 400);
+  }
+  if (!Number.isFinite(depth) || depth < 0 || depth > 999999) {
+    return json({ error: 'invalid_depth' }, 400);
+  }
+
+  try {
+    const stored = await env.LEADERBOARD.get(KV_KEY, 'json');
+    const current = sanitizeList(stored);
+    current.push({ name, score, depth, ts: Date.now() });
+    current.sort((a, b) => b.score - a.score || b.depth - a.depth);
+    const updated = current.slice(0, MAX_ENTRIES);
+    await env.LEADERBOARD.put(KV_KEY, JSON.stringify(updated));
+    return json({ scores: updated, global: true, accepted: true }, 201);
+  } catch (err) {
+    return json({ error: 'write_failed' }, 500);
+  }
+}
