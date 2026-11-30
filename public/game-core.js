@@ -319,7 +319,7 @@ export class TerrapinSim {
   /**
    * Jump near the summit for live previewing the cavern breach & Free Sky -> Space transition.
    */
-  jumpNearSummit(startDistance = SUMMIT_OPEN_ALT - 65) {
+  jumpNearSummit(startDistance = SUMMIT_OPEN_ALT - 20) {
     this.distance = Math.max(0, Math.min(SUMMIT_ALTITUDE - 20, startDistance));
     const zInfo = zoneForDistance(this.distance);
     this.zoneIdx = zInfo.idx;
@@ -331,6 +331,7 @@ export class TerrapinSim {
     this.turtle.y = 20.5;
     this.turtle.vx = 0;
     this.turtle.vy = 0;
+    this.turtle.invulnTimer = 3.5;
   }
 
   getMultiplier() {
