@@ -813,14 +813,16 @@
   .cabinet-wrap[data-layout="landscape"] .mobile-quick-bar {
     display: flex;
     flex-direction: column;
+    align-items: center;
     width: 100%;
     gap: 8px;
   }
 
   .cabinet-wrap[data-layout="landscape"] .quick-btn {
     width: 100%;
-    padding: 0 6px;
-    font-size: 10px;
+    max-width: 112px;
+    padding: 0 8px;
+    font-size: 11px;
   }
 
   .cabinet-wrap[data-layout="landscape"] .crt-well {
@@ -1039,6 +1041,7 @@ import { SkilledSolver } from './solver.js';
   let glyphFont = "700 16px 'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace";
   let glowScale = 1.0;
   let layoutMode = 'desktop';
+  let chromeReady = false;
   let touchDeckVisible = false;
   let canvasRect = null;
   let crtEffectsOn = true;
@@ -1416,6 +1419,7 @@ import { SkilledSolver } from './solver.js';
     }
 
     canvasRect = canvas.getBoundingClientRect();
+    if (chromeReady) updateSeedChrome();
   }
 
   let resizeRaf = 0;
@@ -2752,7 +2756,7 @@ import { SkilledSolver } from './solver.js';
 
   function hitTestVictoryButton(clientX, clientY) {
     if (sim.state !== STATES.FREE_SKY || !showVictoryPlaque) return null;
-    const rect = canvasRect && canvasRect.width > 0 ? canvasRect : canvas.getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
     const col = ((clientX - rect.left) / Math.max(1, rect.width)) * COLS;
     const row = ((clientY - rect.top) / Math.max(1, rect.height)) * ROWS;
     const padY = hasSeenTouch ? 0.65 : 0;
@@ -3457,6 +3461,7 @@ import { SkilledSolver } from './solver.js';
     },
   };
 
+  chromeReady = true;
   applyPhosphorChrome();
   updateSeedChrome();
   updateTouchPrefsChrome();
