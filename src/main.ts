@@ -29,14 +29,17 @@ import {
 import {
   createRenderer,
   type BgDust,
+  type CrtRenderer,
   type EntityPrevPos,
   type FloatText,
   type Particle,
+  type RenderFrameState,
   type SkyCloud,
   type SpaceLandmark,
   type SpaceStar,
   type VictoryAction,
 } from './renderer.ts';
+import { createWebGLRenderer } from './webgl-renderer.ts';
 import type {
   GameState,
   HighScoreEntry,
@@ -61,9 +64,48 @@ const crtTopBar = byId<HTMLElement>('crtTopBar');
 const crtWell = byId<HTMLDivElement>('crtWell');
 const crtControls = byId<HTMLDivElement>('crtControls');
 const canvas = byId<HTMLCanvasElement>('gameCanvas');
-const ctx = canvas.getContext('2d', { alpha: false })!;
-const renderer = createRenderer(canvas, ctx);
 const crtScreen = byId<HTMLDivElement>('crtScreen');
+
+// Detached 1x1 canvas solely for monospace glyph width measurement during resize
+const measureCanvas = document.createElement('canvas');
+const measureCtx = measureCanvas.getContext('2d')!;
+
+const initialParams = new URLSearchParams(window.location.search);
+const rendererPref = (initialParams.get('renderer') || '').toLowerCase();
+
+let ctx2d: CanvasRenderingContext2D | null = null;
+let renderBackend: 'webgl2' | 'canvas2d' = 'canvas2d';
+let renderer: CrtRenderer;
+
+{
+  let glRenderer: CrtRenderer | null = null;
+  if (rendererPref !== '2d') {
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      depth: false,
+      stencil: false,
+      antialias: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: rendererPref !== 'webgl',
+    });
+    if (gl) {
+      glRenderer = createWebGLRenderer(canvas, gl);
+    }
+  }
+  if (glRenderer) {
+    renderer = glRenderer;
+    renderBackend = 'webgl2';
+    crtScreen.classList.add('webgl-crt');
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+  } else {
+    ctx2d = canvas.getContext('2d', { alpha: false })!;
+    renderer = createRenderer(canvas, ctx2d);
+    renderBackend = 'canvas2d';
+  }
+}
 const seedLabelEl = byId<HTMLSpanElement>('seedLabel');
 const btnSeed = byId<HTMLButtonElement>('btnSeed');
 const btnAuto = byId<HTMLButtonElement>('btnAuto');
@@ -391,13 +433,13 @@ function resizeCanvas() {
     canvas.width = targetBufW;
     canvas.height = targetBufH;
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (ctx2d) ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   // Auto-calibrate crisp monospace font size via actual glyph measurement so glyphs NEVER collide
   let fontPx = Math.min(cellH * 0.88, cellW * 1.52);
   const fontFamily = "'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace";
-  ctx.font = `700 ${fontPx.toFixed(2)}px ${fontFamily}`;
-  const sampleW = ctx.measureText('#').width;
+  measureCtx.font = `700 ${fontPx.toFixed(2)}px ${fontFamily}`;
+  const sampleW = measureCtx.measureText('#').width;
   if (sampleW > cellW * 0.96) {
     fontPx *= (cellW * 0.96) / sampleW;
   }
@@ -429,10 +471,10 @@ function resizeCanvas() {
       crtControls.style.maxWidth = `${shrunkW + 18}px`;
       canvas.width = Math.max(1, Math.round(shrunkW * dpr));
       canvas.height = Math.max(1, Math.round(shrunkH * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (ctx2d) ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
       let fp = Math.min(cellH * 0.88, cellW * 1.52);
-      ctx.font = `700 ${fp.toFixed(2)}px ${fontFamily}`;
-      const sw = ctx.measureText('#').width;
+      measureCtx.font = `700 ${fp.toFixed(2)}px ${fontFamily}`;
+      const sw = measureCtx.measureText('#').width;
       if (sw > cellW * 0.96) fp *= (cellW * 0.96) / sw;
       glyphFontSize = Math.max(5.5, fp);
       glyphFont = `700 ${glyphFontSize.toFixed(2)}px ${fontFamily}`;
@@ -1299,6 +1341,16 @@ function clearAllInputs(): void {
   updateDeckPuckVisual(false);
 }
 
+const simInputScratch: SimInput = {
+  left: false,
+  right: false,
+  up: false,
+  down: false,
+  pointerActive: false,
+  pointerTargetX: 0,
+  pointerTargetY: 0,
+};
+
 function getCurrentInput(): SimInput {
   if (autoPlayEnabled && solver && (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
     return solver.decide(sim);
@@ -1307,15 +1359,14 @@ function getCurrentInput(): SimInput {
   if (pointerActive && !isOffsetGesture) {
     syncLockedRelativeTarget();
   }
-  return {
-    left: keys.left,
-    right: keys.right,
-    up: keys.up,
-    down: keys.down,
-    pointerActive: isOffsetGesture ? offsetArmed : pointerActive,
-    pointerTargetX,
-    pointerTargetY,
-  };
+  simInputScratch.left = keys.left;
+  simInputScratch.right = keys.right;
+  simInputScratch.up = keys.up;
+  simInputScratch.down = keys.down;
+  simInputScratch.pointerActive = isOffsetGesture ? offsetArmed : pointerActive;
+  simInputScratch.pointerTargetX = pointerTargetX;
+  simInputScratch.pointerTargetY = pointerTargetY;
+  return simInputScratch;
 }
 
 // =========================================================================
@@ -1341,7 +1392,11 @@ function updateVisualFx(dt: number): void {
       pt.vx *= dragX;
       pt.vy *= dragY;
       pt.life -= dt;
-      if (pt.life <= 0) particles.splice(i, 1);
+      if (pt.life <= 0) {
+        const lastIdx = particles.length - 1;
+        if (i !== lastIdx) particles[i] = particles[lastIdx];
+        particles.pop();
+      }
     }
   }
 
@@ -1349,7 +1404,11 @@ function updateVisualFx(dt: number): void {
     const ft = floatTexts[i];
     ft.y -= 4.2 * dt;
     ft.life -= dt;
-    if (ft.life <= 0) floatTexts.splice(i, 1);
+    if (ft.life <= 0) {
+      const lastIdx = floatTexts.length - 1;
+      if (i !== lastIdx) floatTexts[i] = floatTexts[lastIdx];
+      floatTexts.pop();
+    }
   }
 
   if (sim.state === STATES.FREE_SKY) {
@@ -1512,63 +1571,115 @@ function getRenderMsStats(): { avg: number; p95: number; max: number } {
   };
 }
 
+const frameStateScratch: RenderFrameState = {
+  sim,
+  palette: pal(),
+  alpha: 1,
+  cellW,
+  cellH,
+  dpr,
+  canvasCssW,
+  canvasCssH,
+  canvasRect,
+  glyphFont,
+  glowScale,
+  crtEffectsOn,
+  shakeAmp,
+  shakeTimer,
+  flashColor,
+  flashTimer,
+  bannerText,
+  bannerSub,
+  bannerTimer,
+  activeSeed,
+  autoPlayEnabled,
+  showVictoryPlaque,
+  hoveredVictoryBtn,
+  pendingHighScore,
+  highScores,
+  leaderboardGlobal,
+  hasSeenTouch,
+  layoutMode,
+  touchMode,
+  touchGuideOn,
+  touchVisualAlpha,
+  lastPointerType,
+  activeGestureMode,
+  pointerActive,
+  offsetArmed,
+  pointerTargetX,
+  pointerTargetY,
+  touchAnchorClientX,
+  touchAnchorClientY,
+  touchCurrClientX,
+  touchCurrClientY,
+  prevTurtleX,
+  prevTurtleY,
+  prevTurtleBank,
+  prevTotalScroll,
+  prevEntityPos,
+  particles,
+  floatTexts,
+  bgDust,
+  skyClouds,
+  spaceStars,
+  spaceLandmarks,
+  onFlushDeckPuck: flushDeckPuckVisual,
+};
+
 function render(alpha = 1): void {
   const t0 = performance.now();
-  const res = renderer.render({
-    sim,
-    palette: pal(),
-    alpha,
-    cellW,
-    cellH,
-    dpr,
-    canvasCssW,
-    canvasCssH,
-    canvasRect,
-    glyphFont,
-    glowScale,
-    crtEffectsOn,
-    shakeAmp,
-    shakeTimer,
-    flashColor,
-    flashTimer,
-    bannerText,
-    bannerSub,
-    bannerTimer,
-    activeSeed,
-    autoPlayEnabled,
-    showVictoryPlaque,
-    hoveredVictoryBtn,
-    pendingHighScore,
-    highScores,
-    leaderboardGlobal,
-    hasSeenTouch,
-    layoutMode,
-    touchMode,
-    touchGuideOn,
-    touchVisualAlpha,
-    lastPointerType,
-    activeGestureMode,
-    pointerActive,
-    offsetArmed,
-    pointerTargetX,
-    pointerTargetY,
-    touchAnchorClientX,
-    touchAnchorClientY,
-    touchCurrClientX,
-    touchCurrClientY,
-    prevTurtleX,
-    prevTurtleY,
-    prevTurtleBank,
-    prevTotalScroll,
-    prevEntityPos,
-    particles,
-    floatTexts,
-    bgDust,
-    skyClouds,
-    spaceStars,
-    spaceLandmarks,
-    onFlushDeckPuck: flushDeckPuckVisual,
-  });
+  frameStateScratch.palette = pal();
+  frameStateScratch.alpha = alpha;
+  frameStateScratch.cellW = cellW;
+  frameStateScratch.cellH = cellH;
+  frameStateScratch.dpr = dpr;
+  frameStateScratch.canvasCssW = canvasCssW;
+  frameStateScratch.canvasCssH = canvasCssH;
+  frameStateScratch.canvasRect = canvasRect;
+  frameStateScratch.glyphFont = glyphFont;
+  frameStateScratch.glowScale = glowScale;
+  frameStateScratch.crtEffectsOn = crtEffectsOn;
+  frameStateScratch.shakeAmp = shakeAmp;
+  frameStateScratch.shakeTimer = shakeTimer;
+  frameStateScratch.flashColor = flashColor;
+  frameStateScratch.flashTimer = flashTimer;
+  frameStateScratch.bannerText = bannerText;
+  frameStateScratch.bannerSub = bannerSub;
+  frameStateScratch.bannerTimer = bannerTimer;
+  frameStateScratch.activeSeed = activeSeed;
+  frameStateScratch.autoPlayEnabled = autoPlayEnabled;
+  frameStateScratch.showVictoryPlaque = showVictoryPlaque;
+  frameStateScratch.hoveredVictoryBtn = hoveredVictoryBtn;
+  frameStateScratch.pendingHighScore = pendingHighScore;
+  frameStateScratch.highScores = highScores;
+  frameStateScratch.leaderboardGlobal = leaderboardGlobal;
+  frameStateScratch.hasSeenTouch = hasSeenTouch;
+  frameStateScratch.layoutMode = layoutMode;
+  frameStateScratch.touchMode = touchMode;
+  frameStateScratch.touchGuideOn = touchGuideOn;
+  frameStateScratch.touchVisualAlpha = touchVisualAlpha;
+  frameStateScratch.lastPointerType = lastPointerType;
+  frameStateScratch.activeGestureMode = activeGestureMode;
+  frameStateScratch.pointerActive = pointerActive;
+  frameStateScratch.offsetArmed = offsetArmed;
+  frameStateScratch.pointerTargetX = pointerTargetX;
+  frameStateScratch.pointerTargetY = pointerTargetY;
+  frameStateScratch.touchAnchorClientX = touchAnchorClientX;
+  frameStateScratch.touchAnchorClientY = touchAnchorClientY;
+  frameStateScratch.touchCurrClientX = touchCurrClientX;
+  frameStateScratch.touchCurrClientY = touchCurrClientY;
+  frameStateScratch.prevTurtleX = prevTurtleX;
+  frameStateScratch.prevTurtleY = prevTurtleY;
+  frameStateScratch.prevTurtleBank = prevTurtleBank;
+  frameStateScratch.prevTotalScroll = prevTotalScroll;
+  frameStateScratch.particles = particles;
+  frameStateScratch.floatTexts = floatTexts;
+  frameStateScratch.bgDust = bgDust;
+  frameStateScratch.skyClouds = skyClouds;
+  frameStateScratch.spaceStars = spaceStars;
+  frameStateScratch.spaceLandmarks = spaceLandmarks;
+  const res = renderer.render(frameStateScratch);
   RENDER_MS_RING[renderMsRingIdx] = performance.now() - t0;
   renderMsRingIdx = (renderMsRingIdx + 1) % RENDER_MS_RING.length;
   if (renderMsRingCount < RENDER_MS_RING.length) renderMsRingCount++;
@@ -2113,6 +2224,7 @@ window.__TERRAPIN__ = {
   variant: 'v3',
   getState: () => ({
     variant: 'v3',
+    renderer: renderBackend,
     state: sim.state,
     seed: sim.seedLabel,
     autoPlay: autoPlayEnabled,

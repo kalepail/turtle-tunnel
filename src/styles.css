@@ -460,6 +460,12 @@ html, body {
   opacity: 0;
 }
 
+/* When WebGL2 GPU CRT shader is active, disable CSS DOM scanline/vignette/roll overlays completely */
+.crt-screen.webgl-crt .crt-overlay,
+.crt-screen.webgl-crt .crt-roll {
+  display: none;
+}
+
 .crt-roll {
   pointer-events: none;
   position: absolute;

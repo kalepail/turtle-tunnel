@@ -152,7 +152,7 @@ export interface CrtRenderer {
   getVisualBankDir(): number;
 }
 
-function wallChar(seed: number, depthFromEdge: number, zone: number): string {
+export function wallChar(seed: number, depthFromEdge: number, zone: number): string {
   if (depthFromEdge === 0) {
     if (zone === 2) return seed % 2 === 0 ? '[' : ']';
     if (zone === 3) return ['+', '=', '|', 'O'][seed & 3];
@@ -176,7 +176,7 @@ function wallChar(seed: number, depthFromEdge: number, zone: number): string {
   return (seed & 7) === 0 ? ':' : ((seed & 3) === 0 ? '%' : '#');
 }
 
-function seekerGlyph(ang: number): string {
+export function seekerGlyph(ang: number): string {
   // Quantize direction into 8 crisp ASCII arrowheads
   const a = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const oct = Math.round(a / (Math.PI / 4)) & 7;
