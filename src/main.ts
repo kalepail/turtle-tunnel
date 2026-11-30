@@ -668,6 +668,17 @@ function addFloatText(x: number, y: number, text: string, color: string): void {
   floatTexts.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
 }
 
+const MAX_PARTICLES = 96;
+
+function pushParticle(pt: Particle): void {
+  if (particles.length >= MAX_PARTICLES) {
+    // Evict oldest particle slot in O(1) swap-drop so Turbo smash bursts stay smooth
+    particles[0] = pt;
+    return;
+  }
+  particles.push(pt);
+}
+
 function spawnParticles(
   x: number,
   y: number,
@@ -679,7 +690,7 @@ function spawnParticles(
   for (let i = 0; i < count; i++) {
     const ang = Math.random() * Math.PI * 2;
     const spd = (0.3 + Math.random() * 0.9) * speed;
-    particles.push({
+    pushParticle({
       x, y,
       vx: Math.cos(ang) * spd,
       vy: Math.sin(ang) * spd,
@@ -1320,14 +1331,18 @@ function updateVisualFx(dt: number): void {
 
   if (sim.state === STATES.PAUSED) return;
 
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const pt = particles[i];
-    pt.x += pt.vx * dt;
-    pt.y += pt.vy * dt;
-    pt.vx *= Math.pow(0.25, dt);
-    pt.vy *= Math.pow(0.35, dt);
-    pt.life -= dt;
-    if (pt.life <= 0) particles.splice(i, 1);
+  if (particles.length > 0) {
+    const dragX = Math.pow(0.25, dt);
+    const dragY = Math.pow(0.35, dt);
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= dragX;
+      pt.vy *= dragY;
+      pt.life -= dt;
+      if (pt.life <= 0) particles.splice(i, 1);
+    }
   }
 
   for (let i = floatTexts.length - 1; i >= 0; i--) {
@@ -1382,7 +1397,7 @@ function updateVisualFx(dt: number): void {
     if (trailTimer >= 0.095) {
       trailTimer = 0;
       const p = pal();
-      particles.push({
+      pushParticle({
         x: sim.turtle.x + (Math.random() * 1.0 - 0.5),
         y: sim.turtle.y + 1.8,
         vx: (Math.random() * 2 - 1) * 0.8,
@@ -1418,7 +1433,7 @@ function updateVisualFx(dt: number): void {
     if (trailTimer >= trailInterval) {
       trailTimer = 0;
       const p = pal();
-      particles.push({
+      pushParticle({
         x: sim.turtle.x + (Math.random() * 1.4 - 0.7),
         y: sim.turtle.y + 1.8,
         vx: (Math.random() * 2 - 1) * 1.8,
@@ -1436,7 +1451,7 @@ function updateVisualFx(dt: number): void {
           : (sim.activeCurrentKind === 'THERMAL'
             ? p.exhaust
             : (sim.activeCurrentKind === 'GRAVITY' ? p.zones[7].accent : p.star));
-        particles.push({
+        pushParticle({
           x: sim.turtle.x + (Math.random() * 4.4 - 2.2),
           y: sim.turtle.y + (Math.random() * 2.4 - 1.2),
           vx: isVertGust ? (Math.random() * 1.6 - 0.8) : (sim.lastDriftX >= 0 ? 8.5 : -8.5),
@@ -1453,7 +1468,7 @@ function updateVisualFx(dt: number): void {
           const pr = sim.projectiles[i];
           if (pr.type !== 'SEEKER') continue;
           const lowFuel = pr.fuel <= 1.0;
-          particles.push({
+          pushParticle({
             x: pr.x - Math.cos(pr.ang) * 0.9,
             y: pr.y - Math.sin(pr.ang) * 0.65,
             vx: -Math.cos(pr.ang) * (lowFuel ? 1.4 : 2.8) + (Math.random() * 1.6 - 0.8),
@@ -1472,13 +1487,40 @@ function updateVisualFx(dt: number): void {
 // =========================================================================
 // ASCII CRT RENDERER DELEGATION (src/renderer.ts)
 // =========================================================================
+const RENDER_MS_RING = new Float64Array(60);
+let renderMsRingIdx = 0;
+let renderMsRingCount = 0;
+
+function getRenderMsStats(): { avg: number; p95: number; max: number } {
+  const n = renderMsRingCount;
+  if (n === 0) return { avg: 0, p95: 0, max: 0 };
+  const samples = new Array<number>(n);
+  let sum = 0;
+  let max = 0;
+  for (let i = 0; i < n; i++) {
+    const v = RENDER_MS_RING[i];
+    samples[i] = v;
+    sum += v;
+    if (v > max) max = v;
+  }
+  samples.sort((a, b) => a - b);
+  const p95 = samples[Math.min(n - 1, Math.floor(n * 0.95))];
+  return {
+    avg: Number((sum / n).toFixed(3)),
+    p95: Number(p95.toFixed(3)),
+    max: Number(max.toFixed(3)),
+  };
+}
+
 function render(alpha = 1): void {
+  const t0 = performance.now();
   const res = renderer.render({
     sim,
     palette: pal(),
     alpha,
     cellW,
     cellH,
+    dpr,
     canvasCssW,
     canvasCssH,
     canvasRect,
@@ -1527,6 +1569,9 @@ function render(alpha = 1): void {
     spaceLandmarks,
     onFlushDeckPuck: flushDeckPuckVisual,
   });
+  RENDER_MS_RING[renderMsRingIdx] = performance.now() - t0;
+  renderMsRingIdx = (renderMsRingIdx + 1) % RENDER_MS_RING.length;
+  if (renderMsRingCount < RENDER_MS_RING.length) renderMsRingCount++;
   lastRenderAlpha = res.interpA;
 }
 
@@ -2087,6 +2132,9 @@ window.__TERRAPIN__ = {
     obstacles: sim.obstacles.length,
     projectiles: sim.projectiles.length,
     currents: sim.currents.length,
+    particles: particles.length,
+    turboTimer: Number(sim.turtle.turboTimer.toFixed(2)),
+    renderMs: getRenderMsStats(),
     missilesBaited: sim.missilesBaited,
     missileKills: sim.missileKills,
     pointerActive,

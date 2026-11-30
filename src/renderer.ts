@@ -13,7 +13,8 @@ import {
   isLaserWarning,
   getSweepLaserSegment,
 } from './game-core.ts';
-import type { HighScoreEntry, LayoutMode, PhosphorPalette, TouchMode } from './types.ts';
+import { GlyphAtlas } from './glyph-atlas.ts';
+import type { HighScoreEntry, LayoutMode, PhosphorPalette, TouchMode, TunnelRow } from './types.ts';
 
 export interface Particle {
   x: number;
@@ -88,6 +89,7 @@ export interface RenderFrameState {
   alpha: number;
   cellW: number;
   cellH: number;
+  dpr: number;
   canvasCssW: number;
   canvasCssH: number;
   canvasRect: DOMRect | null;
@@ -181,56 +183,167 @@ function seekerGlyph(ang: number): string {
   return ['>', '\\', 'v', '/', '<', '\\', '^', '/'][oct];
 }
 
+interface RowCachePage {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+}
+
+const ROW_CACHE_SLOTS = 44;
+
 export function createRenderer(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
 ): CrtRenderer {
-  let cachedShadowBlur = -1;
-  let cachedShadowColor = '';
-  let cachedFillStyle = '';
+  const atlas = new GlyphAtlas();
   let visualBankDir = 0;
   let victoryButtons: VictoryButton[] = [];
 
   // Per-frame geometry refs bound during render()
   let cellW = 12;
   let cellH = 19;
+  let dpr = 1;
   let glowScale = 1.0;
   let crtEffectsOn = true;
 
-  function resetDrawCache(): void {
-    cachedShadowBlur = -1;
-    cachedShadowColor = '';
-    cachedFillStyle = '';
+  // Tunnel wall row-strip ring-buffer cache: renders each TunnelRow ONCE into a GPU-backed
+  // offscreen strip via GlyphAtlas, then blits each visible row with 1 ctx.drawImage() call.
+  const slotRowNums = new Int32Array(ROW_CACHE_SLOTS);
+  slotRowNums.fill(-1);
+  let rowPages: RowCachePage[] = [];
+  let rowCacheConfigKey = '';
+  let rowCacheInvalidationKey = '';
+  let slotsPerPage = ROW_CACHE_SLOTS;
+  let stripPxW = 0;
+  let stripPxH = 0;
+  let stripDrawW = 0;
+  let stripDrawH = 0;
+  let stripHalfH = 0;
+
+  function invalidateRowCache(): void {
+    slotRowNums.fill(-1);
   }
 
-  function applyTextStyle(color: string, glow: number): void {
-    if (crtEffectsOn && glow > 0) {
-      const scaled = Math.round(glow * glowScale * 10) / 10;
-      if (cachedShadowBlur !== scaled || cachedShadowColor !== color) {
-        ctx.shadowColor = color;
-        ctx.shadowBlur = scaled;
-        cachedShadowColor = color;
-        cachedShadowBlur = scaled;
+  function syncRowCache(
+    cssW: number,
+    paletteId: string,
+    seedLabel: string,
+    atlasChanged: boolean,
+  ): void {
+    const rowPadY = Math.max(4, Math.ceil(9 * glowScale));
+    const nextPxW = Math.max(4, Math.ceil(cssW * dpr));
+    const nextPxH = Math.max(4, Math.ceil((cellH + rowPadY * 2) * dpr));
+    const geomKey = `${nextPxW}|${nextPxH}|${dpr.toFixed(2)}`;
+    const stateKey = `${paletteId}|${crtEffectsOn ? 1 : 0}|${seedLabel}`;
+
+    if (geomKey !== rowCacheConfigKey || rowPages.length === 0) {
+      rowCacheConfigKey = geomKey;
+      rowCacheInvalidationKey = stateKey;
+      stripPxW = nextPxW;
+      stripPxH = nextPxH;
+      stripDrawW = stripPxW / dpr;
+      stripDrawH = stripPxH / dpr;
+      stripHalfH = stripDrawH * 0.5;
+      slotsPerPage = Math.max(1, Math.min(ROW_CACHE_SLOTS, Math.floor(4096 / stripPxH)));
+      const pageCount = Math.ceil(ROW_CACHE_SLOTS / slotsPerPage);
+      rowPages = [];
+      for (let i = 0; i < pageCount; i++) {
+        const count = Math.min(slotsPerPage, ROW_CACHE_SLOTS - i * slotsPerPage);
+        const c = document.createElement('canvas');
+        c.width = stripPxW;
+        c.height = count * stripPxH;
+        rowPages.push({ canvas: c, ctx: c.getContext('2d')! });
       }
-    } else if (cachedShadowBlur !== 0) {
-      ctx.shadowBlur = 0;
-      cachedShadowBlur = 0;
+      slotRowNums.fill(-1);
+      return;
     }
-    if (cachedFillStyle !== color) {
-      ctx.fillStyle = color;
-      cachedFillStyle = color;
+
+    if (atlasChanged || stateKey !== rowCacheInvalidationKey) {
+      rowCacheInvalidationKey = stateKey;
+      slotRowNums.fill(-1);
     }
+  }
+
+  function renderTunnelRowToSlot(row: TunnelRow, p: PhosphorPalette): { page: HTMLCanvasElement; syPx: number } {
+    const slot = ((row.rowNum % ROW_CACHE_SLOTS) + ROW_CACHE_SLOTS) % ROW_CACHE_SLOTS;
+    const pageIdx = Math.floor(slot / slotsPerPage);
+    const localSlot = slot - pageIdx * slotsPerPage;
+    const syPx = localSlot * stripPxH;
+    const page = rowPages[pageIdx];
+
+    if (slotRowNums[slot] === row.rowNum) {
+      return { page: page.canvas, syPx };
+    }
+
+    const rCtx = page.ctx;
+    const halfW = cellW * 0.5;
+    const zPal = p.zones[row.zone] || p.zones[0];
+    const s = row.seed;
+
+    rCtx.save();
+    rCtx.setTransform(1, 0, 0, 1, 0, 0);
+    rCtx.clearRect(0, syPx, stripPxW, stripPxH);
+    rCtx.beginPath();
+    rCtx.rect(0, syPx, stripPxW, stripPxH);
+    rCtx.clip();
+    rCtx.setTransform(dpr, 0, 0, dpr, 0, syPx);
+
+    // Pass A: deep wall body + subtle interior edge dots (zero glow)
+    if (row.zone === 6) rCtx.globalAlpha = 0.45;
+    for (let c = 0; c <= row.left - 3; c++) {
+      atlas.drawGlyph(rCtx, wallChar(s + c * 31, row.left - c, row.zone), c * cellW + halfW, stripHalfH, zPal.wallDeep, 0, crtEffectsOn);
+    }
+    if ((s & 3) === 0 && row.left >= 0 && row.left + 1 < row.right) {
+      atlas.drawGlyph(rCtx, '.', (row.left + 1) * cellW + halfW, stripHalfH, zPal.wallDeep, 0, crtEffectsOn);
+    }
+    for (let c = row.right + 3; c < COLS; c++) {
+      atlas.drawGlyph(rCtx, wallChar(s + c * 47, c - row.right, row.zone), c * cellW + halfW, stripHalfH, zPal.wallDeep, 0, crtEffectsOn);
+    }
+    if ((s & 5) === 0 && row.right < COLS && row.right - 1 > row.left) {
+      atlas.drawGlyph(rCtx, '.', (row.right - 1) * cellW + halfW, stripHalfH, zPal.wallDeep, 0, crtEffectsOn);
+    }
+    if (row.zone === 6) rCtx.globalAlpha = 1;
+
+    // Pass B: mid wall band & fork pillar interiors (zero glow)
+    const lMidStart = Math.max(0, row.left - 2);
+    for (let c = lMidStart; c < row.left; c++) {
+      atlas.drawGlyph(rCtx, wallChar(s + c * 31, row.left - c, row.zone), c * cellW + halfW, stripHalfH, zPal.wall, 0, crtEffectsOn);
+    }
+    const rMidEnd = Math.min(COLS - 1, row.right + 2);
+    for (let c = row.right + 1; c <= rMidEnd; c++) {
+      atlas.drawGlyph(rCtx, wallChar(s + c * 47, c - row.right, row.zone), c * cellW + halfW, stripHalfH, zPal.wall, 0, crtEffectsOn);
+    }
+    if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
+      for (let c = row.forkLeft + 1; c < row.forkRight; c++) {
+        atlas.drawGlyph(rCtx, '#', c * cellW + halfW, stripHalfH, zPal.wall, 0, crtEffectsOn);
+      }
+    }
+
+    // Pass C: luminous inner cavern rim & fork edges (pre-baked phosphor bloom)
+    if (row.left >= 0) {
+      atlas.drawGlyph(rCtx, wallChar(s + row.left * 31, 0, row.zone), row.left * cellW + halfW, stripHalfH, zPal.wallEdge, 6, crtEffectsOn);
+    }
+    if (row.right < COLS) {
+      atlas.drawGlyph(rCtx, wallChar(s + row.right * 47, 0, row.zone), row.right * cellW + halfW, stripHalfH, zPal.wallEdge, 6, crtEffectsOn);
+    }
+    if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
+      atlas.drawGlyph(rCtx, '[', row.forkLeft * cellW + halfW, stripHalfH, zPal.wallEdge, 6, crtEffectsOn);
+      if (row.forkRight > row.forkLeft) {
+        atlas.drawGlyph(rCtx, ']', row.forkRight * cellW + halfW, stripHalfH, zPal.wallEdge, 6, crtEffectsOn);
+      }
+    }
+
+    rCtx.restore();
+    slotRowNums[slot] = row.rowNum;
+    return { page: page.canvas, syPx };
   }
 
   function drawChar(ch: string, col: number, row: number, color: string, glow = 0): void {
     if (col < -1 || col >= COLS + 1 || row < -1 || row >= ROWS + 1) return;
-    applyTextStyle(color, glow);
-    ctx.fillText(ch, (col + 0.5) * cellW, (row + 0.5) * cellH);
+    atlas.drawGlyph(ctx, ch, (col + 0.5) * cellW, (row + 0.5) * cellH, color, glow, crtEffectsOn);
   }
 
   function drawStr(str: string, col: number, row: number, color: string, glow = 0, centered = false): void {
     const startCol = centered ? Math.floor(col - str.length / 2) : col;
-    applyTextStyle(color, glow);
     const py = (row + 0.5) * cellH;
     const halfW = cellW * 0.5;
     for (let i = 0; i < str.length; i++) {
@@ -238,18 +351,17 @@ export function createRenderer(
       if (ch === ' ') continue;
       const cx = startCol + i;
       if (cx < 0 || cx >= COLS) continue;
-      ctx.fillText(ch, cx * cellW + halfW, py);
+      atlas.drawGlyph(ctx, ch, cx * cellW + halfW, py, color, glow, crtEffectsOn);
     }
   }
 
   function drawStrFloat(str: string, colF: number, rowF: number, color: string, glow = 0, centered = true): void {
     const startX = (centered ? (colF - str.length / 2) : colF) * cellW + cellW * 0.5;
     const py = (rowF + 0.5) * cellH;
-    applyTextStyle(color, glow);
     for (let i = 0; i < str.length; i++) {
       const ch = str[i];
       if (ch === ' ') continue;
-      ctx.fillText(ch, startX + i * cellW, py);
+      atlas.drawGlyph(ctx, ch, startX + i * cellW, py, color, glow, crtEffectsOn);
     }
   }
 
@@ -261,7 +373,6 @@ export function createRenderer(
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(4, 9, 6, 0.78)';
-    resetDrawCache();
     ctx.fillRect(bx * cellW, by * cellH, bw * cellW, bh * cellH);
 
     drawStr('+' + '='.repeat(bw - 2) + '+', bx, by, p.hud, 8);
@@ -305,7 +416,6 @@ export function createRenderer(
     const cssW = f.canvasCssW;
     ctx.shadowBlur = 0;
     ctx.fillStyle = p.bg;
-    resetDrawCache();
     ctx.fillRect(0, 0, cssW, PLAY_TOP * cellH);
     ctx.fillRect(0, PLAY_BOT * cellH, cssW, HUD_BOT_ROWS * cellH);
 
@@ -425,7 +535,6 @@ export function createRenderer(
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(3, 8, 5, 0.84)';
-    resetDrawCache();
     ctx.fillRect(bx * cellW, by * cellH, bw * cellW, bh * cellH);
 
     drawStr('+' + '='.repeat(bw - 2) + '+', bx, by, p.hud, 8);
@@ -484,7 +593,6 @@ export function createRenderer(
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(3, 8, 5, 0.92)';
-    resetDrawCache();
     ctx.fillRect(bx * cellW, by * cellH, bw * cellW, bh * cellH);
 
     drawStr('+' + '='.repeat(bw - 2) + '+', bx, by, p.hud, 9);
@@ -506,7 +614,6 @@ export function createRenderer(
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(4, 7, 6, 0.92)';
-    resetDrawCache();
     ctx.fillRect(bx * cellW, by * cellH, bw * cellW, bh * cellH);
 
     drawStr('+' + '='.repeat(bw - 2) + '+', bx, by, p.hazard, 10);
@@ -551,6 +658,7 @@ export function createRenderer(
     const { sim } = f;
     cellW = f.cellW;
     cellH = f.cellH;
+    dpr = f.dpr;
     glowScale = f.glowScale;
     crtEffectsOn = f.crtEffectsOn;
 
@@ -562,6 +670,9 @@ export function createRenderer(
     const interpA = (sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER)
       ? 1
       : Math.max(0, Math.min(1, f.alpha));
+
+    const atlasChanged = atlas.syncConfig(cellW, cellH, dpr, f.glyphFont, glowScale);
+    syncRowCache(cssW, p.id, sim.seedLabel, atlasChanged);
 
     // Flush zero-reflow touch-deck puck visual at rAF cadence (never during pointermove)
     f.onFlushDeckPuck();
@@ -581,10 +692,6 @@ export function createRenderer(
 
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.font = f.glyphFont;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-    resetDrawCache();
 
     ctx.save();
     ctx.beginPath();
@@ -609,7 +716,6 @@ export function createRenderer(
         grad.addColorStop(0, skyTint);
         grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = grad;
-        cachedFillStyle = '';
         ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
       }
 
@@ -626,11 +732,10 @@ export function createRenderer(
 
       if (spaceVis > 0.01) {
         const starColor = p.id === 'P39' ? '#e8c488' : (p.id === 'P31' ? '#7ce8a3' : '#b7d4e8');
-        applyTextStyle(starColor, 0);
         for (const st of f.spaceStars) {
           const twinkle = 0.65 + 0.35 * Math.sin(st.phase);
           ctx.globalAlpha = (0.14 + 0.24 * twinkle) * spaceVis;
-          ctx.fillText(st.ch, st.x * cellW + halfW, (PLAY_TOP + st.y) * cellH + halfH);
+          atlas.drawGlyph(ctx, st.ch, st.x * cellW + halfW, (PLAY_TOP + st.y) * cellH + halfH, starColor, 0, crtEffectsOn);
         }
         for (const lm of f.spaceLandmarks) {
           ctx.globalAlpha = lm.alpha * spaceVis;
@@ -641,15 +746,13 @@ export function createRenderer(
         ctx.globalAlpha = 1;
       }
     } else {
-      applyTextStyle(p.bgGlyph, 0);
       for (const d of f.bgDust) {
-        ctx.fillText(d.ch, d.x * cellW + halfW, (PLAY_TOP + d.y) * cellH + halfH);
+        atlas.drawGlyph(ctx, d.ch, d.x * cellW + halfW, (PLAY_TOP + d.y) * cellH + halfH, p.bgGlyph, 0, crtEffectsOn);
       }
     }
 
     if (t.chronoTimer > 0) {
       ctx.fillStyle = 'rgba(102, 168, 255, 0.06)';
-      cachedFillStyle = '';
       ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
     }
 
@@ -671,7 +774,7 @@ export function createRenderer(
             ? p.exhaust
             : (cur.kind === 'GRAVITY' ? p.zones[7].accent : p.star));
         const activeOnTurtle = Math.abs(t.y - curY) < halfBand;
-        applyTextStyle(col, activeOnTurtle ? 6 : 3);
+        const curGlow = activeOnTurtle ? 6 : 3;
 
         // Calm, clearly readable ASCII flow speed (~5 cols/s lateral, ~3 rows/s vertical)
         const stepRows = 1.65;
@@ -689,10 +792,10 @@ export function createRenderer(
           const rowPhase = Math.round(rOff * 2);
           ctx.globalAlpha = (activeOnTurtle ? 0.62 : 0.46) * edgeFade;
           for (let c = minC + (((driftX + (rowPhase & 3) * 1.3) % 5) + 5) % 5; c <= maxC; c += 5) {
-            ctx.fillText(primaryGlyph, c * cellW + halfW, py);
+            atlas.drawGlyph(ctx, primaryGlyph, c * cellW + halfW, py, col, curGlow, crtEffectsOn);
             const trailC = isVert ? c : (cur.fx > 0 ? c - 1 : c + 1);
             if (!isVert && trailC >= minC && trailC <= maxC) {
-              ctx.fillText(streakGlyph, trailC * cellW + halfW, py);
+              atlas.drawGlyph(ctx, streakGlyph, trailC * cellW + halfW, py, col, curGlow, crtEffectsOn);
             }
           }
         }
@@ -707,7 +810,6 @@ export function createRenderer(
       const sonarAlpha = (1 - sonarPhase) * 0.36;
       if (sonarAlpha > 0.02) {
         const sonarCol = p.zones[6].wallEdge;
-        applyTextStyle(sonarCol, 4);
         ctx.globalAlpha = sonarAlpha;
         const steps = 28;
         for (let k = 0; k < steps; k++) {
@@ -716,13 +818,13 @@ export function createRenderer(
           const ry = t.y + Math.sin(a) * sonarR * 0.62;
           if (rx < 1 || rx >= COLS - 1 || ry < 0 || ry >= PLAY_ROWS) continue;
           const ch = Math.abs(Math.cos(a)) > 0.7 ? (Math.cos(a) > 0 ? ')' : '(') : '.';
-          ctx.fillText(ch, rx * cellW + halfW, (PLAY_TOP + ry) * cellH + halfH);
+          atlas.drawGlyph(ctx, ch, rx * cellW + halfW, (PLAY_TOP + ry) * cellH + halfH, sonarCol, 4, crtEffectsOn);
         }
         ctx.globalAlpha = 1;
       }
     }
 
-    // 2. Tunnel walls & fork pillars (batched by color/glow tier to minimize Canvas2D state churn)
+    // 2. Tunnel walls & fork pillars (1 GPU row-strip drawImage blit per visible row)
     const currTotalScroll = sim.generatedRows + sim.scrollRowAccum;
     const scrollDelta = currTotalScroll - f.prevTotalScroll;
     const renderScrollAccum = (scrollDelta >= -0.001 && scrollDelta <= 3.0)
@@ -735,57 +837,19 @@ export function createRenderer(
       const screenRow = PLAY_TOP + (i - 2) + renderScrollAccum;
       if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_BOT + 0.5) continue;
 
-      const zPal = p.zones[row.zone] || p.zones[0];
       const py = screenRow * cellH + halfH;
-      const s = row.seed;
-
-      // Pass A: deep wall body + subtle interior edge dots (zero shadowBlur)
-      if (row.zone === 6) ctx.globalAlpha = 0.45;
-      applyTextStyle(zPal.wallDeep, 0);
-      for (let c = 0; c <= row.left - 3; c++) {
-        ctx.fillText(wallChar(s + c * 31, row.left - c, row.zone), c * cellW + halfW, py);
-      }
-      if ((s & 3) === 0 && row.left >= 0 && row.left + 1 < row.right) {
-        ctx.fillText('.', (row.left + 1) * cellW + halfW, py);
-      }
-      for (let c = row.right + 3; c < COLS; c++) {
-        ctx.fillText(wallChar(s + c * 47, c - row.right, row.zone), c * cellW + halfW, py);
-      }
-      if ((s & 5) === 0 && row.right < COLS && row.right - 1 > row.left) {
-        ctx.fillText('.', (row.right - 1) * cellW + halfW, py);
-      }
-      if (row.zone === 6) ctx.globalAlpha = 1;
-
-      // Pass B: mid wall band & fork pillar interiors (zero shadowBlur)
-      applyTextStyle(zPal.wall, 0);
-      const lMidStart = Math.max(0, row.left - 2);
-      for (let c = lMidStart; c < row.left; c++) {
-        ctx.fillText(wallChar(s + c * 31, row.left - c, row.zone), c * cellW + halfW, py);
-      }
-      const rMidEnd = Math.min(COLS - 1, row.right + 2);
-      for (let c = row.right + 1; c <= rMidEnd; c++) {
-        ctx.fillText(wallChar(s + c * 47, c - row.right, row.zone), c * cellW + halfW, py);
-      }
-      if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
-        for (let c = row.forkLeft + 1; c < row.forkRight; c++) {
-          ctx.fillText('#', c * cellW + halfW, py);
-        }
-      }
-
-      // Pass C: luminous inner cavern rim & fork edges (single glow state per row)
-      applyTextStyle(zPal.wallEdge, 6);
-      if (row.left >= 0) {
-        ctx.fillText(wallChar(s + row.left * 31, 0, row.zone), row.left * cellW + halfW, py);
-      }
-      if (row.right < COLS) {
-        ctx.fillText(wallChar(s + row.right * 47, 0, row.zone), row.right * cellW + halfW, py);
-      }
-      if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
-        ctx.fillText('[', row.forkLeft * cellW + halfW, py);
-        if (row.forkRight > row.forkLeft) {
-          ctx.fillText(']', row.forkRight * cellW + halfW, py);
-        }
-      }
+      const cached = renderTunnelRowToSlot(row, p);
+      ctx.drawImage(
+        cached.page,
+        0,
+        cached.syPx,
+        stripPxW,
+        stripPxH,
+        0,
+        py - stripHalfH,
+        stripDrawW,
+        stripDrawH,
+      );
     }
 
     // 3. Collectibles (interpolated for 90Hz/120Hz smoothness)
@@ -860,8 +924,7 @@ export function createRenderer(
           ctx.lineTo(t.x * cellW + halfW, (PLAY_TOP + t.y) * cellH + halfH);
           ctx.stroke();
           ctx.restore();
-          resetDrawCache();
-        }
+              }
         const txt = ob.launched
           ? '[--]'
           : (ob.side < 0 ? (flash ? '[!M>' : '[=M>') : (flash ? '<M!]' : '<M=]'));
@@ -879,12 +942,11 @@ export function createRenderer(
         if (slope > 0.22) beamCh = '\\';
         else if (slope < -0.22) beamCh = '/';
         drawStrFloat('[+]', seg.ax, PLAY_TOP + seg.ay, p.warning, 10, true);
-        applyTextStyle(p.hazard, 14);
         for (let k = 1; k < steps; k++) {
           const gx = seg.ax + dxStep * k;
           const gy = PLAY_TOP + seg.ay + dyStep * k;
           if (gy < PLAY_TOP - 1 || gy > PLAY_BOT + 1) continue;
-          ctx.fillText(beamCh, gx * cellW + halfW, gy * cellH + halfH);
+          atlas.drawGlyph(ctx, beamCh, gx * cellW + halfW, gy * cellH + halfH, p.hazard, 14, crtEffectsOn);
         }
         drawStrFloat(flicker ? '*' : '+', seg.bx, PLAY_TOP + seg.by, p.hazardHot, 15, true);
       } else if (ob.type === 'LASER') {
@@ -935,8 +997,7 @@ export function createRenderer(
               ctx.lineTo(t.x * cellW + halfW, (PLAY_TOP + t.y) * cellH + halfH);
               ctx.stroke();
               ctx.restore();
-              resetDrawCache();
-            }
+                      }
           }
           const col = lowFuel
             ? (blink ? p.warning : p.hudDim)
@@ -1040,8 +1101,7 @@ export function createRenderer(
       const bx = Math.floor((COLS - boxW) / 2);
       ctx.shadowBlur = 0;
       ctx.fillStyle = 'rgba(4, 9, 6, 0.90)';
-      resetDrawCache();
-      ctx.fillRect(bx * cellW, by * cellH, boxW * cellW, 4 * cellH);
+        ctx.fillRect(bx * cellW, by * cellH, boxW * cellW, 4 * cellH);
       drawStr('+' + '-'.repeat(boxW - 2) + '+', bx, by, p.hud, 8);
       drawChar('|', bx, by + 1, p.hud, 6);
       drawChar('|', bx + boxW - 1, by + 1, p.hud, 6);
@@ -1084,8 +1144,7 @@ export function createRenderer(
         ctx.lineTo(tgtPxX, tgtPxY + arm);
         ctx.stroke();
         ctx.restore();
-        resetDrawCache();
-      }
+          }
     }
 
     // Subtle phosphor touch-guide reticle when steering directly on canvas (zero clutter)
@@ -1134,8 +1193,7 @@ export function createRenderer(
         ctx.arc(fx, fy, rThumb, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
-        resetDrawCache();
-      }
+          }
     }
 
     if (sim.state === STATES.ATTRACT) renderAttractOverlay(f, p);
@@ -1145,7 +1203,6 @@ export function createRenderer(
     if (f.flashTimer > 0) {
       ctx.globalAlpha = Math.min(0.28, f.flashTimer * 1.4);
       ctx.fillStyle = f.flashColor;
-      cachedFillStyle = '';
       ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
       ctx.globalAlpha = 1;
     }
@@ -1184,6 +1241,7 @@ export function createRenderer(
   function resetVisualState(): void {
     visualBankDir = 0;
     victoryButtons = [];
+    invalidateRowCache();
   }
 
   return {

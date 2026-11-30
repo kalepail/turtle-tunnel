@@ -359,6 +359,7 @@ html, body {
   inset: 0;
   border-radius: inherit;
   z-index: 5;
+  transform: translateZ(0);
   transition: opacity 0.25s ease;
 }
 
@@ -366,7 +367,8 @@ html, body {
   content: "";
   position: absolute;
   inset: 0;
-  /* Coprime 4px scanline period + 3px RGB aperture-grille triad prevents checkerboard moiré */
+  /* Coprime 4px scanline period + 3px RGB aperture-grille triad prevents checkerboard moiré.
+     Standard alpha compositing avoids full-frame WebKit/Safari mix-blend-mode readbacks. */
   background:
     repeating-linear-gradient(
       to bottom,
@@ -377,14 +379,13 @@ html, body {
     ),
     repeating-linear-gradient(
       to right,
-      rgba(255, 0, 0, 0.045) 0px,
-      rgba(255, 0, 0, 0.045) 1px,
-      rgba(0, 255, 0, 0.025) 1px,
-      rgba(0, 255, 0, 0.025) 2px,
-      rgba(0, 120, 255, 0.045) 2px,
-      rgba(0, 120, 255, 0.045) 3px
+      rgba(255, 0, 0, 0.032) 0px,
+      rgba(255, 0, 0, 0.032) 1px,
+      rgba(0, 255, 0, 0.018) 1px,
+      rgba(0, 255, 0, 0.018) 2px,
+      rgba(0, 120, 255, 0.032) 2px,
+      rgba(0, 120, 255, 0.032) 3px
     );
-  mix-blend-mode: multiply;
 }
 
 /* Monochrome P31 green / P39 amber CRTs use single-phosphor coating (no RGB shadow-mask stripes) */
@@ -465,8 +466,9 @@ html, body {
   left: 0;
   right: 0;
   height: 18%;
-  top: -20%;
+  top: 0;
   z-index: 4;
+  will-change: transform;
   background: linear-gradient(
     to bottom,
     transparent 0%,
@@ -481,8 +483,8 @@ html, body {
 }
 
 @keyframes scanRoll {
-  0% { top: -20%; }
-  100% { top: 110%; }
+  0% { transform: translate3d(0, -110%, 0); }
+  100% { transform: translate3d(0, 620%, 0); }
 }
 
 .crt-controls {
