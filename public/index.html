@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>TERRAPIN TUNNEL // ASCII CRT ARCADE</title>
+<title>TERRAPIN TUNNEL V2 // VERIFIED SEED ASCII CRT ARCADE</title>
 <style>
   :root {
     --room-bg: #08090b;
@@ -37,7 +37,6 @@
     justify-content: center;
   }
 
-  /* Subtle dark arcade cabinet room ambient glow behind CRT */
   .cabinet-wrap {
     position: relative;
     display: flex;
@@ -75,6 +74,7 @@
     font-size: 11px;
     letter-spacing: 0.14em;
     color: var(--bezel-text);
+    gap: 10px;
   }
 
   .brand-plate {
@@ -113,7 +113,6 @@
     transition: background 0.3s ease, box-shadow 0.3s ease;
   }
 
-  /* Recessed CRT Bezel Well */
   .crt-well {
     position: relative;
     background: #07090b;
@@ -125,7 +124,6 @@
       0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
-  /* Curved CRT Glass Viewport */
   .crt-screen {
     position: relative;
     overflow: hidden;
@@ -161,9 +159,9 @@
   #gameCanvas {
     display: block;
     background: var(--crt-bg);
+    touch-action: none;
   }
 
-  /* CRT Scanline + Aperture Grille + Curvature Vignette Overlay */
   .crt-overlay {
     pointer-events: none;
     position: absolute;
@@ -220,7 +218,6 @@
     opacity: 0;
   }
 
-  /* Subtle rolling scan bar */
   .crt-roll {
     pointer-events: none;
     position: absolute;
@@ -247,7 +244,6 @@
     100% { top: 110%; }
   }
 
-  /* Bottom Hardware Bezel Controls */
   .crt-controls {
     display: flex;
     align-items: center;
@@ -261,19 +257,20 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
   }
 
   .hw-btn {
     appearance: none;
     font-family: inherit;
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
+    font-size: 10px;
+    letter-spacing: 0.07em;
     color: #aeb8c2;
     background: linear-gradient(180deg, #272c33 0%, #191d22 100%);
     border: 1px solid #383f49;
     border-bottom-color: #0e1013;
     border-radius: 5px;
-    padding: 5px 9px;
+    padding: 5px 8px;
     cursor: pointer;
     box-shadow:
       0 2px 3px rgba(0, 0, 0, 0.55),
@@ -318,7 +315,6 @@
     letter-spacing: 0.06em;
   }
 
-  /* Initials entry modal overlay inside CRT (only shown when setting a new high score) */
   .initials-overlay {
     position: absolute;
     inset: 0;
@@ -409,11 +405,11 @@
   <div class="crt-housing" id="crtHousing">
     <div class="crt-top-bar">
       <div class="brand-plate">
-        <span class="brand-badge">MODEL TT-84</span>
+        <span class="brand-badge">TT-84 V2</span>
         <span>TERRAPIN TUNNEL</span>
       </div>
       <div class="power-cluster">
-        <span id="hzLabel">60HZ ASCII CRT</span>
+        <span id="seedLabel">SEED: TERRAPIN-01</span>
         <span class="power-led" id="powerLed"></span>
       </div>
     </div>
@@ -446,6 +442,12 @@
 
     <div class="crt-controls">
       <div class="hw-group">
+        <button class="hw-btn" id="btnSeed" title="Cycle Verified Seed (N)">
+          <span class="dot"></span>SEED: 01
+        </button>
+        <button class="hw-btn off" id="btnAuto" title="Watch Verified AI Solver Fly This Seed (B)">
+          <span class="dot"></span>AI: OFF
+        </button>
         <button class="hw-btn" id="btnPhosphor" title="Cycle CRT Phosphor Palette (C)">
           <span class="dot"></span>CRT: RGB
         </button>
@@ -459,31 +461,41 @@
           <span class="dot"></span>PAUSE
         </button>
       </div>
-      <div class="hw-hint">WASD / ARROWS / DRAG &bull; SPACE START</div>
+      <div class="hw-hint">WASD / RELATIVE TOUCH &bull; SPACE START</div>
     </div>
   </div>
 </div>
 
-<script>
+<script type="module">
+import {
+  COLS,
+  ROWS,
+  HUD_BOT_ROWS,
+  PLAY_TOP,
+  PLAY_BOT,
+  PLAY_ROWS,
+  FIXED_DT,
+  TURTLE_MIN_X,
+  TURTLE_MAX_X,
+  TURTLE_MIN_Y,
+  TURTLE_MAX_Y,
+  STATES,
+  TerrapinSim,
+  isLaserActive,
+  isLaserWarning,
+  normalizeSeedLabel,
+} from './game-core.js';
+import { SkilledSolver } from './solver.js';
+
 (() => {
   'use strict';
-
-  // =========================================================================
-  // GRID & CRT DISPLAY CONSTANTS
-  // =========================================================================
-  const COLS = 54;
-  const ROWS = 38;
-  const HUD_TOP_ROWS = 3;
-  const HUD_BOT_ROWS = 2;
-  const PLAY_TOP = HUD_TOP_ROWS;
-  const PLAY_BOT = ROWS - HUD_BOT_ROWS;
-  const PLAY_ROWS = PLAY_BOT - PLAY_TOP;
 
   const canvas = document.getElementById('gameCanvas');
   const ctx = canvas.getContext('2d', { alpha: false });
   const crtScreen = document.getElementById('crtScreen');
-  const crtHousing = document.getElementById('crtHousing');
-  const powerLed = document.getElementById('powerLed');
+  const seedLabelEl = document.getElementById('seedLabel');
+  const btnSeed = document.getElementById('btnSeed');
+  const btnAuto = document.getElementById('btnAuto');
   const btnPhosphor = document.getElementById('btnPhosphor');
   const btnSfx = document.getElementById('btnSfx');
   const btnScan = document.getElementById('btnScan');
@@ -620,15 +632,11 @@
     btnPhosphor.innerHTML = `<span class="dot"></span>${p.label}`;
   }
 
-  // =========================================================================
-  // RESPONSIVE CANVAS SIZING (LOCKS CRISP INTEGER CHARACTER CELLS)
-  // =========================================================================
   function resizeCanvas() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     const maxW = Math.min(window.innerWidth - 56, 780);
-    const maxH = window.innerHeight - 128;
+    const maxH = window.innerHeight - 134;
 
-    // Aim for classic vertical terminal cell aspect ratio ~0.62
     const targetCellH = Math.floor(maxH / ROWS);
     const targetCellW = Math.floor(maxW / COLS);
     cellH = Math.max(12, Math.min(22, targetCellH, Math.floor(targetCellW / 0.61)));
@@ -648,7 +656,7 @@
   resizeCanvas();
 
   // =========================================================================
-  // PROCEDURAL 8-BIT WEB AUDIO SYNTHESIZER (ZERO EXTERNAL ASSETS)
+  // PROCEDURAL 8-BIT WEB AUDIO SYNTHESIZER
   // =========================================================================
   const AudioEngine = (() => {
     let actx = null;
@@ -707,7 +715,6 @@
       src.start(now);
     }
 
-    // Subtle arcade bass pulse during gameplay
     const BASS_SEQ = [110, 0, 110, 130.8, 146.8, 0, 164.8, 130.8, 98, 0, 98, 110, 130.8, 0, 146.8, 164.8];
 
     function tickMusic(dt, speedMult, chronoActive) {
@@ -778,16 +785,63 @@
   })();
 
   // =========================================================================
-  // GLOBAL CLOUDFLARE KV + LOCAL FALLBACK HIGH SCORES
+  // VERIFIED SEED BANK + URL QUERY SUPPORT (?seed=...&autoplay=1)
   // =========================================================================
-  const HS_KEY = 'terrapin_tunnel_highscores_v1';
+  const urlParams = new URLSearchParams(window.location.search);
+  let verifiedSeeds = [
+    'TERRAPIN-01', 'TERRAPIN-02', 'TERRAPIN-03', 'TERRAPIN-04',
+    'TERRAPIN-05', 'TERRAPIN-06', 'TERRAPIN-07', 'TERRAPIN-09',
+    'TERRAPIN-11',
+  ];
+  let seedIdx = 0;
+  let activeSeed = urlParams.get('seed')
+    ? normalizeSeedLabel(urlParams.get('seed'))
+    : verifiedSeeds[0];
+  let autoPlayEnabled = urlParams.get('autoplay') === '1' || urlParams.get('autoplay') === 'true';
+
+  const solver = new SkilledSolver({ decisionStride: 2, safetyPad: 0.22 });
+
+  function updateSeedChrome() {
+    const shortTag = activeSeed.replace(/^TERRAPIN-/, '');
+    seedLabelEl.textContent = `SEED: ${activeSeed}`;
+    btnSeed.innerHTML = `<span class="dot"></span>SEED: ${shortTag}`;
+    btnAuto.innerHTML = `<span class="dot"></span>AI: ${autoPlayEnabled ? 'ON' : 'OFF'}`;
+    btnAuto.classList.toggle('off', !autoPlayEnabled);
+  }
+
+  async function loadVerifiedSeeds() {
+    if (!window.location.protocol.startsWith('http')) return;
+    try {
+      const res = await fetch('./seeds.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.seeds) && data.seeds.length > 0) {
+        verifiedSeeds = data.seeds.map(s => (typeof s === 'string' ? s : s.id));
+        if (!urlParams.get('seed')) {
+          activeSeed = verifiedSeeds[0];
+          seedIdx = 0;
+          if (sim.state === STATES.ATTRACT) {
+            resetGame(STATES.ATTRACT, activeSeed);
+          }
+          updateSeedChrome();
+        }
+      }
+    } catch (_) {
+      // Keep built-in fallback list
+    }
+  }
+
+  // =========================================================================
+  // GLOBAL CLOUDFLARE KV + LOCAL FALLBACK HIGH SCORES (V2 ISOLATED KEY)
+  // =========================================================================
+  const HS_KEY = 'terrapin_tunnel_highscores_v2';
   const API_URL = '/api/scores';
   const DEFAULT_SCORES = [
-    { name: 'TER', score: 4200, depth: 820 },
-    { name: 'SHL', score: 2600, depth: 540 },
-    { name: 'ARC', score: 1500, depth: 340 },
-    { name: 'CRT', score: 850,  depth: 210 },
-    { name: 'BOT', score: 400,  depth: 110 },
+    { name: 'TER', score: 4200, depth: 820, seed: 'TERRAPIN-01' },
+    { name: 'SHL', score: 2600, depth: 540, seed: 'TERRAPIN-01' },
+    { name: 'ARC', score: 1500, depth: 340, seed: 'TERRAPIN-01' },
+    { name: 'CRT', score: 850,  depth: 210, seed: 'TERRAPIN-01' },
+    { name: 'BOT', score: 400,  depth: 110, seed: 'TERRAPIN-01' },
   ];
 
   function loadHighScores() {
@@ -808,11 +862,9 @@
 
   let highScores = loadHighScores();
   let leaderboardGlobal = false;
-  let leaderboardSyncing = false;
 
   async function fetchGlobalScores() {
     if (!window.location.protocol.startsWith('http')) return;
-    leaderboardSyncing = true;
     try {
       const res = await fetch(API_URL, { cache: 'no-store' });
       if (!res.ok) return;
@@ -822,16 +874,11 @@
         leaderboardGlobal = Boolean(data.global);
         saveHighScores(highScores);
       }
-    } catch (_) {
-      // Offline or local mode: keep cached/local scores quietly
-    } finally {
-      leaderboardSyncing = false;
-    }
+    } catch (_) {}
   }
 
   async function postGlobalScore(entry) {
     if (!window.location.protocol.startsWith('http')) return;
-    leaderboardSyncing = true;
     try {
       const res = await fetch(API_URL, {
         method: 'POST',
@@ -845,37 +892,19 @@
         leaderboardGlobal = Boolean(data.global);
         saveHighScores(highScores);
       }
-    } catch (_) {
-      // Keep local fallback
-    } finally {
-      leaderboardSyncing = false;
-    }
+    } catch (_) {}
   }
 
   // =========================================================================
-  // GAME STATE & ENTITIES
+  // SIMULATION INSTANCE + VISUAL-ONLY FX STATE (STRICTLY DECOUPLED FROM RNG)
   // =========================================================================
-  const STATES = {
-    ATTRACT: 'ATTRACT',
-    PLAYING: 'PLAYING',
-    PAUSED: 'PAUSED',
-    CRASHING: 'CRASHING',
-    GAMEOVER: 'GAMEOVER',
-  };
+  const sim = new TerrapinSim({
+    seed: activeSeed,
+    initialState: autoPlayEnabled ? STATES.PLAYING : STATES.ATTRACT,
+    emitEvents: true,
+    ignorePowerups: false,
+  });
 
-  let state = STATES.ATTRACT;
-  let globalTime = 0;
-  let score = 0;
-  let distance = 0;       // in meters (climbed!)
-  let combo = 0;
-  let comboTimer = 0;
-  let maxCombo = 0;
-  let gemsCollected = 0;
-  let nearMissCount = 0;
-  let zoneIdx = 0;
-  let loopCount = 1;
-  let crashCause = 'CAVERN IMPACT';
-  let crashTimer = 0;
   let shakeTimer = 0;
   let shakeAmp = 0;
   let flashTimer = 0;
@@ -884,73 +913,11 @@
   let bannerSub = '';
   let bannerTimer = 0;
   let pendingHighScore = false;
-
-  // Tunnel scroll tracking
-  let scrollRowAccum = 0;   // fractional row offset [0, 1)
-  let generatedRows = 0;    // total rows generated this run
-  let baseSpeed = 11.5;     // rows per second
-
-  // Procedural tunnel generator state
-  let tunnelCenter = COLS / 2;
-  let tunnelTargetCenter = COLS / 2;
-  let tunnelWidth = 30;
-  let tunnelTargetWidth = 30;
-  let tunnelNoisePhase = 0;
-  let forkRemaining = 0;
-  let forkCenter = COLS / 2;
-  let forkHalfW = 3;
-  let forkCooldown = 40;
-  let alcoveRemaining = 0;
-  let alcoveSide = 0;       // -1 left, +1 right
-  let alcoveDepth = 0;
-  let obstacleCooldown = 10;
-  let powerupCooldown = 36;
-  let gemLineRemaining = 0;
-  let gemLineCol = COLS / 2;
-  let gemLineDrift = 0;
-
-  // Tunnel row ring buffer (index 0 = top visible row - 2, up to PLAY_ROWS + 4)
-  const BUFFER_ROWS = PLAY_ROWS + 6;
-  let tunnelRows = [];
-
-  // Entities in playfield coordinates (x in cols [0..COLS], y in playfield rows [0..PLAY_ROWS])
-  let collectibles = [];
-  let obstacles = [];
+  let trailTimer = 0;
   let particles = [];
   let floatTexts = [];
   let bgDust = [];
 
-  // Turtle player
-  const turtle = {
-    x: COLS / 2,
-    y: PLAY_ROWS - 6.5,
-    vx: 0,
-    vy: 0,
-    bank: 0,
-    shield: false,
-    invulnTimer: 0,
-    magnetTimer: 0,
-    turboTimer: 0,
-    chronoTimer: 0,
-    doubleTimer: 0,
-    nearMissCooldown: 0,
-    trailTimer: 0,
-  };
-
-  // Input state
-  const keys = {
-    left: false,
-    right: false,
-    up: false,
-    down: false,
-  };
-  let pointerActive = false;
-  let pointerTargetX = COLS / 2;
-  let pointerTargetY = PLAY_ROWS - 6.5;
-
-  // =========================================================================
-  // INITIALIZE BACKGROUND DEPTH GLYPHS
-  // =========================================================================
   function initBgDust() {
     bgDust = [];
     const glyphs = ['.', ',', ':', "'", '`', '|'];
@@ -961,358 +928,6 @@
         speed: 0.25 + Math.random() * 0.35,
         ch: glyphs[Math.floor(Math.random() * glyphs.length)],
       });
-    }
-  }
-
-  // =========================================================================
-  // PROCEDURAL TUNNEL GENERATION (GUARANTEED PASSABLE CORRIDOR)
-  // =========================================================================
-  function zoneForDistance(m) {
-    const raw = Math.floor(m / 420);
-    return {
-      idx: raw % 5,
-      loop: Math.floor(raw / 5) + 1,
-    };
-  }
-
-  function makeTunnelRow(rowNum, isSafeIntro = false) {
-    tunnelNoisePhase += 0.11;
-
-    // Compute difficulty factor from distance
-    const diff = Math.min(1, distance / 2400);
-    const minW = Math.max(17, Math.round(28 - diff * 10));
-    const maxW = Math.max(23, Math.round(34 - diff * 8));
-
-    if (isSafeIntro) {
-      tunnelCenter = COLS / 2;
-      tunnelWidth = 32;
-      return {
-        rowNum,
-        left: Math.floor(tunnelCenter - tunnelWidth / 2),
-        right: Math.ceil(tunnelCenter + tunnelWidth / 2),
-        forkLeft: -1,
-        forkRight: -1,
-        zone: 0,
-        seed: (rowNum * 7919) & 0xffff,
-      };
-    }
-
-    // Periodically pick a new tunnel target center & width
-    if (rowNum % 14 === 0) {
-      const margin = 6;
-      const halfW = tunnelWidth / 2;
-      const minC = margin + halfW;
-      const maxC = COLS - margin - halfW;
-      const swing = 8 + diff * 9;
-      tunnelTargetCenter = Math.max(minC, Math.min(maxC, tunnelCenter + (Math.random() * 2 - 1) * swing));
-      tunnelTargetWidth = minW + Math.random() * (maxW - minW);
-    }
-
-    // Smoothly steer center with clamped curvature so tunnel is always flyable
-    const maxStep = 0.58 + diff * 0.28;
-    const dc = Math.max(-maxStep, Math.min(maxStep, (tunnelTargetCenter - tunnelCenter) * 0.12 + Math.sin(tunnelNoisePhase) * 0.22));
-    tunnelCenter += dc;
-    tunnelWidth += (tunnelTargetWidth - tunnelWidth) * 0.08;
-
-    // Ensure fork has enough space when active
-    if (forkRemaining > 0) {
-      tunnelWidth = Math.max(tunnelWidth, 30);
-    }
-
-    let left = Math.round(tunnelCenter - tunnelWidth / 2);
-    let right = Math.round(tunnelCenter + tunnelWidth / 2);
-
-    // Clamp to screen bounds with minimum 3-char rock wall
-    if (left < 3) {
-      right += (3 - left);
-      left = 3;
-    }
-    if (right > COLS - 4) {
-      left -= (right - (COLS - 4));
-      right = COLS - 4;
-    }
-    left = Math.max(3, left);
-    right = Math.min(COLS - 4, right);
-    tunnelCenter = (left + right) / 2;
-
-    // Side treasure alcove (exploration pocket carved into wall!)
-    if (alcoveRemaining <= 0 && forkRemaining <= 0 && Math.random() < 0.018 && rowNum > 30) {
-      const canLeft = left >= 8;
-      const canRight = right <= COLS - 9;
-      if (canLeft || canRight) {
-        alcoveSide = (canLeft && canRight) ? (Math.random() < 0.5 ? -1 : 1) : (canLeft ? -1 : 1);
-        alcoveRemaining = 9;
-        alcoveDepth = 4;
-      }
-    }
-    if (alcoveRemaining > 0) {
-      const shape = alcoveRemaining === 9 || alcoveRemaining === 1 ? 2 : alcoveDepth;
-      if (alcoveSide < 0) left = Math.max(2, left - shape);
-      else right = Math.min(COLS - 3, right + shape);
-
-      // Put a relic right in the heart of the alcove!
-      if (alcoveRemaining === 5 && state === STATES.PLAYING) {
-        const rx = alcoveSide < 0 ? left + 2.5 : right - 2.5;
-        collectibles.push({
-          type: 'RELIC',
-          x: rx,
-          y: -1.5,
-          vx: 0,
-          pulse: Math.random() * 6,
-        });
-      }
-      alcoveRemaining--;
-    }
-
-    // Branching cavern fork (central rock island splitting left & right tunnels!)
-    let forkLeft = -1;
-    let forkRight = -1;
-    if (forkCooldown > 0) forkCooldown--;
-    if (forkRemaining <= 0 && forkCooldown <= 0 && alcoveRemaining <= 0 && (right - left) >= 28 && rowNum > 55 && Math.random() < 0.035) {
-      forkRemaining = 14 + Math.floor(Math.random() * 10);
-      forkCenter = Math.round((left + right) / 2 + (Math.random() * 4 - 2));
-      forkHalfW = 2;
-      forkCooldown = 65;
-    }
-    if (forkRemaining > 0) {
-      const taper = (forkRemaining <= 2 || forkRemaining >= 13) ? 1 : forkHalfW;
-      forkLeft = Math.max(left + 9, forkCenter - taper);
-      forkRight = Math.min(right - 9, forkCenter + taper);
-      if (forkRight < forkLeft) {
-        forkLeft = -1;
-        forkRight = -1;
-      }
-      forkRemaining--;
-    }
-
-    const zInfo = zoneForDistance(distance);
-    const row = {
-      rowNum,
-      left,
-      right,
-      forkLeft,
-      forkRight,
-      zone: zInfo.idx,
-      seed: (rowNum * 2654435761) >>> 0,
-    };
-
-    // Spawn collectibles & obstacles inside newly generated top row
-    if (state === STATES.PLAYING || state === STATES.ATTRACT) {
-      spawnForRow(row, diff);
-    }
-
-    return row;
-  }
-
-  function getOpenSpans(row) {
-    if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
-      return [
-        { a: row.left + 2, b: row.forkLeft - 2 },
-        { a: row.forkRight + 2, b: row.right - 2 },
-      ].filter(s => s.b - s.a >= 5);
-    }
-    return [{ a: row.left + 2, b: row.right - 2 }];
-  }
-
-  function spawnForRow(row, diff) {
-    const spans = getOpenSpans(row);
-    if (spans.length === 0) return;
-
-    // 1. Flowing star/gem flight lines
-    if (gemLineRemaining > 0) {
-      gemLineCol += gemLineDrift;
-      // Keep inside an open span
-      const span = spans.reduce((best, s) => {
-        const mid = (s.a + s.b) / 2;
-        return Math.abs(mid - gemLineCol) < Math.abs((best.a + best.b) / 2 - gemLineCol) ? s : best;
-      }, spans[0]);
-      gemLineCol = Math.max(span.a + 1, Math.min(span.b - 1, gemLineCol));
-      // Avoid placing star directly on top of a recent obstacle at the top edge
-      const nearObs = obstacles.some(ob => ob.y < 1.5 && Math.abs(ob.x - gemLineCol) < ob.w * 0.65 + 2.2);
-      if (!nearObs) {
-        collectibles.push({
-          type: gemLineRemaining === 1 && Math.random() < 0.45 ? 'GEM' : 'STAR',
-          x: gemLineCol,
-          y: -1.5,
-          vx: 0,
-          pulse: Math.random() * 6,
-        });
-      }
-      gemLineRemaining--;
-    } else if (Math.random() < 0.14) {
-      const span = spans[Math.floor(Math.random() * spans.length)];
-      gemLineRemaining = 3 + Math.floor(Math.random() * 4);
-      gemLineCol = span.a + 1 + Math.random() * Math.max(1, span.b - span.a - 2);
-      gemLineDrift = (Math.random() * 2 - 1) * 0.7;
-    } else if (Math.random() < 0.045) {
-      const span = spans[Math.floor(Math.random() * spans.length)];
-      collectibles.push({
-        type: 'GEM',
-        x: span.a + 1 + Math.random() * Math.max(1, span.b - span.a - 2),
-        y: -1.5,
-        vx: 0,
-        pulse: Math.random() * 6,
-      });
-    }
-
-    // 2. Power-ups
-    powerupCooldown--;
-    if (powerupCooldown <= 0 && Math.random() < 0.08) {
-      const span = spans[Math.floor(Math.random() * spans.length)];
-      const types = ['SHIELD', 'MAGNET', 'TURBO', 'CHRONO', 'DOUBLE'];
-      // Slightly favor Shield when player doesn't have one
-      let pick = types[Math.floor(Math.random() * types.length)];
-      if (!turtle.shield && Math.random() < 0.25) pick = 'SHIELD';
-      collectibles.push({
-        type: pick,
-        x: (span.a + span.b) / 2 + (Math.random() * 4 - 2),
-        y: -1.5,
-        vx: 0,
-        pulse: 0,
-      });
-      powerupCooldown = 52 + Math.floor(Math.random() * 34);
-    }
-
-    // 3. Obstacles (only in PLAYING or light in ATTRACT, never blocking full corridor)
-    obstacleCooldown--;
-    const minCd = Math.max(6, Math.round(14 - diff * 7));
-    if (obstacleCooldown <= 0 && row.rowNum > 22) {
-      const span = spans[Math.floor(Math.random() * spans.length)];
-      const spanW = span.b - span.a;
-      if (spanW >= 11) {
-        const roll = Math.random();
-        if (row.zone >= 2 && row.forkLeft < 0 && spanW >= 14 && roll < 0.18) {
-          // Pulsing Laser Gate across corridor (rhythmic on/off!)
-          obstacles.push({
-            type: 'LASER',
-            x: (row.left + row.right) / 2,
-            y: -1.5,
-            left: row.left + 1,
-            right: row.right - 1,
-            phase: Math.random() * 2.6,
-            period: 2.5,
-            w: row.right - row.left - 2,
-            h: 1,
-            nearMissed: false,
-          });
-          obstacleCooldown = minCd + 6;
-        } else if (row.zone >= 1 && roll < 0.42) {
-          // Patrol Sentinel Drone weaving horizontally inside corridor
-          obstacles.push({
-            type: 'DRONE',
-            x: (span.a + span.b) / 2,
-            y: -1.5,
-            minX: span.a + 2.5,
-            maxX: span.b - 2.5,
-            vx: (Math.random() < 0.5 ? -1 : 1) * (5.5 + diff * 4.5),
-            w: 4.2,
-            h: 1.0,
-            nearMissed: false,
-          });
-          obstacleCooldown = minCd + 3;
-        } else if (roll < 0.72) {
-          // Wall Spike / Stalactite jutting from left or right wall
-          const fromLeft = Math.random() < 0.5;
-          const len = Math.min(6, Math.max(3, Math.floor(spanW * 0.28)));
-          obstacles.push({
-            type: 'SPIKE',
-            side: fromLeft ? -1 : 1,
-            x: fromLeft ? row.left + len / 2 + 0.5 : row.right - len / 2 - 0.5,
-            y: -1.5,
-            w: len,
-            h: 1.2,
-            nearMissed: false,
-          });
-          obstacleCooldown = minCd;
-        } else {
-          // Floating Boulder / Stalactite Pillar
-          const bx = span.a + 3 + Math.random() * Math.max(1, spanW - 6);
-          obstacles.push({
-            type: 'ROCK',
-            x: bx,
-            y: -1.5,
-            w: 3.8,
-            h: 2.0,
-            nearMissed: false,
-          });
-          obstacleCooldown = minCd + 1;
-        }
-        // Clear any collectibles just spawned at top edge that overlap this new obstacle
-        const newestOb = obstacles[obstacles.length - 1];
-        if (newestOb && newestOb.type !== 'LASER') {
-          collectibles = collectibles.filter(c =>
-            !(c.y < 1.5 && Math.abs(c.x - newestOb.x) < newestOb.w * 0.65 + 2.2)
-          );
-        }
-      }
-    }
-  }
-
-  function resetWorld(targetState) {
-    state = targetState;
-    score = 0;
-    distance = 0;
-    combo = 0;
-    comboTimer = 0;
-    maxCombo = 0;
-    gemsCollected = 0;
-    nearMissCount = 0;
-    zoneIdx = 0;
-    loopCount = 1;
-    crashCause = 'CAVERN IMPACT';
-    crashTimer = 0;
-    shakeTimer = 0;
-    flashTimer = 0;
-    bannerTimer = 0;
-    pendingHighScore = false;
-    initialsOverlay.classList.remove('active');
-
-    scrollRowAccum = 0;
-    generatedRows = 0;
-    baseSpeed = 11.5;
-
-    tunnelCenter = COLS / 2;
-    tunnelTargetCenter = COLS / 2;
-    tunnelWidth = 32;
-    tunnelTargetWidth = 30;
-    tunnelNoisePhase = 0;
-    forkRemaining = 0;
-    forkCooldown = 45;
-    alcoveRemaining = 0;
-    obstacleCooldown = 14;
-    powerupCooldown = 28;
-    gemLineRemaining = 0;
-
-    collectibles = [];
-    obstacles = [];
-    particles = [];
-    floatTexts = [];
-
-    turtle.x = COLS / 2;
-    turtle.y = PLAY_ROWS - 6.5;
-    turtle.vx = 0;
-    turtle.vy = 0;
-    turtle.bank = 0;
-    turtle.shield = false;
-    turtle.invulnTimer = 0;
-    turtle.magnetTimer = 0;
-    turtle.turboTimer = 0;
-    turtle.chronoTimer = 0;
-    turtle.doubleTimer = 0;
-    turtle.nearMissCooldown = 0;
-
-    tunnelRows = [];
-    for (let i = 0; i < BUFFER_ROWS; i++) {
-      // Fill bottom-to-top with safe starter shaft
-      tunnelRows.unshift(makeTunnelRow(generatedRows++, true));
-    }
-
-    initBgDust();
-
-    if (targetState === STATES.PLAYING) {
-      showBanner('ZONE 1: MOSS GROTTO', 'ASCEND THE CAVERN');
-      AudioEngine.start();
-      fetchGlobalScores();
     }
   }
 
@@ -1331,8 +946,7 @@
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.9) * speed;
       particles.push({
-        x,
-        y,
+        x, y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         ch: chars[Math.floor(Math.random() * chars.length)],
@@ -1353,486 +967,234 @@
     flashTimer = Math.max(flashTimer, dur);
   }
 
-  // =========================================================================
-  // SCORING & POWERUP HANDLING
-  // =========================================================================
-  function awardPoints(base, x, y, color, labelPrefix = '+') {
-    const mult = getMultiplier();
-    const gained = Math.round(base * mult);
-    score += gained;
-    if (x !== undefined && y !== undefined) {
-      addFloatText(x, y, `${labelPrefix}${gained}`, color || pal().star);
+  function resetGame(targetState, seedOverride = activeSeed) {
+    activeSeed = normalizeSeedLabel(seedOverride);
+    sim.reset(targetState, activeSeed);
+    solver.reset();
+    shakeTimer = 0;
+    flashTimer = 0;
+    bannerTimer = 0;
+    pendingHighScore = false;
+    initialsOverlay.classList.remove('active');
+    particles = [];
+    floatTexts = [];
+    trailTimer = 0;
+    initBgDust();
+    updateSeedChrome();
+
+    if (targetState === STATES.PLAYING) {
+      showBanner('ZONE 1: MOSS GROTTO', `SEED ${activeSeed}`);
+      if (!autoPlayEnabled) AudioEngine.start();
+      fetchGlobalScores();
     }
-    return gained;
   }
 
-  function getMultiplier() {
-    const comboMult = Math.min(5, 1 + Math.floor(combo / 5));
-    return comboMult * (turtle.doubleTimer > 0 ? 2 : 1);
-  }
-
-  function collectItem(item) {
+  function consumeSimEvents() {
+    const events = sim.drainEvents();
     const p = pal();
-    if (item.type === 'STAR' || item.type === 'GEM' || item.type === 'RELIC') {
-      combo++;
-      comboTimer = 3.2;
-      if (combo > maxCombo) maxCombo = combo;
-      gemsCollected++;
-
-      if (item.type === 'STAR') {
-        awardPoints(25, item.x, item.y, p.star);
-        spawnParticles(item.x, item.y, 5, p.star, ['*', '+', '.'], 7);
-        AudioEngine.star(combo);
-      } else if (item.type === 'GEM') {
-        awardPoints(100, item.x, item.y, p.gem);
-        spawnParticles(item.x, item.y, 9, p.gem, ['*', '<', '>', '.'], 10);
-        AudioEngine.gem(combo);
-      } else {
-        awardPoints(300, item.x, item.y, p.relic, 'RELIC +');
-        spawnParticles(item.x, item.y, 14, p.relic, ['$', '*', '+', '!'], 13);
+    for (const ev of events) {
+      if (ev.type === 'FLOAT') {
+        const col = p[ev.kind] || p.star;
+        addFloatText(ev.x, ev.y, ev.text, col);
+      } else if (ev.type === 'STAR') {
+        spawnParticles(ev.x, ev.y, 5, p.star, ['*', '+', '.'], 7);
+        AudioEngine.star(ev.combo);
+      } else if (ev.type === 'GEM') {
+        spawnParticles(ev.x, ev.y, 9, p.gem, ['*', '<', '>', '.'], 10);
+        AudioEngine.gem(ev.combo);
+      } else if (ev.type === 'RELIC') {
+        spawnParticles(ev.x, ev.y, 14, p.relic, ['$', '*', '+', '!'], 13);
         triggerFlash(p.relic, 0.12);
         AudioEngine.relic();
-      }
-      return;
-    }
-
-    // Power-ups
-    AudioEngine.powerup();
-    triggerFlash(p.accent, 0.14);
-    triggerShake(2.5, 0.14);
-
-    if (item.type === 'SHIELD') {
-      if (turtle.shield) {
-        awardPoints(250, item.x, item.y, p.shield, 'SHIELD +');
-      } else {
-        turtle.shield = true;
-        addFloatText(item.x, item.y, 'SHELL SHIELD!', p.shield);
-      }
-      spawnParticles(item.x, item.y, 14, p.shield, ['(', ')', '*', '+'], 12);
-    } else if (item.type === 'MAGNET') {
-      turtle.magnetTimer = 8.5;
-      addFloatText(item.x, item.y, 'STAR MAGNET!', p.magnet);
-      spawnParticles(item.x, item.y, 14, p.magnet, ['~', '*', '+'], 12);
-    } else if (item.type === 'TURBO') {
-      turtle.turboTimer = 5.2;
-      addFloatText(item.x, item.y, 'TURBO SHELL!!', p.turbo);
-      spawnParticles(item.x, item.y, 18, p.turbo, ['^', '*', '!', '#'], 15);
-    } else if (item.type === 'CHRONO') {
-      turtle.chronoTimer = 7.0;
-      addFloatText(item.x, item.y, 'CHRONO DRIFT', p.chrono);
-      spawnParticles(item.x, item.y, 14, p.chrono, [':', '-', '*', '.'], 11);
-    } else if (item.type === 'DOUBLE') {
-      turtle.doubleTimer = 10.0;
-      addFloatText(item.x, item.y, '2X OVERDRIVE!', p.double);
-      spawnParticles(item.x, item.y, 14, p.double, ['2', 'X', '*', '+'], 12);
-    }
-  }
-
-  function handleCrash(cause, obstacleIdx = -1) {
-    const p = pal();
-
-    // Turbo Shell smashes straight through obstacles (walls still push/deflect safely!)
-    if (turtle.turboTimer > 0) {
-      if (obstacleIdx >= 0) {
-        const ob = obstacles[obstacleIdx];
-        spawnParticles(ob.x, ob.y, 16, p.turbo, ['#', '%', '*', '+'], 16);
-        awardPoints(150, ob.x, ob.y, p.turbo, 'SMASH +');
-        obstacles.splice(obstacleIdx, 1);
+      } else if (ev.type === 'POWERUP') {
+        AudioEngine.powerup();
+        triggerFlash(p.accent, 0.14);
+        triggerShake(2.5, 0.14);
+        const colMap = { SHIELD: p.shield, MAGNET: p.magnet, TURBO: p.turbo, CHRONO: p.chrono, DOUBLE: p.double };
+        spawnParticles(ev.x, ev.y, 14, colMap[ev.powerup] || p.accent, ['*', '+', '!'], 12);
+      } else if (ev.type === 'SMASH') {
+        spawnParticles(ev.x, ev.y, 16, p.turbo, ['#', '%', '*', '+'], 16);
         triggerShake(3.5, 0.14);
         AudioEngine.smash();
-      }
-      return;
-    }
-
-    if (turtle.invulnTimer > 0) return;
-
-    // Shell Shield absorbs one fatal hit!
-    if (turtle.shield) {
-      turtle.shield = false;
-      turtle.invulnTimer = 1.65;
-      triggerShake(6, 0.28);
-      triggerFlash(p.shield, 0.2);
-      AudioEngine.shieldBreak();
-      spawnParticles(turtle.x, turtle.y, 24, p.shield, ['(', ')', '*', '/', '\\', '+'], 16);
-      addFloatText(turtle.x, turtle.y - 1.5, 'SHIELD SAVED!', p.shield);
-
-      // Clear nearby obstacles so player doesn't instantly die
-      if (obstacleIdx >= 0) {
-        obstacles.splice(obstacleIdx, 1);
-      }
-      // Gently nudge away from wall if wall hit
-      const row = getRowAtY(turtle.y);
-      if (row) {
-        const spans = getOpenSpans(row);
-        if (spans.length > 0) {
-          const best = spans.reduce((a, b) =>
-            Math.abs((a.a + a.b) / 2 - turtle.x) < Math.abs((b.a + b.b) / 2 - turtle.x) ? a : b
-          );
-          const mid = (best.a + best.b) / 2;
-          turtle.x += (mid - turtle.x) * 0.45;
+      } else if (ev.type === 'SHIELD_SAVE') {
+        triggerShake(6, 0.28);
+        triggerFlash(p.shield, 0.2);
+        AudioEngine.shieldBreak();
+        spawnParticles(ev.x, ev.y, 24, p.shield, ['(', ')', '*', '/', '\\', '+'], 16);
+        addFloatText(ev.x, ev.y - 1.5, 'SHIELD SAVED!', p.shield);
+      } else if (ev.type === 'WALL_BOUNCE') {
+        spawnParticles(ev.x, ev.y, 4, p.turbo, ['*', '.'], 8);
+      } else if (ev.type === 'NEAR_MISS') {
+        AudioEngine.nearMiss();
+      } else if (ev.type === 'ZONE_UP') {
+        const zName = p.zones[ev.zoneIdx].name;
+        const tag = ev.loopCount > 1 ? `LOOP ${ev.loopCount} // ` : '';
+        showBanner(`${tag}ZONE ${ev.zoneIdx + 1}: ${zName}`, 'SPEED INCREASED');
+        AudioEngine.zoneUp();
+        triggerFlash(p.zones[ev.zoneIdx].wallEdge, 0.16);
+      } else if (ev.type === 'CRASH') {
+        triggerShake(10, 0.55);
+        triggerFlash(p.hazard, 0.25);
+        AudioEngine.crash();
+        spawnParticles(ev.x, ev.y, 44, p.hazard, ['#', '@', '%', '*', 'X', '+', '.'], 18);
+        spawnParticles(ev.x, ev.y, 24, p.turtleShell, ['[', ']', '#', '/', '\\', 'o'], 14);
+        spawnParticles(ev.x, ev.y, 18, p.star, ['*', '+', '.'], 22);
+      } else if (ev.type === 'GAMEOVER') {
+        // Never submit AI spectate runs to the human leaderboard
+        if (!autoPlayEnabled) {
+          const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
+          if (ev.score > minTop && ev.score > 0) {
+            pendingHighScore = true;
+            initialsOverlay.classList.add('active');
+            initialsInput.value = (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
+            setTimeout(() => {
+              initialsInput.focus();
+              initialsInput.select();
+            }, 50);
+          }
         }
       }
-      return;
+    }
+  }
+
+  // =========================================================================
+  // INPUT STATE — KEYBOARD + RELATIVE OFF-CENTER TOUCH/POINTER STEERING
+  // =========================================================================
+  const keys = { left: false, right: false, up: false, down: false };
+
+  // Relative touch/pointer steering:
+  // Touching down ZEROS the finger offset against the turtle's current position
+  // so the ship NEVER leaps to your finger — you steer smoothly off-center!
+  let activePointerId = null;
+  let pointerActive = false;
+  let pointerOriginX = 0;
+  let pointerOriginY = 0;
+  let turtleOriginX = COLS / 2;
+  let turtleOriginY = PLAY_ROWS - 6.5;
+  let pointerTargetX = COLS / 2;
+  let pointerTargetY = PLAY_ROWS - 6.5;
+  let pointerGain = 1.0;
+
+  function clientToGrid(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      cx: (clientX - rect.left) / cellW,
+      cy: (clientY - rect.top) / cellH - PLAY_TOP,
+    };
+  }
+
+  function anchorRelativePointer(clientX, clientY, pointerType) {
+    const { cx, cy } = clientToGrid(clientX, clientY);
+    pointerOriginX = cx;
+    pointerOriginY = cy;
+    turtleOriginX = sim.turtle.x;
+    turtleOriginY = sim.turtle.y;
+    pointerTargetX = sim.turtle.x;
+    pointerTargetY = sim.turtle.y;
+    // Slight 1.15x gain on touch screens lets your thumb span the full cavern comfortably
+    pointerGain = pointerType === 'touch' ? 1.15 : 1.0;
+  }
+
+  function updateRelativePointer(clientX, clientY) {
+    const { cx, cy } = clientToGrid(clientX, clientY);
+    let rawX = turtleOriginX + (cx - pointerOriginX) * pointerGain;
+    let rawY = turtleOriginY + (cy - pointerOriginY) * pointerGain;
+
+    // Boundary re-anchoring: if finger slides past playfield limits, slide the origin
+    // with the excess so reversing direction responds on the very first pixel (zero deadzone).
+    if (rawX < TURTLE_MIN_X) {
+      pointerOriginX += (rawX - TURTLE_MIN_X) / pointerGain;
+      rawX = TURTLE_MIN_X;
+    } else if (rawX > TURTLE_MAX_X) {
+      pointerOriginX += (rawX - TURTLE_MAX_X) / pointerGain;
+      rawX = TURTLE_MAX_X;
+    }
+    if (rawY < TURTLE_MIN_Y) {
+      pointerOriginY += (rawY - TURTLE_MIN_Y) / pointerGain;
+      rawY = TURTLE_MIN_Y;
+    } else if (rawY > TURTLE_MAX_Y) {
+      pointerOriginY += (rawY - TURTLE_MAX_Y) / pointerGain;
+      rawY = TURTLE_MAX_Y;
     }
 
-    // Fatal crash!
-    state = STATES.CRASHING;
-    crashCause = cause;
-    crashTimer = 1.15;
-    triggerShake(10, 0.55);
-    triggerFlash(p.hazard, 0.25);
-    AudioEngine.crash();
-    spawnParticles(turtle.x, turtle.y, 44, p.hazard, ['#', '@', '%', '*', 'X', '+', '.'], 18);
-    spawnParticles(turtle.x, turtle.y, 24, p.turtleShell, ['[', ']', '#', '/', '\\', 'o'], 14);
-    spawnParticles(turtle.x, turtle.y, 18, p.star, ['*', '+', '.'], 22);
+    pointerTargetX = rawX;
+    pointerTargetY = rawY;
+  }
+
+  function getCurrentInput() {
+    if (autoPlayEnabled && sim.state === STATES.PLAYING) {
+      return solver.decide(sim);
+    }
+    return {
+      left: keys.left,
+      right: keys.right,
+      up: keys.up,
+      down: keys.down,
+      pointerActive,
+      pointerTargetX,
+      pointerTargetY,
+    };
   }
 
   // =========================================================================
-  // HELPERS FOR ROW LOOKUP & COLLISION
+  // FIXED-TIMESTEP UPDATE + COSMETIC FX STEP
   // =========================================================================
-  function getRowAtY(py) {
-    // tunnelRows[0] sits at playfield y = -2 + scrollRowAccum
-    const idx = Math.floor(py - (-2 + scrollRowAccum));
-    if (idx < 0 || idx >= tunnelRows.length) return null;
-    return tunnelRows[idx];
-  }
-
-  function isLaserActive(ob) {
-    const t = ob.phase % ob.period;
-    return t >= 1.45; // 0..0.75 off, 0.75..1.45 charging warning, 1.45..2.5 firing
-  }
-
-  function isLaserWarning(ob) {
-    const t = ob.phase % ob.period;
-    return t >= 0.75 && t < 1.45;
-  }
-
-  // =========================================================================
-  // UPDATE LOOP (FIXED-STEP CLAMPED DT)
-  // =========================================================================
-  function update(dt) {
-    globalTime += dt;
-
+  function updateVisualFx(dt) {
     if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
     if (flashTimer > 0) flashTimer = Math.max(0, flashTimer - dt);
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
 
-    // Update particles & floating texts in all non-paused states
-    if (state !== STATES.PAUSED) {
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const pt = particles[i];
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
-        pt.vx *= Math.pow(0.25, dt);
-        pt.vy *= Math.pow(0.35, dt);
-        pt.life -= dt;
-        if (pt.life <= 0) particles.splice(i, 1);
-      }
+    if (sim.state === STATES.PAUSED) return;
 
-      for (let i = floatTexts.length - 1; i >= 0; i--) {
-        const ft = floatTexts[i];
-        ft.y -= 4.2 * dt;
-        ft.life -= dt;
-        if (ft.life <= 0) floatTexts.splice(i, 1);
-      }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= Math.pow(0.25, dt);
+      pt.vy *= Math.pow(0.35, dt);
+      pt.life -= dt;
+      if (pt.life <= 0) particles.splice(i, 1);
     }
 
-    if (state === STATES.PAUSED || state === STATES.GAMEOVER) {
-      return;
+    for (let i = floatTexts.length - 1; i >= 0; i--) {
+      const ft = floatTexts[i];
+      ft.y -= 4.2 * dt;
+      ft.life -= dt;
+      if (ft.life <= 0) floatTexts.splice(i, 1);
     }
 
-    if (state === STATES.CRASHING) {
-      crashTimer -= dt;
-      if (crashTimer <= 0) {
-        state = STATES.GAMEOVER;
-        // Check if score beats top 5
-        const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
-        if (score > minTop && score > 0) {
-          pendingHighScore = true;
-          initialsOverlay.classList.add('active');
-          initialsInput.value = (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
-          setTimeout(() => {
-            initialsInput.focus();
-            initialsInput.select();
-          }, 50);
-        }
-      }
-      return;
-    }
-
-    // Active flight (ATTRACT or PLAYING)
-    const isAttract = state === STATES.ATTRACT;
-
-    // Powerup timers
-    if (turtle.invulnTimer > 0) turtle.invulnTimer = Math.max(0, turtle.invulnTimer - dt);
-    if (turtle.magnetTimer > 0) turtle.magnetTimer = Math.max(0, turtle.magnetTimer - dt);
-    if (turtle.turboTimer > 0) turtle.turboTimer = Math.max(0, turtle.turboTimer - dt);
-    if (turtle.chronoTimer > 0) turtle.chronoTimer = Math.max(0, turtle.chronoTimer - dt);
-    if (turtle.doubleTimer > 0) turtle.doubleTimer = Math.max(0, turtle.doubleTimer - dt);
-    if (turtle.nearMissCooldown > 0) turtle.nearMissCooldown = Math.max(0, turtle.nearMissCooldown - dt);
-
-    if (comboTimer > 0) {
-      comboTimer -= dt;
-      if (comboTimer <= 0) combo = 0;
-    }
-
-    // Compute vertical scroll speed (rows/sec)
-    const diffScale = 1 + Math.min(1.45, distance / 1700);
-    let speed = baseSpeed * diffScale;
-    if (isAttract) speed = 11.5;
-    if (turtle.turboTimer > 0) speed *= 1.82;
-    else if (turtle.chronoTimer > 0) speed *= 0.56;
-
-    // Subtle arcade synth bass pulse
-    if (!isAttract) {
-      AudioEngine.tickMusic(dt, diffScale, turtle.chronoTimer > 0);
-    }
-
-    // Advance scroll
-    const deltaRows = speed * dt;
-    scrollRowAccum += deltaRows;
-    if (!isAttract) {
-      distance += deltaRows * 0.85;
-      score += deltaRows * 1.4 * (turtle.doubleTimer > 0 ? 2 : 1);
-
-      // Check zone transitions!
-      const zInfo = zoneForDistance(distance);
-      if (zInfo.idx !== zoneIdx || zInfo.loop !== loopCount) {
-        zoneIdx = zInfo.idx;
-        loopCount = zInfo.loop;
-        const zName = pal().zones[zoneIdx].name;
-        const tag = loopCount > 1 ? `LOOP ${loopCount} // ` : '';
-        showBanner(`${tag}ZONE ${zoneIdx + 1}: ${zName}`, 'SPEED INCREASED');
-        AudioEngine.zoneUp();
-        triggerFlash(pal().zones[zoneIdx].wallEdge, 0.16);
-      }
-    }
-
-    while (scrollRowAccum >= 1) {
-      scrollRowAccum -= 1;
-      tunnelRows.pop();
-      tunnelRows.unshift(makeTunnelRow(generatedRows++, false));
-    }
-
-    // Scroll background dust
-    for (const d of bgDust) {
-      d.y += deltaRows * d.speed;
-      if (d.y >= PLAY_ROWS) {
-        d.y -= PLAY_ROWS;
-        d.x = Math.random() * COLS;
-      }
-    }
-
-    // Steer Turtle (Autopilot in ATTRACT, Player controls in PLAYING)
-    if (isAttract) {
-      const lookRow = getRowAtY(turtle.y - 6) || getRowAtY(turtle.y);
-      if (lookRow) {
-        const spans = getOpenSpans(lookRow);
-        const span = spans[0] || { a: 12, b: COLS - 12 };
-        let targetX = (span.a + span.b) / 2 + Math.sin(globalTime * 1.7) * 2.5;
-        // Avoid nearby obstacles in attract demo
-        for (const ob of obstacles) {
-          if (ob.y > turtle.y - 10 && ob.y < turtle.y + 1 && Math.abs(ob.x - targetX) < ob.w) {
-            targetX += ob.x > (span.a + span.b) / 2 ? -5 : 5;
-          }
-        }
-        targetX = Math.max(span.a + 3, Math.min(span.b - 3, targetX));
-        const dx = targetX - turtle.x;
-        turtle.vx = Math.max(-22, Math.min(22, dx * 6));
-        turtle.x += turtle.vx * dt;
-        turtle.y = PLAY_ROWS - 6.5 + Math.sin(globalTime * 2.4) * 1.1;
-        turtle.bank = Math.max(-1, Math.min(1, turtle.vx / 12));
-      }
-    } else {
-      const accel = 135;
-      const maxVx = 28;
-      const maxVy = 18;
-      let ax = 0;
-      let ay = 0;
-
-      if (pointerActive) {
-        const dx = pointerTargetX - turtle.x;
-        const dy = pointerTargetY - turtle.y;
-        turtle.vx = Math.max(-maxVx, Math.min(maxVx, dx * 12));
-        turtle.vy = Math.max(-maxVy, Math.min(maxVy, dy * 10));
-      } else {
-        if (keys.left) ax -= accel;
-        if (keys.right) ax += accel;
-        if (keys.up) ay -= accel * 0.85;
-        if (keys.down) ay += accel * 0.85;
-
-        if (ax !== 0) {
-          turtle.vx += ax * dt;
-          turtle.vx = Math.max(-maxVx, Math.min(maxVx, turtle.vx));
-        } else {
-          turtle.vx *= Math.pow(0.0005, dt);
-          if (Math.abs(turtle.vx) < 0.25) turtle.vx = 0;
-        }
-
-        if (ay !== 0) {
-          turtle.vy += ay * dt;
-          turtle.vy = Math.max(-maxVy, Math.min(maxVy, turtle.vy));
-        } else {
-          turtle.vy *= Math.pow(0.001, dt);
-          if (Math.abs(turtle.vy) < 0.25) turtle.vy = 0;
+    if (sim.state === STATES.PLAYING || sim.state === STATES.ATTRACT) {
+      const speed = sim.getCurrentScrollSpeed(sim.state === STATES.ATTRACT);
+      const deltaRows = speed * dt;
+      for (const d of bgDust) {
+        d.y += deltaRows * d.speed;
+        if (d.y >= PLAY_ROWS) {
+          d.y -= PLAY_ROWS;
+          d.x = Math.random() * COLS;
         }
       }
 
-      turtle.x += turtle.vx * dt;
-      turtle.y += turtle.vy * dt;
-      turtle.x = Math.max(2.5, Math.min(COLS - 3.5, turtle.x));
-      turtle.y = Math.max(PLAY_ROWS * 0.36, Math.min(PLAY_ROWS - 3.2, turtle.y));
-      turtle.bank = Math.max(-1, Math.min(1, turtle.vx / 14));
-    }
-
-    // Jet / Wind Exhaust Particles beneath turtle
-    turtle.trailTimer += dt;
-    const trailInterval = turtle.turboTimer > 0 ? 0.02 : 0.055;
-    if (turtle.trailTimer >= trailInterval) {
-      turtle.trailTimer = 0;
-      const p = pal();
-      const isTurbo = turtle.turboTimer > 0;
-      particles.push({
-        x: turtle.x + (Math.random() * 1.4 - 0.7),
-        y: turtle.y + 1.8,
-        vx: (Math.random() * 2 - 1) * 1.8,
-        vy: speed * 0.45 + 4,
-        ch: isTurbo ? ['^', '*', '!', '#'][Math.floor(Math.random() * 4)] : [':', '.', '^', "'"][Math.floor(Math.random() * 4)],
-        color: isTurbo ? (Math.random() < 0.4 ? p.exhaustHot : p.turbo) : (Math.random() < 0.35 ? p.exhaustHot : p.exhaust),
-        life: isTurbo ? 0.34 : 0.24,
-        maxLife: 0.35,
-      });
-    }
-
-    // Update & Check Collectibles
-    for (let i = collectibles.length - 1; i >= 0; i--) {
-      const c = collectibles[i];
-      c.y += deltaRows;
-      c.pulse += dt * 7;
-
-      // Star Magnet pull!
-      if (!isAttract && turtle.magnetTimer > 0 && (c.type === 'STAR' || c.type === 'GEM' || c.type === 'RELIC')) {
-        const dx = turtle.x - c.x;
-        const dy = turtle.y - c.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < 13 && dist > 0.1) {
-          const pull = (1 - dist / 13) * 38 + 14;
-          c.x += (dx / dist) * pull * dt;
-          c.y += (dy / dist) * pull * dt;
-        }
+      if (sim.state === STATES.PLAYING) {
+        const diffScale = 1 + Math.min(1.45, sim.distance / 1700);
+        AudioEngine.tickMusic(dt, diffScale, sim.turtle.chronoTimer > 0);
       }
 
-      if (!isAttract) {
-        const hitX = Math.abs(c.x - turtle.x) < 2.6;
-        const hitY = Math.abs(c.y - turtle.y) < 1.85;
-        if (hitX && hitY) {
-          collectItem(c);
-          collectibles.splice(i, 1);
-          continue;
-        }
-      }
-
-      if (c.y > PLAY_ROWS + 3) {
-        collectibles.splice(i, 1);
-      }
-    }
-
-    // Update & Check Obstacles
-    for (let i = obstacles.length - 1; i >= 0; i--) {
-      const ob = obstacles[i];
-      ob.y += deltaRows;
-
-      if (ob.type === 'DRONE') {
-        ob.x += ob.vx * dt;
-        if (ob.x < ob.minX) { ob.x = ob.minX; ob.vx = Math.abs(ob.vx); }
-        if (ob.x > ob.maxX) { ob.x = ob.maxX; ob.vx = -Math.abs(ob.vx); }
-      } else if (ob.type === 'LASER') {
-        ob.phase += dt;
-      }
-
-      if (!isAttract) {
-        // Forgiving inset hitbox for turtle core (1.45 cols x 0.95 rows)
-        const tx = turtle.x;
-        const ty = turtle.y;
-        let hit = false;
-        let close = false;
-
-        if (ob.type === 'LASER') {
-          if (isLaserActive(ob) && Math.abs(ty - ob.y) < 0.95 && tx > ob.left && tx < ob.right) {
-            hit = true;
-          }
-        } else {
-          const dx = Math.abs(tx - ob.x);
-          const dy = Math.abs(ty - ob.y);
-          const hx = ob.w * 0.5 + 1.15;
-          const hy = ob.h * 0.5 + 0.8;
-          if (dx < hx && dy < hy) {
-            hit = true;
-          } else if (!ob.nearMissed && dx < hx + 2.3 && dy < hy + 1.1 && ob.y > ty) {
-            close = true;
-          }
-        }
-
-        if (hit) {
-          const causeMap = {
-            SPIKE: 'IMPALED ON STALACTITE',
-            ROCK: 'CRUSHED BY CAVERN BOULDER',
-            DRONE: 'COLLIDED WITH SENTINEL DRONE',
-            LASER: 'VAPORIZED BY LASER GATE',
-          };
-          handleCrash(causeMap[ob.type] || 'CAVERN OBSTACLE', i);
-          if (state !== STATES.PLAYING) return;
-          continue;
-        } else if (close && turtle.nearMissCooldown <= 0) {
-          ob.nearMissed = true;
-          turtle.nearMissCooldown = 0.45;
-          nearMissCount++;
-          awardPoints(50, turtle.x, turtle.y - 2, pal().hudBright, 'CLOSE SHAVE +');
-          AudioEngine.nearMiss();
-        }
-      }
-
-      if (ob.y > PLAY_ROWS + 4) {
-        obstacles.splice(i, 1);
-      }
-    }
-
-    // Check Tunnel Wall & Fork Pillar Collision (only in PLAYING)
-    if (!isAttract) {
-      const checkRows = [getRowAtY(turtle.y - 0.5), getRowAtY(turtle.y + 0.5)];
-      for (const row of checkRows) {
-        if (!row) continue;
-        const shellHalf = 1.55;
-        const hitLeftWall = (turtle.x - shellHalf) <= row.left;
-        const hitRightWall = (turtle.x + shellHalf) >= row.right;
-        const hitFork = row.forkLeft > 0 && (turtle.x + shellHalf) >= row.forkLeft && (turtle.x - shellHalf) <= row.forkRight;
-
-        if (hitLeftWall || hitRightWall || hitFork) {
-          if (turtle.turboTimer > 0) {
-            // In Turbo Shell, bounce safely inward off tunnel walls with sparks!
-            if (hitLeftWall) { turtle.x = row.left + shellHalf + 0.5; turtle.vx = Math.abs(turtle.vx) * 0.5 + 4; }
-            if (hitRightWall) { turtle.x = row.right - shellHalf - 0.5; turtle.vx = -Math.abs(turtle.vx) * 0.5 - 4; }
-            if (hitFork) {
-              const midFork = (row.forkLeft + row.forkRight) / 2;
-              turtle.x = turtle.x < midFork ? row.forkLeft - shellHalf - 0.5 : row.forkRight + shellHalf + 0.5;
-            }
-            spawnParticles(turtle.x, turtle.y, 4, pal().turbo, ['*', '.'], 8);
-          } else {
-            handleCrash(hitFork ? 'SMASHED INTO FORK PILLAR' : 'SCRAPED CAVERN WALL');
-            if (state !== STATES.PLAYING) return;
-            break;
-          }
-        } else if (turtle.nearMissCooldown <= 0) {
-          // Wall-scrape near-miss bonus!
-          const nearLeft = (turtle.x - shellHalf) - row.left < 1.1;
-          const nearRight = row.right - (turtle.x + shellHalf) < 1.1;
-          if ((nearLeft || nearRight) && Math.random() < 0.08) {
-            turtle.nearMissCooldown = 0.9;
-            nearMissCount++;
-            awardPoints(35, turtle.x, turtle.y - 2, pal().hudBright, 'WALL SKIM +');
-            AudioEngine.nearMiss();
-          }
-        }
+      trailTimer += dt;
+      const isTurbo = sim.turtle.turboTimer > 0;
+      const trailInterval = isTurbo ? 0.02 : 0.055;
+      if (trailTimer >= trailInterval) {
+        trailTimer = 0;
+        const p = pal();
+        particles.push({
+          x: sim.turtle.x + (Math.random() * 1.4 - 0.7),
+          y: sim.turtle.y + 1.8,
+          vx: (Math.random() * 2 - 1) * 1.8,
+          vy: speed * 0.45 + 4,
+          ch: isTurbo ? ['^', '*', '!', '#'][Math.floor(Math.random() * 4)] : [':', '.', '^', "'"][Math.floor(Math.random() * 4)],
+          color: isTurbo ? (Math.random() < 0.4 ? p.exhaustHot : p.turbo) : (Math.random() < 0.35 ? p.exhaustHot : p.exhaust),
+          life: isTurbo ? 0.34 : 0.24,
+          maxLife: 0.35,
+        });
       }
     }
   }
@@ -1842,8 +1204,6 @@
   // =========================================================================
   function drawChar(ch, col, row, color, glow = 0) {
     if (col < -1 || col >= COLS + 1 || row < -1 || row >= ROWS + 1) return;
-    const x = col * cellW;
-    const y = row * cellH;
     if (crtEffectsOn && glow > 0) {
       ctx.shadowColor = color;
       ctx.shadowBlur = glow;
@@ -1851,7 +1211,7 @@
       ctx.shadowBlur = 0;
     }
     ctx.fillStyle = color;
-    ctx.fillText(ch, x, y);
+    ctx.fillText(ch, col * cellW, row * cellH);
   }
 
   function drawStr(str, col, row, color, glow = 0, centered = false) {
@@ -1909,13 +1269,12 @@
     const p = pal();
     const cssW = cellW * COLS;
     const cssH = cellH * ROWS;
+    const t = sim.turtle;
 
-    // Clear CRT glass
     ctx.shadowBlur = 0;
     ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Subtle CRT screen shake
     let sx = 0, sy = 0;
     if (shakeTimer > 0) {
       const mag = shakeAmp * (shakeTimer / 0.45);
@@ -1929,7 +1288,6 @@
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
 
-    // Clip active playfield between top & bottom HUD bars
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
@@ -1942,23 +1300,21 @@
       ctx.fillText(d.ch, d.x * cellW, (PLAY_TOP + d.y) * cellH);
     }
 
-    // Chrono Drift subtle cyan scan grid inside tunnel
-    if (turtle.chronoTimer > 0) {
+    if (t.chronoTimer > 0) {
       ctx.fillStyle = 'rgba(102, 168, 255, 0.06)';
       ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
     }
 
-    // 2. Render Scrolling ASCII Tunnel Walls & Fork Pillars
-    for (let i = 0; i < tunnelRows.length; i++) {
-      const row = tunnelRows[i];
-      const screenRow = PLAY_TOP + (i - 2) + scrollRowAccum;
+    // 2. Tunnel walls & fork pillars
+    for (let i = 0; i < sim.tunnelRows.length; i++) {
+      const row = sim.tunnelRows[i];
+      const screenRow = PLAY_TOP + (i - 2) + sim.scrollRowAccum;
       if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_BOT + 0.5) continue;
 
       const zPal = p.zones[row.zone] || p.zones[0];
       const py = screenRow * cellH;
       const s = row.seed;
 
-      // Left wall
       for (let c = 0; c <= row.left; c++) {
         const d = row.left - c;
         const ch = wallChar(s + c * 31, d, row.zone);
@@ -1973,14 +1329,12 @@
         ctx.fillText(ch, c * cellW, py);
       }
 
-      // Inner left moss/glint accent
       if ((s & 3) === 0 && row.left + 1 < row.right) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = zPal.wallDeep;
         ctx.fillText('.', (row.left + 1) * cellW, py);
       }
 
-      // Right wall
       for (let c = row.right; c < COLS; c++) {
         const d = c - row.right;
         const ch = wallChar(s + c * 47, d, row.zone);
@@ -1995,14 +1349,12 @@
         ctx.fillText(ch, c * cellW, py);
       }
 
-      // Inner right glint
       if ((s & 5) === 0 && row.right - 1 > row.left) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = zPal.wallDeep;
         ctx.fillText('.', (row.right - 1) * cellW, py);
       }
 
-      // Central Branching Fork Island
       if (row.forkLeft > 0 && row.forkRight >= row.forkLeft) {
         for (let c = row.forkLeft; c <= row.forkRight; c++) {
           const isEdge = c === row.forkLeft || c === row.forkRight;
@@ -2020,8 +1372,8 @@
       }
     }
 
-    // 3. Render Collectibles & Powerups
-    for (const c of collectibles) {
+    // 3. Collectibles
+    for (const c of sim.collectibles) {
       const sy = PLAY_TOP + c.y;
       if (sy < PLAY_TOP - 1 || sy > PLAY_BOT + 1) continue;
       const blink = Math.sin(c.pulse) > 0;
@@ -2048,8 +1400,8 @@
       }
     }
 
-    // 4. Render Obstacles
-    for (const ob of obstacles) {
+    // 4. Obstacles
+    for (const ob of sim.obstacles) {
       const sy = PLAY_TOP + ob.y;
       if (sy < PLAY_TOP - 2 || sy > PLAY_BOT + 2) continue;
 
@@ -2062,17 +1414,17 @@
         drawStrFloat('(###)', ob.x, sy, p.hazard, 9, true);
         drawStrFloat("'-'", ob.x, sy + 0.85, p.hazardHot, 6, true);
       } else if (ob.type === 'DRONE') {
-        const core = Math.floor(globalTime * 10) % 2 === 0 ? 'O' : 'X';
+        const core = Math.floor(sim.globalTime * 10) % 2 === 0 ? 'O' : 'X';
         drawStrFloat(`<-${core}->`, ob.x, sy, p.hazardHot, 12, true);
       } else if (ob.type === 'LASER') {
         drawStrFloat('[=', ob.left + 0.5, sy, p.warning, 8, false);
         drawStrFloat('=]', ob.right - 1.5, sy, p.warning, 8, false);
         const span = Math.max(0, Math.floor(ob.right - ob.left - 3));
         if (isLaserActive(ob)) {
-          const beam = (Math.floor(globalTime * 24) % 2 === 0 ? '=' : '#').repeat(span);
+          const beam = (Math.floor(sim.globalTime * 24) % 2 === 0 ? '=' : '#').repeat(span);
           drawStrFloat(beam, ob.left + 2.5, sy, p.hazard, 16, false);
         } else if (isLaserWarning(ob)) {
-          if (Math.floor(globalTime * 16) % 2 === 0) {
+          if (Math.floor(sim.globalTime * 16) % 2 === 0) {
             const warn = '.'.repeat(span);
             drawStrFloat(warn, ob.left + 2.5, sy, p.warning, 6, false);
             drawStrFloat('!', (ob.left + ob.right) / 2, sy, p.warning, 10, true);
@@ -2081,38 +1433,34 @@
       }
     }
 
-    // 5. Render Flying ASCII Turtle!
-    if (state !== STATES.CRASHING && state !== STATES.GAMEOVER) {
-      const tx = turtle.x;
-      const ty = PLAY_TOP + turtle.y;
-      const blinkHide = turtle.invulnTimer > 0 && Math.floor(globalTime * 18) % 2 === 0;
+    // 5. Flying ASCII Turtle
+    if (sim.state !== STATES.CRASHING && sim.state !== STATES.GAMEOVER) {
+      const tx = t.x;
+      const ty = PLAY_TOP + t.y;
+      const blinkHide = t.invulnTimer > 0 && Math.floor(sim.globalTime * 18) % 2 === 0;
 
       if (!blinkHide) {
-        // Magnet pulse aura
-        if (turtle.magnetTimer > 0) {
-          const r = 2.8 + Math.sin(globalTime * 12) * 0.5;
+        if (t.magnetTimer > 0) {
+          const r = 2.8 + Math.sin(sim.globalTime * 12) * 0.5;
           drawStrFloat('~', tx - r, ty, p.magnet, 8, true);
           drawStrFloat('~', tx + r, ty, p.magnet, 8, true);
           drawStrFloat('~', tx, ty - 2.3, p.magnet, 8, true);
         }
 
-        if (turtle.turboTimer > 0) {
-          // Blazing Spinning Rocket-Turtle Shell!
-          const spin = Math.floor(globalTime * 20) % 2 === 0;
+        if (t.turboTimer > 0) {
+          const spin = Math.floor(sim.globalTime * 20) % 2 === 0;
           drawStrFloat('/^\\', tx, ty - 1.2, p.exhaustHot, 14, true);
           drawStrFloat(spin ? '(@@@)' : '(@#@)', tx, ty - 0.1, p.turbo, 16, true);
           drawStrFloat(spin ? '|||' : '!!!', tx, ty + 1.0, p.exhaust, 12, true);
         } else {
-          // Animated Flapping Flying Turtle facing UP!
-          const flap = Math.floor(globalTime * 11) % 2 === 0;
+          const flap = Math.floor(sim.globalTime * 11) % 2 === 0;
           let head = '(o)';
           let row1, row2;
-
-          if (turtle.bank < -0.35) {
+          if (t.bank < -0.35) {
             head = '(o) ';
             row1 = '_/###\\';
             row2 = '\\[#@#]>';
-          } else if (turtle.bank > 0.35) {
+          } else if (t.bank > 0.35) {
             head = ' (o)';
             row1 = '/###\\_';
             row2 = '<[#@#]/';
@@ -2123,15 +1471,13 @@
             row1 = ' /###\\ ';
             row2 = '<[#@#]>';
           }
-
           drawStrFloat(head, tx, ty - 1.15, p.turtleHead, 10, true);
           drawStrFloat(row1, tx, ty - 0.15, p.turtleShell, 11, true);
           drawStrFloat(row2, tx, ty + 0.85, p.turtleFlipper, 9, true);
         }
 
-        // Shell Shield Energy Ring
-        if (turtle.shield) {
-          const pulse = Math.floor(globalTime * 8) % 2 === 0;
+        if (t.shield) {
+          const pulse = Math.floor(sim.globalTime * 8) % 2 === 0;
           drawStrFloat(pulse ? '.---.' : ',---,', tx, ty - 2.05, p.shield, 12, true);
           drawStrFloat('(', tx - 4.2, ty - 0.2, p.shield, 12, true);
           drawStrFloat(')', tx + 4.2, ty - 0.2, p.shield, 12, true);
@@ -2140,26 +1486,22 @@
       }
     }
 
-    // 6. Render ASCII Particles
+    // 6. Particles & floating texts
     for (const pt of particles) {
-      const alpha = Math.max(0, Math.min(1, pt.life / pt.maxLife));
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = Math.max(0, Math.min(1, pt.life / pt.maxLife));
       drawStrFloat(pt.ch, pt.x, PLAY_TOP + pt.y, pt.color, 8, true);
     }
     ctx.globalAlpha = 1;
 
-    // 7. Render Floating Score / Bonus Popups
     for (const ft of floatTexts) {
-      const alpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
       drawStrFloat(ft.text, ft.x, PLAY_TOP + ft.y, ft.color, 10, true);
     }
     ctx.globalAlpha = 1;
 
-    // 8. Zone Transition / Event Banner
-    if (bannerTimer > 0 && state === STATES.PLAYING) {
-      const alpha = Math.min(1, bannerTimer * 1.5);
-      ctx.globalAlpha = alpha;
+    // 7. Zone banner
+    if (bannerTimer > 0 && sim.state === STATES.PLAYING) {
+      ctx.globalAlpha = Math.min(1, bannerTimer * 1.5);
       const by = PLAY_TOP + 5.5;
       const boxW = Math.max(bannerText.length, bannerSub.length) + 6;
       const bx = Math.floor((COLS - boxW) / 2);
@@ -2176,22 +1518,10 @@
       ctx.globalAlpha = 1;
     }
 
-    // 9. ATTRACT / TITLE SCREEN OVERLAY
-    if (state === STATES.ATTRACT) {
-      renderAttractOverlay(p);
-    }
+    if (sim.state === STATES.ATTRACT) renderAttractOverlay(p);
+    if (sim.state === STATES.PAUSED) renderPauseOverlay(p);
+    if (sim.state === STATES.GAMEOVER) renderGameOverOverlay(p);
 
-    // 10. PAUSE OVERLAY
-    if (state === STATES.PAUSED) {
-      renderPauseOverlay(p);
-    }
-
-    // 11. GAME OVER FLIGHT LOG OVERLAY
-    if (state === STATES.GAMEOVER) {
-      renderGameOverOverlay(p);
-    }
-
-    // Brief phosphor flash on pickup / crash
     if (flashTimer > 0) {
       ctx.globalAlpha = Math.min(0.28, flashTimer * 1.4);
       ctx.fillStyle = flashColor;
@@ -2199,12 +1529,9 @@
       ctx.globalAlpha = 1;
     }
 
-    ctx.restore(); // end playfield clip
-
-    // 12. TOP & BOTTOM CRT ASCII HUD BARS
+    ctx.restore();
     renderHud(p);
-
-    ctx.restore(); // end shake transform
+    ctx.restore();
   }
 
   function renderHud(p) {
@@ -2214,14 +1541,13 @@
     ctx.fillRect(0, 0, cssW, PLAY_TOP * cellH);
     ctx.fillRect(0, PLAY_BOT * cellH, cssW, HUD_BOT_ROWS * cellH);
 
-    const bestScore = Math.max(Math.floor(score), highScores[0] ? highScores[0].score : 0);
-    const scoreStr = String(Math.floor(score)).padStart(7, '0');
+    const bestScore = Math.max(Math.floor(sim.score), highScores[0] ? highScores[0].score : 0);
+    const scoreStr = String(Math.floor(sim.score)).padStart(7, '0');
     const bestStr = String(Math.floor(bestScore)).padStart(7, '0');
-    const depthStr = String(Math.floor(distance)).padStart(4, '0') + 'm';
-    const mult = getMultiplier();
-    const zName = p.zones[zoneIdx].name;
+    const depthStr = String(Math.floor(sim.distance)).padStart(4, '0') + 'm';
+    const mult = sim.getMultiplier();
+    const zName = p.zones[sim.zoneIdx].name;
 
-    // Row 0: Primary Telemetry
     drawStr('SCORE', 1, 0.25, p.hudDim, 0);
     drawStr(scoreStr, 7, 0.25, p.hudBright, 9);
     drawStr('ALT', 16, 0.25, p.hudDim, 0);
@@ -2230,25 +1556,22 @@
     drawStr('HIGH', 39, 0.25, p.hudDim, 0);
     drawStr(bestStr, 44, 0.25, p.hud, 7);
 
-    // Row 1: Zone + Combo meter
-    drawStr(`Z${zoneIdx + 1}:${zName}`, 1, 1.25, p.zones[zoneIdx].wallEdge, 6);
-    if (combo > 0) {
-      const barFill = Math.ceil((comboTimer / 3.2) * 8);
+    drawStr(`Z${sim.zoneIdx + 1}:${zName}`, 1, 1.25, p.zones[sim.zoneIdx].wallEdge, 6);
+    if (sim.combo > 0) {
+      const barFill = Math.ceil((sim.comboTimer / 3.2) * 8);
       const bar = '#'.repeat(barFill) + '.'.repeat(8 - barFill);
-      drawStr(`COMBO ${String(combo).padStart(2, '0')} [${bar}]`, 31, 1.25, p.star, 7);
+      drawStr(`COMBO ${String(sim.combo).padStart(2, '0')} [${bar}]`, 31, 1.25, p.star, 7);
     } else {
-      const spdKts = Math.round(baseSpeed * (1 + Math.min(1.45, distance / 1700)) * 10);
+      const spdKts = Math.round(sim.baseSpeed * (1 + Math.min(1.45, sim.distance / 1700)) * 10);
       drawStr(`VEL:${spdKts}KT`, 43, 1.25, p.hudDim, 0);
     }
 
-    // Row 2: ASCII Divider Rule
     drawStr('='.repeat(COLS), 0, 2.2, p.hudDim, 0);
-
-    // Bottom HUD Divider + Active Power-Up Status Bar
     drawStr('-'.repeat(COLS), 0, PLAY_BOT, p.hudDim, 0);
 
     const botRow = PLAY_BOT + 0.85;
     let cursor = 1;
+    const t = sim.turtle;
     const drawChip = (tag, active, timer, maxT, col) => {
       if (!active) {
         drawStr(tag, cursor, botRow, p.hudDim, 0);
@@ -2266,18 +1589,19 @@
       }
     };
 
-    drawChip('[S]', turtle.shield, 0, 0, p.shield);
-    drawChip('[M]', turtle.magnetTimer > 0, turtle.magnetTimer, 8.5, p.magnet);
-    drawChip('[T]', turtle.turboTimer > 0, turtle.turboTimer, 5.2, p.turbo);
-    drawChip('[C]', turtle.chronoTimer > 0, turtle.chronoTimer, 7.0, p.chrono);
-    drawChip('[2]', turtle.doubleTimer > 0, turtle.doubleTimer, 10.0, p.double);
+    drawChip('[S]', t.shield, 0, 0, p.shield);
+    drawChip('[M]', t.magnetTimer > 0, t.magnetTimer, 8.5, p.magnet);
+    drawChip('[T]', t.turboTimer > 0, t.turboTimer, 5.2, p.turbo);
+    drawChip('[C]', t.chronoTimer > 0, t.chronoTimer, 7.0, p.chrono);
+    drawChip('[2]', t.doubleTimer > 0, t.doubleTimer, 10.0, p.double);
 
-    const stateTag = state === STATES.ATTRACT ? 'DEMO MODE' : (state === STATES.PAUSED ? 'PAUSED' : 'ONLINE');
-    drawStr(stateTag, COLS - stateTag.length - 1, botRow, p.hudDim, 0);
+    const stateTag = autoPlayEnabled && sim.state === STATES.PLAYING
+      ? 'AI VERIFY'
+      : (sim.state === STATES.ATTRACT ? 'DEMO MODE' : (sim.state === STATES.PAUSED ? 'PAUSED' : 'V2 SEEDED'));
+    drawStr(stateTag, COLS - stateTag.length - 1, botRow, autoPlayEnabled ? p.star : p.hudDim, autoPlayEnabled ? 8 : 0);
   }
 
   function renderAttractOverlay(p) {
-    // Semi-opaque dark plate so live scrolling tunnel still shines through!
     const bx = 2;
     const bw = COLS - 4;
     const by = PLAY_TOP + 2.5;
@@ -2294,7 +1618,6 @@
       drawChar('|', bx + bw - 1, by + r, p.hudDim, 0);
     }
 
-    // Big ASCII Arcade Title: TERRAPIN (47 chars wide)
     const titleArt = [
       ' _____ _____ ____  ____   ___  ____  ___ _   _ ',
       '|_   _| ____|  _ \\|  _ \\ / _ \\|  _ \\|_ _| \\ | |',
@@ -2306,27 +1629,23 @@
       drawStr(line, COLS / 2, by + 1.5 + idx, idx < 2 ? p.hudBright : p.hud, 10, true);
     });
 
-    drawStr('==  T U N N E L   A S C E N T  ==', COLS / 2, by + 7.2, p.star, 10, true);
+    drawStr(`== V2 VERIFIED SEED: ${activeSeed} ==`, COLS / 2, by + 7.2, p.star, 10, true);
 
-    // Mini Hero Turtle Emblem
-    const bob = Math.sin(globalTime * 4) * 0.2;
+    const bob = Math.sin(sim.globalTime * 4) * 0.2;
     drawStr('  (o)  ', COLS / 2, by + 9.2 + bob, p.turtleHead, 10, true);
     drawStr('_/###\\_', COLS / 2, by + 10.2 + bob, p.turtleShell, 11, true);
     drawStr('\\[#@#]/', COLS / 2, by + 11.2 + bob, p.turtleFlipper, 9, true);
 
-    // Blinking Start Prompt
-    if (Math.floor(globalTime * 2.4) % 2 === 0) {
-      drawStr('>>> PRESS SPACE OR CLICK TO FLY <<<', COLS / 2, by + 13.4, p.hudBright, 13, true);
+    if (Math.floor(sim.globalTime * 2.4) % 2 === 0) {
+      drawStr('>>> PRESS SPACE OR TOUCH TO FLY <<<', COLS / 2, by + 13.4, p.hudBright, 13, true);
     }
 
-    // Power-ups & Pickups Legend
-    drawStr('PICKUPS & POWER-UPS', COLS / 2, by + 15.6, p.hudDim, 0, true);
+    drawStr('RELATIVE TOUCH: PLACE THUMB ANYWHERE', COLS / 2, by + 15.6, p.hudDim, 0, true);
     drawStr('* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 16.8, p.star, 6, true);
     drawStr('[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 18.0, p.shield, 6, true);
     drawStr('[C] CHRONO SLOW     [2] 2X OVERDRIVE', COLS / 2, by + 19.2, p.double, 6, true);
 
-    // Arcade High Score Table
-    const lbTitle = leaderboardGlobal ? '-- GLOBAL HIGH SCORES --' : '-- HIGH SCORES --';
+    const lbTitle = leaderboardGlobal ? '-- V2 GLOBAL HIGH SCORES --' : '-- V2 HIGH SCORES --';
     drawStr(lbTitle, COLS / 2, by + 21.1, p.hud, 6, true);
     highScores.slice(0, 5).forEach((entry, idx) => {
       const rank = `${idx + 1}.`;
@@ -2371,16 +1690,15 @@
     }
 
     drawStr('***  S H E L L   C R A S H  ***', COLS / 2, by + 1.5, p.hazard, 13, true);
-    drawStr(crashCause, COLS / 2, by + 3.0, p.warning, 8, true);
-
+    drawStr(sim.crashCause, COLS / 2, by + 3.0, p.warning, 8, true);
     drawStr('-'.repeat(bw - 4), bx + 2, by + 4.3, p.hudDim, 0);
 
     const rows = [
-      ['FINAL SCORE', String(Math.floor(score)).padStart(7, '0'), p.hudBright],
-      ['ALTITUDE   ', `${Math.floor(distance)}m`, p.star],
-      ['ZONE REACHED', `Z${zoneIdx + 1} ${p.zones[zoneIdx].name}`, p.zones[zoneIdx].wallEdge],
-      ['GEMS / MAX COMBO', `${gemsCollected} / x${maxCombo}`, p.gem],
-      ['CLOSE SHAVES', String(nearMissCount), p.shield],
+      ['FINAL SCORE', String(Math.floor(sim.score)).padStart(7, '0'), p.hudBright],
+      ['ALTITUDE   ', `${Math.floor(sim.distance)}m`, p.star],
+      ['SEED       ', activeSeed, p.hud],
+      ['GEMS / MAX COMBO', `${sim.gemsCollected} / x${sim.maxCombo}`, p.gem],
+      ['CLOSE SHAVES', String(sim.nearMissCount), p.shield],
     ];
 
     rows.forEach(([k, v, col], idx) => {
@@ -2388,7 +1706,7 @@
       drawStr(v, bx + bw - 4 - v.length, by + 5.6 + idx * 1.25, col, 8);
     });
 
-    const goLbTitle = leaderboardGlobal ? '-- GLOBAL LEADERBOARD --' : '-- LEADERBOARD --';
+    const goLbTitle = leaderboardGlobal ? '-- V2 GLOBAL LEADERBOARD --' : '-- V2 LEADERBOARD --';
     drawStr(goLbTitle, COLS / 2, by + 12.4, p.hud, 6, true);
     highScores.slice(0, 5).forEach((entry, idx) => {
       const sc = String(entry.score).padStart(7, '0');
@@ -2396,8 +1714,8 @@
       drawStr(`${idx + 1}. ${(entry.name || 'AAA').padEnd(3, ' ')}  ${sc}  ${dp}`, COLS / 2, by + 13.6 + idx, idx === 0 ? p.star : p.hud, 0, true);
     });
 
-    if (!pendingHighScore && Math.floor(globalTime * 2.5) % 2 === 0) {
-      drawStr('PRESS SPACE OR CLICK TO FLY AGAIN', COLS / 2, by + 19.3, p.hudBright, 12, true);
+    if (!pendingHighScore && Math.floor(sim.globalTime * 2.5) % 2 === 0) {
+      drawStr('PRESS SPACE OR TOUCH TO FLY AGAIN', COLS / 2, by + 19.3, p.hudBright, 12, true);
     }
   }
 
@@ -2412,8 +1730,9 @@
 
     const entry = {
       name: clean,
-      score: Math.floor(score),
-      depth: Math.floor(distance),
+      score: Math.floor(sim.score),
+      depth: Math.floor(sim.distance),
+      seed: activeSeed,
     };
 
     highScores.push(entry);
@@ -2435,35 +1754,50 @@
 
   initialsInput.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      submitInitials();
-    } else if (e.key === 'Escape') {
+    if (e.key === 'Enter' || e.key === 'Escape') {
       e.preventDefault();
       submitInitials();
     }
   });
 
   // =========================================================================
-  // KEYBOARD, POINTER & BEZEL BUTTON CONTROLS
+  // CONTROLS & BEZEL BUTTONS
   // =========================================================================
   function startOrRestart() {
     if (pendingHighScore) return;
     AudioEngine.init();
-    if (state === STATES.ATTRACT || state === STATES.GAMEOVER) {
-      resetWorld(STATES.PLAYING);
-    } else if (state === STATES.PAUSED) {
-      state = STATES.PLAYING;
+    if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
+      resetGame(STATES.PLAYING, activeSeed);
+    } else if (sim.state === STATES.PAUSED) {
+      sim.state = STATES.PLAYING;
+      btnPause.classList.remove('off');
     }
   }
 
   function togglePause() {
-    if (state === STATES.PLAYING) {
-      state = STATES.PAUSED;
+    if (sim.state === STATES.PLAYING) {
+      sim.state = STATES.PAUSED;
       btnPause.classList.add('off');
-    } else if (state === STATES.PAUSED) {
-      state = STATES.PLAYING;
+    } else if (sim.state === STATES.PAUSED) {
+      sim.state = STATES.PLAYING;
       btnPause.classList.remove('off');
+    }
+  }
+
+  function cycleSeed() {
+    seedIdx = (seedIdx + 1) % verifiedSeeds.length;
+    activeSeed = verifiedSeeds[seedIdx];
+    const nextState = (sim.state === STATES.ATTRACT) ? STATES.ATTRACT : STATES.PLAYING;
+    resetGame(nextState, activeSeed);
+  }
+
+  function toggleAutoPlay() {
+    autoPlayEnabled = !autoPlayEnabled;
+    updateSeedChrome();
+    if (autoPlayEnabled && sim.state !== STATES.PLAYING) {
+      resetGame(STATES.PLAYING, activeSeed);
+    } else if (autoPlayEnabled) {
+      solver.reset();
     }
   }
 
@@ -2493,22 +1827,18 @@
       e.preventDefault();
     }
 
-    if (k === 'arrowleft' || k === 'a') keys.left = true;
-    if (k === 'arrowright' || k === 'd') keys.right = true;
-    if (k === 'arrowup' || k === 'w') keys.up = true;
-    if (k === 'arrowdown' || k === 's') keys.down = true;
+    if (k === 'arrowleft' || k === 'a') { keys.left = true; if (autoPlayEnabled) toggleAutoPlay(); }
+    if (k === 'arrowright' || k === 'd') { keys.right = true; if (autoPlayEnabled) toggleAutoPlay(); }
+    if (k === 'arrowup' || k === 'w') { keys.up = true; if (autoPlayEnabled) toggleAutoPlay(); }
+    if (k === 'arrowdown' || k === 's') { keys.down = true; if (autoPlayEnabled) toggleAutoPlay(); }
 
-    if (k === ' ' || k === 'enter') {
-      startOrRestart();
-    } else if (k === 'p' || k === 'escape') {
-      togglePause();
-    } else if (k === 'c') {
-      cyclePhosphor();
-    } else if (k === 'm') {
-      toggleSfx();
-    } else if (k === 'v') {
-      toggleScan();
-    }
+    if (k === ' ' || k === 'enter') startOrRestart();
+    else if (k === 'p' || k === 'escape') togglePause();
+    else if (k === 'n') cycleSeed();
+    else if (k === 'b') toggleAutoPlay();
+    else if (k === 'c') cyclePhosphor();
+    else if (k === 'm') toggleSfx();
+    else if (k === 'v') toggleScan();
   });
 
   window.addEventListener('keyup', (e) => {
@@ -2519,74 +1849,118 @@
     if (k === 'arrowdown' || k === 's') keys.down = false;
   });
 
-  // Pointer / Touch drag steering inside the CRT screen
-  function updatePointerPos(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const cx = (clientX - rect.left) / cellW;
-    const cy = (clientY - rect.top) / cellH - PLAY_TOP;
-    pointerTargetX = Math.max(3, Math.min(COLS - 4, cx));
-    pointerTargetY = Math.max(PLAY_ROWS * 0.36, Math.min(PLAY_ROWS - 3.2, cy - 1.5));
-  }
-
+  // Relative off-center touch / pointer steering
   canvas.addEventListener('pointerdown', (e) => {
     if (pendingHighScore) return;
+    e.preventDefault();
     AudioEngine.init();
-    if (state === STATES.ATTRACT || state === STATES.GAMEOVER || state === STATES.PAUSED) {
+    if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER || sim.state === STATES.PAUSED) {
       startOrRestart();
+      // Also zero the touch anchor immediately so you can tap-and-slide seamlessly
+      // without the ship ever jumping toward where your thumb landed!
+      activePointerId = e.pointerId;
+      pointerActive = true;
+      anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
+    if (autoPlayEnabled) toggleAutoPlay();
+    activePointerId = e.pointerId;
     pointerActive = true;
-    canvas.setPointerCapture(e.pointerId);
-    updatePointerPos(e.clientX, e.clientY);
+    anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!pointerActive) return;
-    updatePointerPos(e.clientX, e.clientY);
+    if (!pointerActive || e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    updateRelativePointer(e.clientX, e.clientY);
   });
 
-  const endPointer = () => { pointerActive = false; };
+  const endPointer = (e) => {
+    if (e.pointerId !== activePointerId) return;
+    pointerActive = false;
+    activePointerId = null;
+  };
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
 
-  // Bezel Hardware Buttons
+  btnSeed.addEventListener('click', () => { cycleSeed(); btnSeed.blur(); });
+  btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
   btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
   btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
   btnScan.addEventListener('click', () => { toggleScan(); btnScan.blur(); });
   btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
 
   // =========================================================================
-  // MAIN RAF LOOP
+  // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR FOR BIT-EXACT DETERMINISM)
   // =========================================================================
   let lastTs = performance.now();
+  let accumulator = 0;
+
   function frame(ts) {
-    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    const rawDt = Math.min(0.1, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
-    update(dt);
+    accumulator += rawDt;
+
+    // Cap catch-up substeps per frame so tab backgrounding never freezes
+    let steps = 0;
+    while (accumulator >= FIXED_DT && steps < 6) {
+      const input = getCurrentInput();
+      sim.step(FIXED_DT, input);
+      consumeSimEvents();
+      updateVisualFx(FIXED_DT);
+      accumulator -= FIXED_DT;
+      steps++;
+    }
+    if (steps >= 6) accumulator = 0;
+
     render();
     requestAnimationFrame(frame);
   }
 
-  // Expose tiny read-only debug hook for automated smoke verification
+  // Expose debug hook for automated browser verification & A/B inspection
   window.__TERRAPIN__ = {
+    variant: 'v2',
     getState: () => ({
-      state,
-      score: Math.floor(score),
-      distance: Math.floor(distance),
-      zoneIdx,
-      turtleX: Number(turtle.x.toFixed(2)),
-      turtleY: Number(turtle.y.toFixed(2)),
-      shield: turtle.shield,
-      collectibles: collectibles.length,
-      obstacles: obstacles.length,
+      variant: 'v2',
+      state: sim.state,
+      seed: sim.seedLabel,
+      autoPlay: autoPlayEnabled,
+      tick: sim.tick,
+      score: Math.floor(sim.score),
+      distance: Math.floor(sim.distance),
+      zoneIdx: sim.zoneIdx,
+      loopCount: sim.loopCount,
+      turtleX: Number(sim.turtle.x.toFixed(2)),
+      turtleY: Number(sim.turtle.y.toFixed(2)),
+      shield: sim.turtle.shield,
+      collectibles: sim.collectibles.length,
+      obstacles: sim.obstacles.length,
+      pointerActive,
+      pointerTargetX: Number(pointerTargetX.toFixed(2)),
+      pointerTargetY: Number(pointerTargetY.toFixed(2)),
       phosphor: pal().id,
       leaderboardGlobal,
       topScore: highScores[0] ? highScores[0].score : 0,
     }),
+    setSeed: (s) => resetGame(STATES.PLAYING, s),
+    setAutoPlay: (on) => {
+      autoPlayEnabled = Boolean(on);
+      updateSeedChrome();
+      if (autoPlayEnabled && sim.state !== STATES.PLAYING) {
+        resetGame(STATES.PLAYING, activeSeed);
+      }
+    },
   };
 
   applyPhosphorChrome();
-  resetWorld(STATES.ATTRACT);
+  updateSeedChrome();
+  initBgDust();
+  if (autoPlayEnabled) {
+    showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
+  }
+  loadVerifiedSeeds();
   fetchGlobalScores();
   requestAnimationFrame(frame);
 })();
