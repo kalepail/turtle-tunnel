@@ -2138,9 +2138,12 @@ import { SkilledSolver } from './solver.js';
     activeSeed = normalizeSeedLabel(seedOverride);
     sim.reset(targetState, activeSeed);
     solver.reset();
-    pendingTouchDx = 0;
-    pendingTouchDy = 0;
+    hasUnsteppedPointerMove = false;
     pendingReleaseFlush = false;
+    grabTurtleX = sim.turtle.x;
+    grabTurtleY = sim.turtle.y;
+    pointerTargetX = sim.turtle.x;
+    pointerTargetY = sim.turtle.y;
     offsetArmed = false;
     offsetEaseX = 0;
     offsetEaseY = 0;
@@ -2308,29 +2311,34 @@ import { SkilledSolver } from './solver.js';
   }
 
   // =========================================================================
-  // INPUT STATE — KEYBOARD + RAW 1:1 DIRECT-STEP TOUCH STEERING
+  // INPUT STATE — KEYBOARD + PERSISTENT LOCKED-ANCHOR POINTER/TOUCH STEERING
   // =========================================================================
   const keys = { left: false, right: false, up: false, down: false };
 
   // Unified full-surface touch/pointer steering:
-  // - 'relative' (default, Phoenix 2 / DoDonPachi model): touch down anywhere with zero jump,
-  //   driving the turtle with raw 1:1 incremental grid deltas (zero filter lag, zero short-stop
-  //   on 2px micro-dodges, instant direction reversal, zero wall-edge deadzone).
-  // - 'offset' (optional, Sky Force model): when touching on the canvas, the turtle smoothly
-  //   tracks directly above the fingertip (with bottom-edge lift taper and safe touchdown ease
+  // - 'relative' (default): grabbing anywhere locks the spatial offset between cursor/thumb
+  //   and turtle (grabTurtle + (currPointer - grabPointer)). The locked target never decays or
+  //   discards fast drag travel (zero regrabs); the turtle pursues it under the exact same
+  //   speed/acceleration/current/drift limits as keyboard, and only playfield-edge clamping
+  //   slides the anchor so reversing away from a wall responds on pixel 1.
+  // - 'offset' (optional, Sky Force model): when touching on the canvas, the turtle pursues
+  //   directly above the fingertip (with bottom-edge lift taper and safe touchdown ease
   //   so tapping to start never dashes into a wall); touching the bottom thumb deck or side
-  //   rails automatically uses 1:1 relative drag so full vertical range always works.
+  //   rails automatically uses locked relative drag so full vertical range always works.
   // Multi-touch relay: planting a second thumb and lifting the first transfers steering cleanly.
   const activePointers = new Map();
   let activePointerId = null;
   let pointerActive = false;
   let pendingReleaseFlush = false;
+  let hasUnsteppedPointerMove = false;
   let lastPointerType = 'mouse';
-  let activeGestureMode = 'relative'; // effective mode for the current touch gesture
+  let activeGestureMode = 'relative'; // effective mode for the current gesture
   let lastRawClientX = 0;
   let lastRawClientY = 0;
-  let pendingTouchDx = 0;
-  let pendingTouchDy = 0;
+  let grabPointerX = 0;
+  let grabPointerY = 0;
+  let grabTurtleX = COLS / 2;
+  let grabTurtleY = PLAY_ROWS - 6.5;
   let pointerTargetX = COLS / 2;
   let pointerTargetY = PLAY_ROWS - 6.5;
   let pointerGain = 1.0;
@@ -2500,18 +2508,21 @@ import { SkilledSolver } from './solver.js';
     }
     lastPointerType = pointerType || 'mouse';
     pointerGain = getEffectivePointerGain(lastPointerType);
-    pendingTouchDx = 0;
-    pendingTouchDy = 0;
     pendingReleaseFlush = false;
+    hasUnsteppedPointerMove = false;
     lastRawClientX = clientX;
     lastRawClientY = clientY;
+    grabPointerX = clientX;
+    grabPointerY = clientY;
+    grabTurtleX = sim.turtle.x;
+    grabTurtleY = sim.turtle.y;
     touchAnchorClientX = clientX;
     touchAnchorClientY = clientY;
     touchCurrClientX = clientX;
     touchCurrClientY = clientY;
 
     // Offset follow applies ONLY when touching inside the playable canvas; touching the
-    // thumb deck or landscape rails always steers 1:1 relatively for full vertical range.
+    // thumb deck or landscape rails always steers relatively for full vertical range.
     const wantsOffset = lastPointerType === 'touch' && touchMode === 'offset' && isPointInsideCanvas(clientX, clientY);
     activeGestureMode = wantsOffset ? 'offset' : 'relative';
 
@@ -2543,6 +2554,37 @@ import { SkilledSolver } from './solver.js';
     updateDeckPuckVisual(true);
   }
 
+  function syncLockedRelativeTarget() {
+    const { minX, maxX, minY, maxY } = getPlayBounds();
+    const safeCellW = Math.max(1, cellW);
+    const safeCellH = Math.max(1, cellH);
+    const rawX = grabTurtleX + ((touchCurrClientX - grabPointerX) / safeCellW) * pointerGain;
+    const rawY = grabTurtleY + ((touchCurrClientY - grabPointerY) / safeCellH) * pointerGain;
+
+    // Preserve the exact locked grab offset everywhere inside the playfield (never decays or
+    // drops fast drag distance). Only slide the anchor when pushing past outer playfield walls
+    // so reversing direction off an edge responds immediately on pixel 1.
+    if (rawX < minX) {
+      grabTurtleX += (minX - rawX);
+      pointerTargetX = minX;
+    } else if (rawX > maxX) {
+      grabTurtleX += (maxX - rawX);
+      pointerTargetX = maxX;
+    } else {
+      pointerTargetX = rawX;
+    }
+
+    if (rawY < minY) {
+      grabTurtleY += (minY - rawY);
+      pointerTargetY = minY;
+    } else if (rawY > maxY) {
+      grabTurtleY += (maxY - rawY);
+      pointerTargetY = maxY;
+    } else {
+      pointerTargetY = rawY;
+    }
+  }
+
   function reanchorActivePointerToTurtle() {
     if (!pointerActive || activePointerId === null) return;
     const rec = activePointers.get(activePointerId);
@@ -2552,10 +2594,11 @@ import { SkilledSolver } from './solver.js';
 
   function updateRelativePointer(clientX, clientY) {
     const isTouch = lastPointerType === 'touch';
-    const dxPx = clientX - lastRawClientX;
-    const dyPx = clientY - lastRawClientY;
     lastRawClientX = clientX;
     lastRawClientY = clientY;
+    touchCurrClientX = clientX;
+    touchCurrClientY = clientY;
+    hasUnsteppedPointerMove = true;
 
     const { minX, maxX, minY, maxY } = getPlayBounds();
 
@@ -2574,29 +2617,9 @@ import { SkilledSolver } from './solver.js';
         pointerTargetY = Math.max(minY, Math.min(maxY, ty + offsetEaseY));
       }
     } else {
-      const safeCellW = Math.max(1, cellW);
-      const safeCellH = Math.max(1, cellH);
-      const dxGrid = (dxPx / safeCellW) * pointerGain;
-      const dyGrid = (dyPx / safeCellH) * pointerGain;
-
-      // Instant reversal: if finger reverses direction while a fast-flick tail remains,
-      // discard the stale opposite-direction tail immediately so zig-zags have zero fight.
-      if (dxGrid !== 0 && pendingTouchDx !== 0 && Math.sign(dxGrid) !== Math.sign(pendingTouchDx)) {
-        pendingTouchDx = 0;
-      }
-      if (dyGrid !== 0 && pendingTouchDy !== 0 && Math.sign(dyGrid) !== Math.sign(pendingTouchDy)) {
-        pendingTouchDy = 0;
-      }
-
-      pendingTouchDx = Math.max(-2.6, Math.min(2.6, pendingTouchDx + dxGrid));
-      pendingTouchDy = Math.max(-2.0, Math.min(2.0, pendingTouchDy + dyGrid));
-
-      pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
-      pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
+      syncLockedRelativeTarget();
     }
 
-    touchCurrClientX = clientX;
-    touchCurrClientY = clientY;
     if (isTouch) {
       touchVisualAlpha = 1.0;
     }
@@ -2617,55 +2640,15 @@ import { SkilledSolver } from './solver.js';
     pointerTargetY = Math.max(minY, Math.min(maxY, ty + offsetEaseY));
   }
 
-  function reconcilePendingPointerAfterStep(prevX, prevY) {
+  function reconcilePendingPointerAfterStep() {
     if (!pointerActive) return;
+    hasUnsteppedPointerMove = false;
 
-    if (lastPointerType === 'touch' && activeGestureMode === 'offset') {
-      if (pendingReleaseFlush) {
-        pendingReleaseFlush = false;
-        pointerActive = false;
-        activePointerId = null;
-        offsetArmed = false;
-        updateDeckPuckVisual(false);
-      }
-      return;
-    }
-
-    const { minX, maxX, minY, maxY } = getPlayBounds();
-
-    if (pendingTouchDx !== 0) {
-      // Discard playfield-edge excess immediately so reversing direction responds on pixel 1
-      const clampedTargetX = Math.max(minX, Math.min(maxX, prevX + pendingTouchDx));
-      pendingTouchDx = clampedTargetX - prevX;
-      const actualDx = sim.turtle.x - prevX;
-      if (Math.sign(actualDx) === Math.sign(pendingTouchDx)) {
-        if (Math.abs(actualDx) >= Math.abs(pendingTouchDx)) pendingTouchDx = 0;
-        else pendingTouchDx -= actualDx;
-      }
-      if (Math.abs(pendingTouchDx) < 0.001) pendingTouchDx = 0;
-    }
-
-    if (pendingTouchDy !== 0) {
-      const clampedTargetY = Math.max(minY, Math.min(maxY, prevY + pendingTouchDy));
-      pendingTouchDy = clampedTargetY - prevY;
-      const actualDy = sim.turtle.y - prevY;
-      if (Math.sign(actualDy) === Math.sign(pendingTouchDy)) {
-        if (Math.abs(actualDy) >= Math.abs(pendingTouchDy)) pendingTouchDy = 0;
-        else pendingTouchDy -= actualDy;
-      }
-      if (Math.abs(pendingTouchDy) < 0.001) pendingTouchDy = 0;
-    }
-
-    pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
-    pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
-
-    // After flushing the final pre-lift tick, end pointer steering cleanly with zero coast
     if (pendingReleaseFlush) {
       pendingReleaseFlush = false;
       pointerActive = false;
       activePointerId = null;
-      pendingTouchDx = 0;
-      pendingTouchDy = 0;
+      offsetArmed = false;
       updateDeckPuckVisual(false);
     }
   }
@@ -2679,8 +2662,7 @@ import { SkilledSolver } from './solver.js';
     activePointerId = null;
     pointerActive = false;
     pendingReleaseFlush = false;
-    pendingTouchDx = 0;
-    pendingTouchDy = 0;
+    hasUnsteppedPointerMove = false;
     offsetArmed = false;
     offsetEaseX = 0;
     offsetEaseY = 0;
@@ -2693,9 +2675,7 @@ import { SkilledSolver } from './solver.js';
     }
     const isOffsetGesture = pointerActive && lastPointerType === 'touch' && activeGestureMode === 'offset';
     if (pointerActive && !isOffsetGesture) {
-      const { minX, maxX, minY, maxY } = getPlayBounds();
-      pointerTargetX = Math.max(minX, Math.min(maxX, sim.turtle.x + pendingTouchDx));
-      pointerTargetY = Math.max(minY, Math.min(maxY, sim.turtle.y + pendingTouchDy));
+      syncLockedRelativeTarget();
     }
     return {
       left: keys.left,
@@ -3397,6 +3377,41 @@ import { SkilledSolver } from './solver.js';
       ctx.globalAlpha = 1;
     }
 
+    // Subtle locked-target crosshair + tether when the pointer target leads ahead of the turtle's legal speed cap
+    const isOffsetActive = lastPointerType === 'touch' && activeGestureMode === 'offset';
+    if (pointerActive && (!isOffsetActive || offsetArmed) &&
+        (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
+      const lagDist = Math.hypot(pointerTargetX - t.x, pointerTargetY - t.y);
+      if (lagDist > 1.25) {
+        const leadAlpha = Math.min(0.42, (lagDist - 1.25) * 0.14);
+        const shipPxX = (prevTurtleX + (t.x - prevTurtleX) * interpA) * cellW + halfW;
+        const shipPxY = (PLAY_TOP + prevTurtleY + (t.y - prevTurtleY) * interpA) * cellH + halfH;
+        const tgtPxX = pointerTargetX * cellW + halfW;
+        const tgtPxY = (PLAY_TOP + pointerTargetY) * cellH + halfH;
+        const arm = Math.max(4, Math.min(9, cellH * 0.45));
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = p.accent;
+        ctx.lineWidth = Math.max(1, cellH * 0.08);
+        ctx.globalAlpha = leadAlpha * 0.6;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(shipPxX, shipPxY);
+        ctx.lineTo(tgtPxX, tgtPxY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = leadAlpha;
+        ctx.beginPath();
+        ctx.moveTo(tgtPxX - arm, tgtPxY);
+        ctx.lineTo(tgtPxX + arm, tgtPxY);
+        ctx.moveTo(tgtPxX, tgtPxY - arm);
+        ctx.lineTo(tgtPxX, tgtPxY + arm);
+        ctx.stroke();
+        ctx.restore();
+        resetDrawCache();
+      }
+    }
+
     // Subtle phosphor touch-guide reticle when steering directly on canvas (zero clutter)
     if (touchGuideOn && touchVisualAlpha > 0.02 && lastPointerType === 'touch' &&
         (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
@@ -3929,9 +3944,8 @@ import { SkilledSolver } from './solver.js';
   function toggleTouchMode() {
     touchMode = touchMode === 'relative' ? 'offset' : 'relative';
     try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
-    pendingTouchDx = 0;
-    pendingTouchDy = 0;
     pendingReleaseFlush = false;
+    hasUnsteppedPointerMove = false;
     offsetArmed = false;
     offsetEaseX = 0;
     offsetEaseY = 0;
@@ -3945,6 +3959,7 @@ import { SkilledSolver } from './solver.js';
     try { localStorage.setItem('terrapin_touch_sens_v3', String(touchSensIdx)); } catch (_) {}
     pointerGain = getEffectivePointerGain(lastPointerType);
     updateTouchPrefsChrome();
+    if (pointerActive) reanchorActivePointerToTurtle();
   }
 
   function toggleTouchGuide() {
@@ -4134,24 +4149,23 @@ import { SkilledSolver } from './solver.js';
     }
 
     if (isCancel) {
-      // System interruption / cancel: discard any unconsumed delta immediately
+      // System interruption / cancel: end pointer steering immediately
       pointerActive = false;
       activePointerId = null;
       pendingReleaseFlush = false;
-      pendingTouchDx = 0;
-      pendingTouchDy = 0;
+      hasUnsteppedPointerMove = false;
       offsetArmed = false;
       updateDeckPuckVisual(false);
       return;
     }
 
-    // Normal pointerup: incorporate final release position and flush it on the next sim tick
-    // so short flick-and-lift gestures between ticks are never silently dropped.
+    // Normal pointerup: incorporate final release position; if a move arrived since the last
+    // sim tick, flush one tick before releasing so quick sub-tick nudges aren't dropped.
     if (e.type === 'pointerup' && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
       updateRelativePointer(e.clientX, e.clientY);
     }
 
-    if (activeGestureMode !== 'offset' && (Math.abs(pendingTouchDx) > 0.001 || Math.abs(pendingTouchDy) > 0.001)) {
+    if (activeGestureMode !== 'offset' && hasUnsteppedPointerMove) {
       pendingReleaseFlush = true;
       activePointerId = null;
       updateDeckPuckVisual(false);
@@ -4159,8 +4173,7 @@ import { SkilledSolver } from './solver.js';
       pointerActive = false;
       activePointerId = null;
       pendingReleaseFlush = false;
-      pendingTouchDx = 0;
-      pendingTouchDy = 0;
+      hasUnsteppedPointerMove = false;
       offsetArmed = false;
       updateDeckPuckVisual(false);
     }
@@ -4310,8 +4323,8 @@ import { SkilledSolver } from './solver.js';
       activeGestureMode,
       touchSens: TOUCH_SENS_PRESETS[touchSensIdx],
       pointerGain,
-      pendingTouchDx: Number(pendingTouchDx.toFixed(3)),
-      pendingTouchDy: Number(pendingTouchDy.toFixed(3)),
+      grabOffsetDx: Number((pointerTargetX - sim.turtle.x).toFixed(3)),
+      grabOffsetDy: Number((pointerTargetY - sim.turtle.y).toFixed(3)),
       pendingReleaseFlush,
       offsetArmed,
       pointerTargetX: Number(pointerTargetX.toFixed(2)),
@@ -4335,9 +4348,8 @@ import { SkilledSolver } from './solver.js';
       if (m === 'relative' || m === 'offset') {
         touchMode = m;
         try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
-        pendingTouchDx = 0;
-        pendingTouchDy = 0;
         pendingReleaseFlush = false;
+        hasUnsteppedPointerMove = false;
         offsetArmed = false;
         updateTouchPrefsChrome();
         if (pointerActive) reanchorActivePointerToTurtle();
