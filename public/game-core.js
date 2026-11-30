@@ -14,9 +14,13 @@ export const BUFFER_ROWS = PLAY_ROWS + 6;
 
 export const FIXED_DT = 1 / 60;
 export const BASE_SPEED = 11.5;
-export const SUMMIT_ALTITUDE = 10500;       // 5 full loops x 5 zones x 420m (~8-9 min 1CC clear)
-export const SUMMIT_APPROACH_ALT = 10200;   // surface warning banner
-export const SUMMIT_OPEN_ALT = 10435;       // cavern walls begin flaring open into sky
+export const ZONE_COUNT = 8;                  // 8 distinct subterranean biomes
+export const ZONE_LENGTH = 420;               // meters per zone
+export const FINALE_ZONE_IDX = 8;             // 9th zone: SOLAR CORONA breach gauntlet
+export const FINALE_ALTITUDE = ZONE_COUNT * 3 * ZONE_LENGTH; // 10,080m (3 full 8-zone loops)
+export const SUMMIT_ALTITUDE = 10500;         // 3 loops x 8 zones + 420m Solar Corona (~8.5 min 1CC)
+export const SUMMIT_APPROACH_ALT = 10200;     // surface warning banner
+export const SUMMIT_OPEN_ALT = 10435;         // cavern walls begin flaring open into sky
 export const SUMMIT_CLEAR_BONUS = 10000;
 export const SHELL_HALF = 1.55;
 
@@ -79,12 +83,49 @@ export function createRng(seedUint32) {
 // =============================================================================
 // PURE GEOMETRY & COLLISION HELPERS
 // =============================================================================
+export const SWEEP_Y_SCALE = 0.62;
+export const SEEKER_Y_SCALE = 0.72;
+
 export function zoneForDistance(m) {
-  const raw = Math.floor(m / 420);
+  if (m >= FINALE_ALTITUDE) {
+    return { idx: FINALE_ZONE_IDX, loop: 4, isFinale: true };
+  }
+  const raw = Math.floor(m / ZONE_LENGTH);
   return {
-    idx: raw % 5,
-    loop: Math.floor(raw / 5) + 1,
+    idx: raw % ZONE_COUNT,
+    loop: Math.floor(raw / ZONE_COUNT) + 1,
+    isFinale: false,
   };
+}
+
+export function getSweepLaserAngle(ob, phaseOverride = ob.phase) {
+  return ob.baseAngle + Math.sin(phaseOverride) * ob.amp;
+}
+
+export function getSweepLaserSegment(ob, yOverride = ob.y, phaseOverride = ob.phase) {
+  const ang = getSweepLaserAngle(ob, phaseOverride);
+  const ax = ob.x;
+  const ay = yOverride;
+  const bx = ax + Math.cos(ang) * ob.len;
+  const by = ay + Math.sin(ang) * ob.len * SWEEP_Y_SCALE;
+  return { ax, ay, bx, by, ang };
+}
+
+export function segmentEllipseDistSq(px, py, ax, ay, bx, by, rx, ry) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  let u = 0;
+  if (lenSq > 1e-6) {
+    u = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    if (u < 0) u = 0;
+    else if (u > 1) u = 1;
+  }
+  const cx = ax + dx * u;
+  const cy = ay + dy * u;
+  const ex = (px - cx) / rx;
+  const ey = (py - cy) / ry;
+  return ex * ex + ey * ey;
 }
 
 export function isLaserActiveAt(phase, period = LASER_PERIOD) {
@@ -218,6 +259,8 @@ export class TerrapinSim {
     this.maxCombo = 0;
     this.gemsCollected = 0;
     this.nearMissCount = 0;
+    this.missilesBaited = 0;
+    this.missileKills = 0;
     this.zoneIdx = 0;
     this.loopCount = 1;
     this.crashCause = 'CAVERN IMPACT';
@@ -243,6 +286,9 @@ export class TerrapinSim {
     this.alcoveDepth = 0;
     this.obstacleCooldown = 14;
     this.laserCooldown = 28;
+    this.turretCooldown = 22;
+    this.missileCooldown = 36;
+    this.currentCooldown = 26;
     this.rowsSinceObstacle = 99;
     this.powerupCooldown = 28;
     this.gemLineRemaining = 0;
@@ -263,6 +309,8 @@ export class TerrapinSim {
 
     this.collectibles = [];
     this.obstacles = [];
+    this.projectiles = [];
+    this.currents = [];
     this.events = [];
 
     this.turtle = {
@@ -326,6 +374,8 @@ export class TerrapinSim {
     this.loopCount = zInfo.loop;
     this.summitApproachShown = this.distance >= SUMMIT_APPROACH_ALT;
     this.obstacles = [];
+    this.projectiles = [];
+    this.currents = [];
     this.collectibles = [];
     this.turtle.x = COLS / 2;
     this.turtle.y = 20.5;
@@ -361,7 +411,7 @@ export class TerrapinSim {
           right: COLS,
           forkLeft: -1,
           forkRight: -1,
-          zone: 4,
+          zone: FINALE_ZONE_IDX,
           openSky: true,
           seed: ((rowNum * 2654435761) ^ this.seedUint32) >>> 0,
         };
@@ -542,10 +592,13 @@ export class TerrapinSim {
 
     this.rowsSinceObstacle++;
     if (this.laserCooldown > 0) this.laserCooldown--;
+    if (this.turretCooldown > 0) this.turretCooldown--;
+    if (this.missileCooldown > 0) this.missileCooldown--;
+    if (this.currentCooldown > 0) this.currentCooldown--;
 
     // Stop spawning new hazards right before the summit breach so the cavern mouth clears cleanly
     if ((this.state === STATES.PLAYING || this.state === STATES.ATTRACT) && this.distance < SUMMIT_OPEN_ALT - 25) {
-      this.spawnForRow(row, diff);
+      this.spawnForRow(row, diff, zInfo.loop);
     }
 
     return row;
@@ -600,10 +653,41 @@ export class TerrapinSim {
     return (((0.65 - tMid) % LASER_PERIOD) + LASER_PERIOD) % LASER_PERIOD;
   }
 
-  spawnForRow(row, diff) {
+  spawnForRow(row, diff, loop = 1) {
     const rng = this.rng;
     const spans = getOpenSpans(row);
     if (spans.length === 0) return;
+
+    // 0. Non-lethal environmental streams (Cross-Currents, Thermal Updrafts, Gravity & Solar Winds)
+    if (this.currentCooldown <= 0 && row.rowNum > 28 && row.forkLeft < 0) {
+      let curKind = null;
+      let fx = 0;
+      let fy = 0;
+      if (row.zone === 1 && rng() < 0.055) {
+        curKind = 'WATER';
+        fx = (rng() < 0.5 ? -1 : 1) * (18 + diff * 6);
+      } else if (row.zone === 4 && rng() < 0.055) {
+        curKind = 'THERMAL';
+        fy = -16;
+      } else if (row.zone === 7 && rng() < 0.065) {
+        curKind = 'GRAVITY';
+        fx = (rng() < 0.5 ? -1 : 1) * 23;
+      } else if (row.zone === FINALE_ZONE_IDX && rng() < 0.085) {
+        curKind = 'SOLAR';
+        fy = -19;
+      }
+      if (curKind) {
+        this.currents.push({
+          kind: curKind,
+          y: -2.5,
+          h: 5.5,
+          fx,
+          fy,
+          phase: rng() * Math.PI * 2,
+        });
+        this.currentCooldown = 36 + Math.floor(rng() * 18);
+      }
+    }
 
     // 1. Flowing star/gem flight lines
     if (this.gemLineRemaining > 0) {
@@ -658,24 +742,96 @@ export class TerrapinSim {
       this.powerupCooldown = 52 + Math.floor(rng() * 34);
     }
 
-    // 3. Obstacles — intense density, with surgical anti-impossibility invariants
+    // 3. Obstacles — 8-biome escalation + Solar Corona finale with kinematic safety invariants
     this.obstacleCooldown--;
     const minCd = Math.max(7, Math.round(14 - diff * 7));
     if (this.obstacleCooldown <= 0 && row.rowNum > 22) {
       const span = spans[Math.floor(rng() * spans.length)];
       const spanW = span.b - span.a;
       if (spanW >= 11) {
+        const z = row.zone;
         const roll = rng();
+        const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
         let spawned = null;
 
-        // A. Pulsing Laser Gate (Zone 3+, no fork, strictly spaced + guaranteed legal crossing altitude)
+        // Zone unlocks (Loop 1 introduces each biome's signature challenge; Loop 2+ combines them)
+        const allowDrone = z >= 1 || loop >= 2;
+        const allowLaser = z === 2 || z === 6 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 2);
+        const allowSweep = z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 1);
+        const allowTurret = z === 2 || z === 3 || z === 5 || z === 7 || z === FINALE_ZONE_IDX || loop >= 2;
+        const allowMissile = z === 4 || z === 6 || z === 7 || z === FINALE_ZONE_IDX || (loop >= 2 && z >= 3);
+
+        const tryWallMount = (width, height, makeObj) => {
+          const firstLeft = rng() < 0.5;
+          const sides = firstLeft ? [true, false] : [false, true];
+          for (const fromLeft of sides) {
+            if (alcoveActive && ((fromLeft && this.alcoveSide < 0) || (!fromLeft && this.alcoveSide > 0))) {
+              continue;
+            }
+            const mx = fromLeft
+              ? span.wallLeft + width / 2 + 0.45
+              : span.wallRight - width / 2 - 0.45;
+            const surviving = this.testStaticObstacleFeasible(mx, width);
+            if (surviving) {
+              this.safeIntervals = surviving;
+              return makeObj(fromLeft ? -1 : 1, mx);
+            }
+          }
+          return null;
+        };
+
+        // A. Sweeping / Swaying Laser (Clockwork Z4, Glacial Z6, Astral Z8, Solar Corona, Loop 2+)
+        const sweepChance = (z === 3 || z === 5 || z === FINALE_ZONE_IDX) ? 0.17 : 0.10;
         if (
-          row.zone >= 2 &&
+          allowSweep &&
+          row.forkLeft < 0 &&
+          spanW >= 14 &&
+          this.laserCooldown <= 0 &&
+          this.rowsSinceObstacle >= 7 &&
+          roll < sweepChance
+        ) {
+          const beamLen = Math.min(11, Math.max(7, Math.floor(spanW * 0.48)));
+          const firstLeft = rng() < 0.5;
+          const sides = firstLeft ? [true, false] : [false, true];
+          for (const fromLeft of sides) {
+            if (alcoveActive && ((fromLeft && this.alcoveSide < 0) || (!fromLeft && this.alcoveSide > 0))) {
+              continue;
+            }
+            const ax = fromLeft ? row.left + 1.0 : row.right - 1.0;
+            // Ensure beam sweep still leaves >= 4.0 cols clear on the far side AND keeps safeIntervals open
+            const farGap = fromLeft ? (row.right - (ax + beamLen)) : ((ax - beamLen) - row.left);
+            if (farGap < SHELL_HALF * 2 + 2.4) continue;
+            const cutX = fromLeft ? (ax + beamLen * 0.5) : (ax - beamLen * 0.5);
+            const surviving = this.testStaticObstacleFeasible(cutX, beamLen, 2.2, 0.35);
+            if (!surviving) continue;
+            this.safeIntervals = surviving;
+            spawned = {
+              type: 'SWEEP_LASER',
+              side: fromLeft ? -1 : 1,
+              x: ax,
+              y: -1.5,
+              baseAngle: fromLeft ? 0 : Math.PI,
+              amp: 0.54,
+              omega: 1.50 + diff * 0.50 + (loop > 1 ? 0.15 : 0),
+              phase: rng() * Math.PI * 2,
+              len: beamLen,
+              w: 2.2,
+              h: 1.2,
+              nearMissed: false,
+            };
+            this.obstacleCooldown = minCd + 8;
+            this.laserCooldown = 40;
+            break;
+          }
+        }
+        // B. Pulsing Laser Gate (Ancient Ruins Z3, Abyss Z7, Astral Z8, Finale, Loop 2+)
+        else if (
+          allowLaser &&
           row.forkLeft < 0 &&
           spanW >= 14 &&
           this.laserCooldown <= 0 &&
           this.rowsSinceObstacle >= 8 &&
-          roll < 0.18
+          roll < 0.24
         ) {
           const nominalSpeed = this.getNominalScrollSpeed(this.distance);
           spawned = {
@@ -692,9 +848,64 @@ export class TerrapinSim {
           };
           this.obstacleCooldown = minCd + 8;
           this.laserCooldown = 48; // guarantees full vertical recovery before next laser
+          this.missileCooldown = Math.max(this.missileCooldown, 22);
+          this.turretCooldown = Math.max(this.turretCooldown, 14);
         }
-        // B. Patrol Sentinel Drone (Zone 2+, requires clear patrol width & no tight back-to-back jam)
-        else if (row.zone >= 1 && spanW >= 12 && this.rowsSinceObstacle >= 7 && roll < 0.42) {
+        // C. Seeker Missile Launcher Pod (Magma Z5, Abyss Z7, Astral Z8, Solar Corona, Loop 2+)
+        else if (
+          allowMissile &&
+          row.forkLeft < 0 &&
+          spanW >= 14 &&
+          this.missileCooldown <= 0 &&
+          this.rowsSinceObstacle >= 6 &&
+          roll < ((z === 4 || z === 6 || z === FINALE_ZONE_IDX) ? 0.42 : 0.34)
+        ) {
+          spawned = tryWallMount(2.6, 1.5, (side, mx) => ({
+            type: 'MISSILE_POD',
+            side,
+            x: mx,
+            y: -1.5,
+            w: 2.6,
+            h: 1.5,
+            armed: false,
+            lockTimer: 0,
+            launched: false,
+            nearMissed: false,
+          }));
+          if (spawned) {
+            this.obstacleCooldown = minCd + 4;
+            this.missileCooldown = loop >= 2 ? 34 : 44;
+            this.laserCooldown = Math.max(this.laserCooldown, 22);
+          }
+        }
+        // D. Wall Turret (Ancient Ruins Z3, Clockwork Z4, Glacial Z6, Astral Z8, Finale, Loop 2+)
+        else if (
+          allowTurret &&
+          spanW >= 13 &&
+          this.turretCooldown <= 0 &&
+          this.rowsSinceObstacle >= 5 &&
+          roll < ((z === 2 || z === 3 || z === 5) ? 0.54 : 0.46)
+        ) {
+          spawned = tryWallMount(2.6, 1.4, (side, mx) => ({
+            type: 'TURRET',
+            side,
+            x: mx,
+            y: -1.5,
+            w: 2.6,
+            h: 1.4,
+            charge: 0,
+            fireInterval: 0.30, // crisp 0.30s flash telegraph near top entry before firing
+            reloadInterval: 0.90,
+            shotsLeft: loop >= 2 ? 2 : 1,
+            nearMissed: false,
+          }));
+          if (spawned) {
+            this.obstacleCooldown = minCd + 3;
+            this.turretCooldown = loop >= 2 ? 22 : 28;
+          }
+        }
+        // E. Patrol Sentinel Drone (Zone 2+, requires clear patrol width & no tight back-to-back jam)
+        else if (allowDrone && spanW >= 12 && this.rowsSinceObstacle >= 7 && roll < 0.64) {
           const minX = span.a + 2.5;
           const maxX = span.b - 2.5;
           if (maxX - minX >= 3.5) {
@@ -712,40 +923,25 @@ export class TerrapinSim {
             this.obstacleCooldown = minCd + 4;
           }
         }
-        // C. Wall Spike / Stalactite (attached to the chosen span wall)
-        else if (roll < 0.72) {
-          const firstLeft = rng() < 0.5;
+        // F. Wall Spike / Stalactite (attached to the chosen span wall)
+        else if (roll < 0.82) {
           const len = Math.min(6, Math.max(3, Math.floor(spanW * 0.28)));
-          const sides = firstLeft ? [true, false] : [false, true];
-          const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
-          for (const fromLeft of sides) {
-            if (alcoveActive && ((fromLeft && this.alcoveSide < 0) || (!fromLeft && this.alcoveSide > 0))) {
-              continue;
-            }
-            const sx = fromLeft
-              ? span.wallLeft + len / 2 + 0.5
-              : span.wallRight - len / 2 - 0.5;
-            const surviving = this.testStaticObstacleFeasible(sx, len);
-            if (surviving) {
-              this.safeIntervals = surviving;
-              spawned = {
-                type: 'SPIKE',
-                side: fromLeft ? -1 : 1,
-                x: sx,
-                y: -1.5,
-                w: len,
-                h: 1.2,
-                nearMissed: false,
-              };
-              this.obstacleCooldown = minCd;
-              break;
-            }
+          spawned = tryWallMount(len, 1.2, (side, mx) => ({
+            type: 'SPIKE',
+            side,
+            x: mx,
+            y: -1.5,
+            w: len,
+            h: 1.2,
+            nearMissed: false,
+          }));
+          if (spawned) {
+            this.obstacleCooldown = minCd;
           }
         }
-        // D. Floating Boulder / Stalactite Pillar
+        // G. Floating Boulder / Stalactite Pillar
         else {
           const rockW = 3.8;
-          const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
           for (let attempt = 0; attempt < 4; attempt++) {
             const bx = span.a + 3 + rng() * Math.max(1, spanW - 6);
             // Keep alcove exit mouth clear so diving for a relic never turns into a wall-crush pinch
@@ -773,7 +969,7 @@ export class TerrapinSim {
         if (spawned) {
           this.obstacles.push(spawned);
           this.rowsSinceObstacle = 0;
-          if (spawned.type !== 'LASER') {
+          if (spawned.type !== 'LASER' && spawned.type !== 'SWEEP_LASER') {
             this.collectibles = this.collectibles.filter(c =>
               !(c.y < 1.5 && Math.abs(c.x - spawned.x) < spawned.w * 0.65 + 2.2)
             );
@@ -968,6 +1164,14 @@ export class TerrapinSim {
         this.obstacles[i].y += deltaRows;
         if (this.obstacles[i].y > PLAY_ROWS + 4) this.obstacles.splice(i, 1);
       }
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        this.projectiles[i].y += deltaRows;
+        if (this.projectiles[i].y > PLAY_ROWS + 4) this.projectiles.splice(i, 1);
+      }
+      for (let i = this.currents.length - 1; i >= 0; i--) {
+        this.currents[i].y += deltaRows;
+        if (this.currents[i].y > PLAY_ROWS + 6) this.currents.splice(i, 1);
+      }
       return;
     }
 
@@ -1026,6 +1230,8 @@ export class TerrapinSim {
         t.chronoTimer = 0;
         t.doubleTimer = 0;
         this.obstacles = [];
+        this.projectiles = [];
+        this.currents = [];
         this.collectibles = [];
         this.emit({ type: 'SUMMIT_CLEAR', score: this.victoryScore, distance: SUMMIT_ALTITUDE });
         return;
@@ -1035,7 +1241,7 @@ export class TerrapinSim {
       if (zInfo.idx !== this.zoneIdx || zInfo.loop !== this.loopCount) {
         this.zoneIdx = zInfo.idx;
         this.loopCount = zInfo.loop;
-        this.emit({ type: 'ZONE_UP', zoneIdx: this.zoneIdx, loopCount: this.loopCount });
+        this.emit({ type: 'ZONE_UP', zoneIdx: this.zoneIdx, loopCount: this.loopCount, isFinale: Boolean(zInfo.isFinale) });
       }
     }
 
@@ -1047,6 +1253,11 @@ export class TerrapinSim {
 
     // Steer turtle
     if (isAttract) {
+      for (let i = this.currents.length - 1; i >= 0; i--) {
+        this.currents[i].y += deltaRows;
+        this.currents[i].phase += dt * 7;
+        if (this.currents[i].y > PLAY_ROWS + 6) this.currents.splice(i, 1);
+      }
       const lookRow = this.getRowAtY(t.y - 6) || this.getRowAtY(t.y);
       if (lookRow) {
         const spans = getOpenSpans(lookRow);
@@ -1065,11 +1276,29 @@ export class TerrapinSim {
         t.bank = Math.max(-1, Math.min(1, t.vx / 12));
       }
     } else {
+      // Update environmental currents & sum any active drift on the turtle
+      let curFx = 0;
+      let curFy = 0;
+      for (let i = this.currents.length - 1; i >= 0; i--) {
+        const cur = this.currents[i];
+        cur.y += deltaRows;
+        cur.phase += dt * 7;
+        if (Math.abs(t.y - cur.y) < cur.h * 0.5) {
+          curFx += cur.fx;
+          curFy += cur.fy;
+        }
+        if (cur.y > PLAY_ROWS + 6) {
+          this.currents.splice(i, 1);
+        }
+      }
+
       const inp = input || {};
-      // Downward speed matches current scroll speed so pulling back down stays crisp even in Loop 5
+      // Downward speed matches current scroll speed so pulling back down stays crisp even in Loop 3 / Finale
       const maxVyUp = TURTLE_MAX_VY;
       const maxVyDown = Math.max(TURTLE_MAX_VY, speed);
       const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 8.0);
+      // Glacial Rift (Zone 6, idx 5) has subtle slick cryo-drift when releasing lateral keys
+      const dampXBase = this.zoneIdx === 5 ? 0.015 : 0.0005;
 
       if (inp.pointerActive) {
         const desiredVx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, (inp.pointerTargetX - t.x) * 16));
@@ -1089,7 +1318,7 @@ export class TerrapinSim {
         if (ax !== 0) {
           t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + ax * dt));
         } else {
-          t.vx *= Math.pow(0.0005, dt);
+          t.vx *= Math.pow(dampXBase, dt);
           if (Math.abs(t.vx) < 0.25) t.vx = 0;
         }
 
@@ -1099,6 +1328,13 @@ export class TerrapinSim {
           t.vy *= Math.pow(0.001, dt);
           if (Math.abs(t.vy) < 0.25) t.vy = 0;
         }
+      }
+
+      if (curFx !== 0) {
+        t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + curFx * dt));
+      }
+      if (curFy !== 0) {
+        t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + curFy * dt));
       }
 
       t.x += t.vx * dt;
@@ -1138,18 +1374,86 @@ export class TerrapinSim {
       }
     }
 
+    const timeScale = t.chronoTimer > 0 ? 0.56 : 1.0;
+
     // Update & check obstacles
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const ob = this.obstacles[i];
       ob.y += deltaRows;
 
       if (ob.type === 'DRONE') {
-        ob.x += ob.vx * dt;
+        ob.x += ob.vx * dt * timeScale;
         if (ob.x < ob.minX) { ob.x = ob.minX; ob.vx = Math.abs(ob.vx); }
         if (ob.x > ob.maxX) { ob.x = ob.maxX; ob.vx = -Math.abs(ob.vx); }
       } else if (ob.type === 'LASER') {
         // Scale laser pulse with CHRONO so slow-mo never invalidates a laser's crossing window
-        ob.phase += dt * (t.chronoTimer > 0 ? 0.56 : 1.0);
+        ob.phase += dt * timeScale;
+      } else if (ob.type === 'SWEEP_LASER') {
+        ob.phase += ob.omega * dt * timeScale;
+      } else if (ob.type === 'TURRET' && !isAttract) {
+        if (ob.shotsLeft > 0 && ob.y >= 0.4 && ob.y <= 15.5) {
+          ob.charge += dt * timeScale;
+          if (ob.charge >= ob.fireInterval) {
+            // Only fire with clear vertical lead above the turtle (never point-blank)
+            if (t.y - ob.y >= 3.8) {
+              ob.charge = 0;
+              ob.fireInterval = ob.reloadInterval || 0.90;
+              ob.shotsLeft--;
+              const dir = ob.side < 0 ? 1 : -1;
+              const boltVx = dir * (14.5 + Math.min(4.5, (this.distance / SUMMIT_ALTITUDE) * 4.5));
+              this.projectiles.push({
+                type: 'BOLT',
+                x: ob.x + dir * 1.6,
+                y: ob.y,
+                vx: boltVx,
+                nearMissed: false,
+              });
+              this.emit({ type: 'TURRET_FIRE', x: ob.x, y: ob.y });
+            } else {
+              ob.shotsLeft = 0; // passed too close to turtle; hold fire cleanly
+            }
+          }
+        }
+      } else if (ob.type === 'MISSILE_POD' && !isAttract) {
+        if (!ob.launched && ob.y >= 1.2 && ob.y <= 12.5) {
+          if (!ob.armed) {
+            let activeSeekers = 0;
+            for (let pIdx = 0; pIdx < this.projectiles.length; pIdx++) {
+              if (this.projectiles[pIdx].type === 'SEEKER') activeSeekers++;
+            }
+            if (activeSeekers < 2) {
+              ob.armed = true;
+              ob.lockTimer = 0.36;
+              this.emit({ type: 'MISSILE_LOCK', x: ob.x, y: ob.y });
+            }
+          } else {
+            ob.lockTimer -= dt * timeScale;
+            if (ob.lockTimer <= 0) {
+              ob.launched = true;
+              const dir = ob.side < 0 ? 1 : -1;
+              const baseAng = dir > 0 ? 0 : Math.PI;
+              const rawAim = Math.atan2((t.y - ob.y) / SEEKER_Y_SCALE, t.x - ob.x);
+              let aimDelta = rawAim - baseAng;
+              while (aimDelta > Math.PI) aimDelta -= Math.PI * 2;
+              while (aimDelta < -Math.PI) aimDelta += Math.PI * 2;
+              const initAng = baseAng + Math.max(-0.28, Math.min(0.28, aimDelta));
+              const nominalSpd = this.getNominalScrollSpeed(this.distance);
+              const seekerSpd = Math.min(19.5, Math.max(14.0, nominalSpd * 0.56 + 5.0));
+              this.projectiles.push({
+                type: 'SEEKER',
+                x: ob.x + dir * 1.85,
+                y: ob.y,
+                ang: initAng,
+                speed: seekerSpd,
+                turnRate: 1.95,
+                fuel: 4.0,
+                armTimer: 0.24,
+                nearMissed: false,
+              });
+              this.emit({ type: 'MISSILE_LAUNCH', x: ob.x, y: ob.y });
+            }
+          }
+        }
       }
 
       if (!isAttract) {
@@ -1159,6 +1463,14 @@ export class TerrapinSim {
         if (ob.type === 'LASER') {
           if (isLaserActive(ob) && Math.abs(t.y - ob.y) < 0.95 && t.x > ob.left && t.x < ob.right) {
             hit = true;
+          }
+        } else if (ob.type === 'SWEEP_LASER') {
+          const seg = getSweepLaserSegment(ob);
+          const dSq = segmentEllipseDistSq(t.x, t.y, seg.ax, seg.ay, seg.bx, seg.by, 1.35, 0.95);
+          if (dSq < 1.0) {
+            hit = true;
+          } else if (!ob.nearMissed && dSq < 2.65 && ob.y > t.y) {
+            close = true;
           }
         } else {
           const dx = Math.abs(t.x - ob.x);
@@ -1178,6 +1490,9 @@ export class TerrapinSim {
             ROCK: 'CRUSHED BY CAVERN BOULDER',
             DRONE: 'COLLIDED WITH SENTINEL DRONE',
             LASER: 'VAPORIZED BY LASER GATE',
+            SWEEP_LASER: 'SLICED BY SWEEPING LASER',
+            TURRET: 'SMASHED INTO WALL TURRET',
+            MISSILE_POD: 'SMASHED INTO MISSILE POD',
           };
           this.handleCrash(causeMap[ob.type] || 'CAVERN OBSTACLE', i);
           if (this.state !== STATES.PLAYING) return;
@@ -1193,6 +1508,198 @@ export class TerrapinSim {
 
       if (ob.y > PLAY_ROWS + 4) {
         this.obstacles.splice(i, 1);
+      }
+    }
+
+    // Update & check projectiles (Turret BOLTs & Heat-Seeking SEEKERs)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      if (!pr) continue;
+
+      if (pr.type === 'BOLT') {
+        pr.x += pr.vx * dt * timeScale;
+        pr.y += deltaRows;
+
+        if (pr.y > PLAY_ROWS + 3 || pr.x < 1 || pr.x > COLS - 1) {
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+
+        // Bolt hits cavern wall or fork pillar
+        const bRow = this.getRowAtY(pr.y);
+        if (bRow && !bRow.openSky) {
+          const hitWall = (bRow.left >= 0 && pr.x <= bRow.left + 0.5)
+            || (bRow.right < COLS && pr.x >= bRow.right - 0.5)
+            || (bRow.forkLeft > 0 && pr.x >= bRow.forkLeft - 0.4 && pr.x <= bRow.forkRight + 0.4);
+          if (hitWall) {
+            this.emit({ type: 'BOLT_IMPACT', x: pr.x, y: pr.y });
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+        }
+
+        if (!isAttract) {
+          const dx = Math.abs(t.x - pr.x);
+          const dy = Math.abs(t.y - pr.y);
+          if (dx < 1.7 && dy < 1.05) {
+            if (t.turboTimer > 0) {
+              this.awardPoints(100, pr.x, pr.y, 'turbo', 'SMASH +');
+              this.emit({ type: 'SMASH', x: pr.x, y: pr.y });
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+            const hadShield = t.shield;
+            this.handleCrash('HIT BY TURRET BOLT', -1);
+            if (this.state !== STATES.PLAYING) return;
+            if (hadShield || t.invulnTimer > 0) {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          } else if (!pr.nearMissed && dx < 3.1 && dy < 1.9 && t.nearMissCooldown <= 0) {
+            pr.nearMissed = true;
+            t.nearMissCooldown = 0.45;
+            this.nearMissCount++;
+            this.awardPoints(50, t.x, t.y - 2, 'hudBright', 'CLOSE SHAVE +');
+            this.emit({ type: 'NEAR_MISS', x: t.x, y: t.y });
+          }
+        }
+        continue;
+      }
+
+      if (pr.type === 'SEEKER') {
+        pr.fuel -= dt * timeScale;
+        if (pr.armTimer > 0) pr.armTimer = Math.max(0, pr.armTimer - dt * timeScale);
+        if (pr.fuel <= 0) {
+          this.emit({ type: 'MISSILE_FIZZLE', x: pr.x, y: pr.y });
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+
+        // Smooth capped-turn-rate homing toward the turtle
+        const desiredAng = Math.atan2((t.y - pr.y) / SEEKER_Y_SCALE, t.x - pr.x);
+        let angDiff = desiredAng - pr.ang;
+        while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+        while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+        const maxTurn = pr.turnRate * dt * timeScale;
+        pr.ang += Math.max(-maxTurn, Math.min(maxTurn, angDiff));
+
+        pr.x += Math.cos(pr.ang) * pr.speed * dt * timeScale;
+        pr.y += Math.sin(pr.ang) * pr.speed * SEEKER_Y_SCALE * dt * timeScale;
+
+        if (pr.y < -3 || pr.y > PLAY_ROWS + 3 || pr.x < 0.5 || pr.x > COLS - 0.5) {
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+
+        // Matador friendly-fire detonations once armed (out of launcher barrel)
+        if (pr.armTimer <= 0) {
+          // 1. Detonate against cavern walls or fork pillars
+          const sRow = this.getRowAtY(pr.y);
+          if (sRow && !sRow.openSky) {
+            const hitWall = (sRow.left >= 0 && pr.x <= sRow.left + 0.65)
+              || (sRow.right < COLS && pr.x >= sRow.right - 0.65)
+              || (sRow.forkLeft > 0 && pr.x >= sRow.forkLeft - 0.5 && pr.x <= sRow.forkRight + 0.5);
+            if (hitWall) {
+              this.comboTimer = Math.max(this.comboTimer, 3.2);
+              this.missilesBaited++;
+              this.awardPoints(150, pr.x, pr.y, 'warning', 'BAITED +');
+              this.emit({ type: 'MISSILE_BAIT', kind: 'WALL', x: pr.x, y: pr.y });
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          }
+
+          // 2. Detonate against obstacles (kills boulders/drones/spikes/turrets/pods; zapped by lasers!)
+          let consumed = false;
+          for (let j = this.obstacles.length - 1; j >= 0; j--) {
+            const ob = this.obstacles[j];
+            if (ob.type === 'LASER') {
+              if (isLaserActive(ob) && Math.abs(pr.y - ob.y) < 0.9 && pr.x > ob.left && pr.x < ob.right) {
+                this.comboTimer = Math.max(this.comboTimer, 3.2);
+                this.missilesBaited++;
+                this.awardPoints(200, pr.x, pr.y, 'gem', 'ZAPPED +');
+                this.emit({ type: 'MISSILE_BAIT', kind: 'LASER', x: pr.x, y: pr.y });
+                this.projectiles.splice(i, 1);
+                consumed = true;
+                break;
+              }
+            } else if (ob.type === 'SWEEP_LASER') {
+              const seg = getSweepLaserSegment(ob);
+              if (segmentEllipseDistSq(pr.x, pr.y, seg.ax, seg.ay, seg.bx, seg.by, 1.05, 0.8) < 1.0) {
+                this.comboTimer = Math.max(this.comboTimer, 3.2);
+                this.missilesBaited++;
+                this.awardPoints(200, pr.x, pr.y, 'gem', 'ZAPPED +');
+                this.emit({ type: 'MISSILE_BAIT', kind: 'LASER', x: pr.x, y: pr.y });
+                this.projectiles.splice(i, 1);
+                consumed = true;
+                break;
+              }
+            } else if (Math.abs(pr.x - ob.x) < ob.w * 0.5 + 0.9 && Math.abs(pr.y - ob.y) < ob.h * 0.5 + 0.8) {
+              this.combo++;
+              this.comboTimer = 3.2;
+              if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+              this.missilesBaited++;
+              this.missileKills++;
+              this.awardPoints(300, ob.x, ob.y, 'turbo', 'DETONATE +');
+              this.emit({ type: 'MISSILE_KILL', targetType: ob.type, x: ob.x, y: ob.y });
+              this.obstacles.splice(j, 1);
+              this.projectiles.splice(i, 1);
+              consumed = true;
+              break;
+            }
+          }
+          if (consumed) continue;
+
+          // 3. Mid-air clash with another Seeker Missile
+          let clashed = false;
+          for (let k = i - 1; k >= 0; k--) {
+            const other = this.projectiles[k];
+            if (other && other.type === 'SEEKER' && other.armTimer <= 0) {
+              if (Math.hypot(pr.x - other.x, (pr.y - other.y) / SEEKER_Y_SCALE) < 1.85) {
+                this.combo += 2;
+                this.comboTimer = 3.2;
+                if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+                this.missilesBaited += 2;
+                this.missileKills++;
+                this.awardPoints(400, pr.x, pr.y, 'relic', 'CLASH +');
+                this.emit({ type: 'MISSILE_KILL', targetType: 'SEEKER', x: pr.x, y: pr.y });
+                this.projectiles.splice(i, 1);
+                this.projectiles.splice(k, 1);
+                i--;
+                clashed = true;
+                break;
+              }
+            }
+          }
+          if (clashed) continue;
+        }
+
+        // 4. Seeker vs Turtle
+        if (!isAttract) {
+          const dx = Math.abs(t.x - pr.x);
+          const dy = Math.abs(t.y - pr.y);
+          if (dx < 1.65 && dy < 1.15) {
+            if (t.turboTimer > 0) {
+              this.awardPoints(150, pr.x, pr.y, 'turbo', 'SMASH +');
+              this.emit({ type: 'SMASH', x: pr.x, y: pr.y });
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+            const hadShield = t.shield;
+            this.handleCrash('STRUCK BY SEEKER MISSILE', -1);
+            if (this.state !== STATES.PLAYING) return;
+            if (hadShield || t.invulnTimer > 0) {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          } else if (!pr.nearMissed && dx < 3.3 && dy < 2.1 && t.nearMissCooldown <= 0) {
+            pr.nearMissed = true;
+            t.nearMissCooldown = 0.45;
+            this.nearMissCount++;
+            this.awardPoints(60, t.x, t.y - 2, 'hudBright', 'EVADED +');
+            this.emit({ type: 'NEAR_MISS', x: t.x, y: t.y });
+          }
+        }
       }
     }
 

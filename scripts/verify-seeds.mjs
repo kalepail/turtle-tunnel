@@ -59,8 +59,10 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
   bot.reset();
 
   const seenObs = new Set();
-  const obsCounts = { SPIKE: 0, ROCK: 0, DRONE: 0, LASER: 0 };
-  const loopPressure = Array.from({ length: 5 }, () => ({ samples: 0, lethal: 0 }));
+  const seenProj = new Set();
+  const obsCounts = { SPIKE: 0, ROCK: 0, DRONE: 0, LASER: 0, SWEEP_LASER: 0, TURRET: 0, MISSILE_POD: 0 };
+  const projCounts = { BOLT: 0, SEEKER: 0 };
+  const loopPressure = Array.from({ length: 4 }, () => ({ samples: 0, lethal: 0 })); // L1, L2, L3, FINALE
   let minClearance = 99;
   let tightMoments = 0;
   let pressureSamples = 0;
@@ -80,6 +82,15 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
           if (obsCounts[ob.type] !== undefined) obsCounts[ob.type]++;
         }
       }
+      if (sim.projectiles) {
+        for (let i = 0; i < sim.projectiles.length; i++) {
+          const pr = sim.projectiles[i];
+          if (!seenProj.has(pr)) {
+            seenProj.add(pr);
+            if (projCounts[pr.type] !== undefined) projCounts[pr.type]++;
+          }
+        }
+      }
 
       if (sim.tick % 15 === 0) {
         const c = measureCurrentClearance(sim);
@@ -89,7 +100,7 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
         const lethal = wouldStraightLineCrash(sim, 30);
         pressureSamples++;
         if (lethal) lethalSamples++;
-        const lp = loopPressure[Math.min(4, Math.max(0, sim.loopCount - 1))];
+        const lp = loopPressure[Math.min(3, Math.max(0, sim.loopCount - 1))];
         lp.samples++;
         if (lethal) lp.lethal++;
       }
@@ -109,12 +120,15 @@ function runAgent(seed, bot, { horizonMeters, ignorePowerups = true, collectTele
     realMinutes: Number((sim.tick / 60 / 60).toFixed(1)),
     zoneReached: sim.zoneIdx + 1,
     loopReached: sim.loopCount,
+    missilesBaited: sim.missilesBaited || 0,
+    missileKills: sim.missileKills || 0,
     crashCause: survived ? null : sim.crashCause,
     finalX: Number(sim.turtle.x.toFixed(4)),
     finalY: Number(sim.turtle.y.toFixed(4)),
     telemetry: collectTelemetry
       ? {
           obsCounts,
+          projCounts,
           obsPer100m: Number(((seenObs.size / Math.max(1, sim.distance)) * 100).toFixed(2)),
           minClearance: Number(minClearance.toFixed(2)),
           tightMoments,
@@ -198,6 +212,13 @@ function verifySeed(seed, opts) {
   if (strict.telemetry && strict.telemetry.lethalPressurePct < 15) {
     failures.push(`LOW_LETHAL_PRESSURE (${strict.telemetry.lethalPressurePct}%)`);
   }
+  if (strict.telemetry && opts.horizon >= SUMMIT_ALTITUDE) {
+    const oc = strict.telemetry.obsCounts;
+    const pc = strict.telemetry.projCounts;
+    if (oc.SWEEP_LASER < 5 || oc.TURRET < 10 || oc.MISSILE_POD < 5 || pc.SEEKER < 5) {
+      failures.push(`MISSING_NEW_CHALLENGES (SWEEP=${oc.SWEEP_LASER},TUR=${oc.TURRET},POD=${oc.MISSILE_POD},SKR=${pc.SEEKER})`);
+    }
+  }
 
   const elapsedMs = Math.round(performance.now() - t0);
   return {
@@ -246,9 +267,10 @@ function main() {
     'GREEDY'.padEnd(8) +
     'OBS/100m'.padEnd(10) +
     'PRESS'.padEnd(8) +
-    'L1->L5 PRESSURE'
+    'BAIT/K'.padEnd(8) +
+    'L1/L2/L3/FIN'
   );
-  console.log('-'.repeat(114));
+  console.log('-'.repeat(122));
 
   const results = [];
   let passed = 0;
@@ -262,6 +284,7 @@ function main() {
     const lCurve = tel ? tel.loopLethalPct.map(v => `${Math.round(v)}%`).join('/') : '-';
     const strictTag = r.strict.clearedSummit ? `SKY(${r.strict.realMinutes}m)` : `${r.strict.distance}m`;
     const pwrTag = r.withPowerups ? (r.withPowerups.clearedSummit ? 'SKY' : `${r.withPowerups.distance}m`) : '-';
+    const baitTag = `${r.strict.missilesBaited}/${r.strict.missileKills}`;
 
     console.log(
       r.seed.padEnd(14) +
@@ -273,6 +296,7 @@ function main() {
       `${r.greedy.distance}m`.padEnd(8) +
       `${tel ? tel.obsPer100m : '-'}`.padEnd(10) +
       `${tel ? tel.lethalPressurePct + '%' : '-'}`.padEnd(8) +
+      baitTag.padEnd(8) +
       `${lCurve} (${r.elapsedMs}ms)`
     );
 

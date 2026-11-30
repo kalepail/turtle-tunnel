@@ -915,7 +915,7 @@
         <span class="brand-title">TERRAPIN TUNNEL</span>
       </div>
       <div class="power-cluster">
-        <span id="seedLabel">SEED: TERRAPIN-05</span>
+        <span id="seedLabel">SEED: TERRAPIN-07</span>
         <span class="power-led" id="powerLed"></span>
       </div>
       <div class="mobile-quick-bar" id="mobileQuickBar">
@@ -941,7 +941,7 @@
     <div class="crt-controls" id="crtControls">
       <div class="hw-group">
         <button class="hw-btn" id="btnSeed" type="button" title="Cycle Verified Seed (N)">
-          <span class="dot"></span>SEED: 05
+          <span class="dot"></span>SEED: 07
         </button>
         <button class="hw-btn off" id="btnAuto" type="button" title="Watch Verified AI Solver Fly This Seed (B)">
           <span class="dot"></span>AI: OFF
@@ -979,7 +979,7 @@
       <span class="power-led"></span>
     </div>
     <div class="settings-grid">
-      <button class="sheet-btn" id="btnMobSeed" type="button"><span class="dot"></span>SEED: 05</button>
+      <button class="sheet-btn" id="btnMobSeed" type="button"><span class="dot"></span>SEED: 07</button>
       <button class="sheet-btn off" id="btnMobAuto" type="button"><span class="dot"></span>AI: OFF</button>
       <button class="sheet-btn" id="btnMobPhosphor" type="button"><span class="dot"></span>CRT: RGB</button>
       <button class="sheet-btn" id="btnMobSfx" type="button"><span class="dot"></span>SFX: ON</button>
@@ -1031,11 +1031,13 @@ import {
   TURTLE_MAX_Y,
   SKY_MIN_Y,
   SKY_MAX_Y,
+  FINALE_ZONE_IDX,
   SUMMIT_ALTITUDE,
   STATES,
   TerrapinSim,
   isLaserActive,
   isLaserWarning,
+  getSweepLaserSegment,
   normalizeSeedLabel,
 } from './game-core.js';
 import { SkilledSolver } from './solver.js';
@@ -1181,11 +1183,15 @@ import { SkilledSolver } from './solver.js';
       bgGlyph: '#12281c',
       white: '#effff6',
       zones: [
-        { name: 'MOSS GROTTO',     wall: '#2eb865', wallEdge: '#5eff9e', wallDeep: '#134728', accent: '#36d977' },
-        { name: 'CRYSTAL AQUIFER', wall: '#28a8d8', wallEdge: '#66f0ff', wallDeep: '#103e59', accent: '#4de4ff' },
-        { name: 'ANCIENT RUINS',   wall: '#c79a42', wallEdge: '#ffda78', wallDeep: '#4d3815', accent: '#f0be59' },
-        { name: 'MAGMA CHIMNEY',   wall: '#d94826', wallEdge: '#ff8247', wallDeep: '#591a0d', accent: '#ff5d38' },
-        { name: 'ASTRAL VOID',     wall: '#9452e8', wallEdge: '#cf9eff', wallDeep: '#331759', accent: '#b77bff' },
+        { name: 'MOSS GROTTO',     hint: 'CAVERN WARM-UP',                wall: '#2eb865', wallEdge: '#5eff9e', wallDeep: '#134728', accent: '#36d977' },
+        { name: 'CRYSTAL AQUIFER', hint: 'PATROL DRONES // CROSS-CURRENTS', wall: '#28a8d8', wallEdge: '#66f0ff', wallDeep: '#103e59', accent: '#4de4ff' },
+        { name: 'ANCIENT RUINS',   hint: 'LASER GATES // WALL TURRETS',   wall: '#c79a42', wallEdge: '#ffda78', wallDeep: '#4d3815', accent: '#f0be59' },
+        { name: 'SUNKEN CLOCKWORK',hint: 'SWEEPING LASERS // TURRETS',    wall: '#c97638', wallEdge: '#ffae66', wallDeep: '#4a2710', accent: '#ff9447' },
+        { name: 'MAGMA CHIMNEY',   hint: 'SEEKER MISSILES // BAIT INTO WALLS', wall: '#d94826', wallEdge: '#ff8247', wallDeep: '#591a0d', accent: '#ff5d38' },
+        { name: 'GLACIAL RIFT',    hint: 'CRYO-DRIFT // SLICK ICE FLIGHT', wall: '#6cb8e8', wallEdge: '#ccf2ff', wallDeep: '#1c4260', accent: '#99e3ff' },
+        { name: 'BIO ABYSS',       hint: 'DEEP SONAR // SEEKER PODS',     wall: '#1fa39c', wallEdge: '#5effe8', wallDeep: '#093438', accent: '#38e8d6' },
+        { name: 'ASTRAL VOID',     hint: 'GRAVITY RIFTS // FULL GAUNTLET', wall: '#9452e8', wallEdge: '#cf9eff', wallDeep: '#331759', accent: '#b77bff' },
+        { name: 'SOLAR CORONA',    hint: 'FINAL BREACH // 420m TO BIG SKY', wall: '#e8b84b', wallEdge: '#fff2a6', wallDeep: '#5c3c0e', accent: '#ffe169' },
       ],
     },
     {
@@ -1216,11 +1222,15 @@ import { SkilledSolver } from './solver.js';
       bgGlyph: '#0d3018',
       white: '#e8fff0',
       zones: [
-        { name: 'MOSS GROTTO',     wall: '#1f9948', wallEdge: '#3eff7e', wallDeep: '#0c3b1c', accent: '#39ff7a' },
-        { name: 'CRYSTAL AQUIFER', wall: '#24ad52', wallEdge: '#5eff96', wallDeep: '#0d421f', accent: '#4dff88' },
-        { name: 'ANCIENT RUINS',   wall: '#1c8c42', wallEdge: '#4aff88', wallDeep: '#0a3318', accent: '#39ff7a' },
-        { name: 'MAGMA CHIMNEY',   wall: '#28bf5c', wallEdge: '#78ffa6', wallDeep: '#0e4722', accent: '#5eff96' },
-        { name: 'ASTRAL VOID',     wall: '#23a64f', wallEdge: '#8cffb3', wallDeep: '#0b381b', accent: '#6eff9e' },
+        { name: 'MOSS GROTTO',     hint: 'CAVERN WARM-UP',                wall: '#1f9948', wallEdge: '#3eff7e', wallDeep: '#0c3b1c', accent: '#39ff7a' },
+        { name: 'CRYSTAL AQUIFER', hint: 'PATROL DRONES // CROSS-CURRENTS', wall: '#24ad52', wallEdge: '#5eff96', wallDeep: '#0d421f', accent: '#4dff88' },
+        { name: 'ANCIENT RUINS',   hint: 'LASER GATES // WALL TURRETS',   wall: '#1c8c42', wallEdge: '#4aff88', wallDeep: '#0a3318', accent: '#39ff7a' },
+        { name: 'SUNKEN CLOCKWORK',hint: 'SWEEPING LASERS // TURRETS',    wall: '#219e4b', wallEdge: '#66ff9e', wallDeep: '#0c3d1d', accent: '#4dff88' },
+        { name: 'MAGMA CHIMNEY',   hint: 'SEEKER MISSILES // BAIT INTO WALLS', wall: '#28bf5c', wallEdge: '#78ffa6', wallDeep: '#0e4722', accent: '#5eff96' },
+        { name: 'GLACIAL RIFT',    hint: 'CRYO-DRIFT // SLICK ICE FLIGHT', wall: '#32c766', wallEdge: '#a8ffc7', wallDeep: '#104f26', accent: '#78ffa6' },
+        { name: 'BIO ABYSS',       hint: 'DEEP SONAR // SEEKER PODS',     wall: '#19873f', wallEdge: '#6effa0', wallDeep: '#072913', accent: '#4dff88' },
+        { name: 'ASTRAL VOID',     hint: 'GRAVITY RIFTS // FULL GAUNTLET', wall: '#23a64f', wallEdge: '#8cffb3', wallDeep: '#0b381b', accent: '#6eff9e' },
+        { name: 'SOLAR CORONA',    hint: 'FINAL BREACH // 420m TO BIG SKY', wall: '#42db76', wallEdge: '#e0ffeb', wallDeep: '#14592a', accent: '#b4ffcb' },
       ],
     },
     {
@@ -1251,11 +1261,15 @@ import { SkilledSolver } from './solver.js';
       bgGlyph: '#2e1a05',
       white: '#fff5db',
       zones: [
-        { name: 'MOSS GROTTO',     wall: '#a86214', wallEdge: '#ffb338', wallDeep: '#3d2205', accent: '#ffb338' },
-        { name: 'CRYSTAL AQUIFER', wall: '#bf7219', wallEdge: '#ffc457', wallDeep: '#472806', accent: '#ffc24d' },
-        { name: 'ANCIENT RUINS',   wall: '#995711', wallEdge: '#ffaa2b', wallDeep: '#381e04', accent: '#ffb338' },
-        { name: 'MAGMA CHIMNEY',   wall: '#cc6e14', wallEdge: '#ffd275', wallDeep: '#4d2605', accent: '#ffbc42' },
-        { name: 'ASTRAL VOID',     wall: '#b56a16', wallEdge: '#ffdc91', wallDeep: '#402204', accent: '#ffcb63' },
+        { name: 'MOSS GROTTO',     hint: 'CAVERN WARM-UP',                wall: '#a86214', wallEdge: '#ffb338', wallDeep: '#3d2205', accent: '#ffb338' },
+        { name: 'CRYSTAL AQUIFER', hint: 'PATROL DRONES // CROSS-CURRENTS', wall: '#bf7219', wallEdge: '#ffc457', wallDeep: '#472806', accent: '#ffc24d' },
+        { name: 'ANCIENT RUINS',   hint: 'LASER GATES // WALL TURRETS',   wall: '#995711', wallEdge: '#ffaa2b', wallDeep: '#381e04', accent: '#ffb338' },
+        { name: 'SUNKEN CLOCKWORK',hint: 'SWEEPING LASERS // TURRETS',    wall: '#b36614', wallEdge: '#ffc761', wallDeep: '#422305', accent: '#ffba42' },
+        { name: 'MAGMA CHIMNEY',   hint: 'SEEKER MISSILES // BAIT INTO WALLS', wall: '#cc6e14', wallEdge: '#ffd275', wallDeep: '#4d2605', accent: '#ffbc42' },
+        { name: 'GLACIAL RIFT',    hint: 'CRYO-DRIFT // SLICK ICE FLIGHT', wall: '#d68a29', wallEdge: '#ffe8ad', wallDeep: '#523209', accent: '#ffd980' },
+        { name: 'BIO ABYSS',       hint: 'DEEP SONAR // SEEKER PODS',     wall: '#8f4f0e', wallEdge: '#ffc252', wallDeep: '#2e1703', accent: '#ffb338' },
+        { name: 'ASTRAL VOID',     hint: 'GRAVITY RIFTS // FULL GAUNTLET', wall: '#b56a16', wallEdge: '#ffdc91', wallDeep: '#402204', accent: '#ffcb63' },
+        { name: 'SOLAR CORONA',    hint: 'FINAL BREACH // 420m TO BIG SKY', wall: '#e6a032', wallEdge: '#fff4cc', wallDeep: '#5e3808', accent: '#ffe6a3' },
       ],
     },
   ];
@@ -1625,6 +1639,30 @@ import { SkilledSolver } from './solver.js';
       nearMiss: () => {
         tone(880, 0.05, 'triangle', 0.045, 1320);
       },
+      turretFire: () => {
+        tone(760, 0.085, 'square', 0.05, 220);
+      },
+      missileLock: () => {
+        tone(960, 0.05, 'square', 0.048, 1180, 0.00);
+        tone(1180, 0.06, 'square', 0.052, 1440, 0.07);
+      },
+      missileLaunch: () => {
+        noise(0.15, 0.085, 1800);
+        tone(250, 0.14, 'sawtooth', 0.055, 520);
+      },
+      missileBait: () => {
+        noise(0.15, 0.095, 1500);
+        tone(310, 0.12, 'triangle', 0.06, 95);
+        tone(740, 0.08, 'square', 0.045, 980, 0.05);
+      },
+      missileKill: () => {
+        noise(0.24, 0.135, 2200);
+        tone(210, 0.17, 'sawtooth', 0.075, 55);
+        [587, 880, 1175].forEach((f, i) => tone(f, 0.09, 'square', 0.055, null, 0.04 + i * 0.04));
+      },
+      missileFizzle: () => {
+        tone(260, 0.11, 'triangle', 0.035, 105);
+      },
       smash: () => {
         noise(0.14, 0.11, 1600);
         tone(180, 0.11, 'sawtooth', 0.07, 65);
@@ -1666,8 +1704,8 @@ import { SkilledSolver } from './solver.js';
   // =========================================================================
   const urlParams = new URLSearchParams(window.location.search);
   let verifiedSeeds = [
-    'TERRAPIN-05', 'TERRAPIN-06', 'TERRAPIN-07',
-    'TERRAPIN-09', 'TERRAPIN-11', 'TERRAPIN-16',
+    'TERRAPIN-07', 'TERRAPIN-08', 'TERRAPIN-09',
+    'TERRAPIN-11', 'TERRAPIN-19', 'TERRAPIN-22',
   ];
   let seedIdx = 0;
   let activeSeed = urlParams.get('seed')
@@ -1675,6 +1713,10 @@ import { SkilledSolver } from './solver.js';
     : verifiedSeeds[0];
   let autoPlayEnabled = urlParams.get('autoplay') === '1' || urlParams.get('autoplay') === 'true';
   let previewSummitMode = urlParams.get('preview') === 'summit' || urlParams.get('sky') === '1';
+  const startParamRaw = urlParams.get('start');
+  const startDistanceParam = startParamRaw !== null && Number.isFinite(Number(startParamRaw))
+    ? Math.max(0, Math.min(SUMMIT_ALTITUDE - 20, Number(startParamRaw)))
+    : null;
 
   const solver = new SkilledSolver({ decisionStride: 2, safetyPad: 0.22 });
 
@@ -1784,7 +1826,7 @@ import { SkilledSolver } from './solver.js';
   // =========================================================================
   const sim = new TerrapinSim({
     seed: activeSeed,
-    initialState: (autoPlayEnabled || previewSummitMode) ? STATES.PLAYING : STATES.ATTRACT,
+    initialState: (autoPlayEnabled || previewSummitMode || startDistanceParam !== null) ? STATES.PLAYING : STATES.ATTRACT,
     emitEvents: true,
     ignorePowerups: false,
   });
@@ -1999,12 +2041,45 @@ import { SkilledSolver } from './solver.js';
       } else if (ev.type === 'NEAR_MISS') {
         AudioEngine.nearMiss();
         haptic(6);
+      } else if (ev.type === 'TURRET_FIRE') {
+        AudioEngine.turretFire();
+        spawnParticles(ev.x, ev.y, 4, p.warning, ['*', '+', '.'], 8);
+      } else if (ev.type === 'BOLT_IMPACT') {
+        spawnParticles(ev.x, ev.y, 4, p.warning, ['*', '.'], 7);
+      } else if (ev.type === 'MISSILE_LOCK') {
+        AudioEngine.missileLock();
+        haptic(10);
+      } else if (ev.type === 'MISSILE_LAUNCH') {
+        AudioEngine.missileLaunch();
+        spawnParticles(ev.x, ev.y, 8, p.exhaust, ['*', ':', '.'], 9);
+      } else if (ev.type === 'MISSILE_BAIT') {
+        AudioEngine.missileBait();
+        haptic(14);
+        triggerShake(3.2, 0.16);
+        const burstCol = ev.kind === 'LASER' ? p.gem : p.warning;
+        spawnParticles(ev.x, ev.y, 18, burstCol, ['#', '*', '+', 'X', '.'], 14);
+      } else if (ev.type === 'MISSILE_KILL') {
+        AudioEngine.missileKill();
+        haptic([16, 18, 24]);
+        triggerShake(5.5, 0.24);
+        triggerFlash(p.turbo, 0.14);
+        spawnParticles(ev.x, ev.y, 26, p.turbo, ['#', '%', '*', 'X', '+'], 18);
+        spawnParticles(ev.x, ev.y, 12, p.star, ['*', '+', '.'], 14);
+      } else if (ev.type === 'MISSILE_FIZZLE') {
+        AudioEngine.missileFizzle();
+        spawnParticles(ev.x, ev.y, 6, p.hudDim, ['.', ':', '-'], 5);
       } else if (ev.type === 'ZONE_UP') {
-        const zName = p.zones[ev.zoneIdx].name;
-        const tag = ev.loopCount > 1 ? `LOOP ${ev.loopCount} // ` : '';
-        showBanner(`${tag}ZONE ${ev.zoneIdx + 1}: ${zName}`, 'SPEED INCREASED');
+        const zObj = p.zones[ev.zoneIdx] || p.zones[0];
+        if (ev.isFinale || ev.zoneIdx === FINALE_ZONE_IDX) {
+          showBanner(`FINAL BREACH: ${zObj.name}`, zObj.hint || '420m TO BIG SKY');
+          triggerFlash(p.star, 0.22);
+        } else {
+          const tag = ev.loopCount > 1 ? `LOOP ${ev.loopCount} // ` : '';
+          const sub = ev.loopCount === 1 && zObj.hint ? zObj.hint : 'SPEED INCREASED';
+          showBanner(`${tag}ZONE ${ev.zoneIdx + 1}: ${zObj.name}`, sub);
+          triggerFlash(zObj.wallEdge, 0.16);
+        }
         AudioEngine.zoneUp();
-        triggerFlash(p.zones[ev.zoneIdx].wallEdge, 0.16);
       } else if (ev.type === 'SUMMIT_APPROACH') {
         showBanner('APPROACHING SURFACE', '300m TO OPEN SKY');
         AudioEngine.zoneUp();
@@ -2034,8 +2109,8 @@ import { SkilledSolver } from './solver.js';
         gameOverEnteredAt = performance.now();
         syncWakeLock(false);
         syncPauseChrome();
-        // Never submit AI spectate runs to the human leaderboard
-        if (!autoPlayEnabled) {
+        // Never submit AI spectate or preview-jump runs to the human leaderboard
+        if (!autoPlayEnabled && !runUsedPreview) {
           const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
           if (ev.score > minTop && ev.score > 0) {
             pendingHighScore = true;
@@ -2339,6 +2414,23 @@ import { SkilledSolver } from './solver.js';
           life: isTurbo ? 0.34 : 0.24,
           maxLife: 0.35,
         });
+        // Seeker missile smoke & ember trail
+        if (sim.projectiles && sim.projectiles.length > 0) {
+          for (let i = 0; i < sim.projectiles.length; i++) {
+            const pr = sim.projectiles[i];
+            if (pr.type !== 'SEEKER') continue;
+            particles.push({
+              x: pr.x - Math.cos(pr.ang) * 0.9,
+              y: pr.y - Math.sin(pr.ang) * 0.65,
+              vx: -Math.cos(pr.ang) * 2.5 + (Math.random() * 1.4 - 0.7),
+              vy: -Math.sin(pr.ang) * 1.8 + 2.0,
+              ch: Math.random() < 0.45 ? ':' : '.',
+              color: Math.random() < 0.4 ? p.warning : p.hazard,
+              life: 0.28,
+              maxLife: 0.32,
+            });
+          }
+        }
       }
     }
   }
@@ -2408,18 +2500,33 @@ import { SkilledSolver } from './solver.js';
 
   function wallChar(seed, depthFromEdge, zone) {
     if (depthFromEdge === 0) {
+      if (zone === 2) return seed % 2 === 0 ? '[' : ']';
+      if (zone === 3) return ['+', '=', '|', 'O'][seed & 3];
+      if (zone === 5) return ['/', '\\', '^', '*'][seed & 3];
+      if (zone === 6) return ['~', ':', ';', '#'][seed & 3];
+      if (zone === 8) return ['*', '%', '#', '='][seed & 3];
       const edges = ['#', '%', ']', '[', '|', 'H', '#'];
-      return zone === 2 ? (seed % 2 === 0 ? '[' : ']') : edges[seed % edges.length];
+      return edges[seed % edges.length];
     }
     if (depthFromEdge === 1) {
+      if (zone === 1 || zone === 5) return seed % 3 === 0 ? '/' : '#';
+      if (zone === 3) return seed % 3 === 0 ? '+' : '=';
+      if (zone === 6) return seed % 3 === 0 ? ':' : '%';
       const mids = ['#', '%', '@', '=', '#'];
-      return zone === 1 ? (seed % 3 === 0 ? '/' : '#') : mids[seed % mids.length];
+      return mids[seed % mids.length];
     }
     if (depthFromEdge === 2) {
       const outer = ['%', '#', ':', '+', '#'];
       return outer[seed % outer.length];
     }
     return (seed & 7) === 0 ? ':' : ((seed & 3) === 0 ? '%' : '#');
+  }
+
+  function seekerGlyph(ang) {
+    // Quantize direction into 8 crisp ASCII arrowheads
+    const a = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const oct = Math.round(a / (Math.PI / 4)) & 7;
+    return ['>', '\\', 'v', '/', '<', '\\', '^', '/'][oct];
   }
 
   function render() {
@@ -2517,6 +2624,59 @@ import { SkilledSolver } from './solver.js';
       ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
     }
 
+    // 1b. Non-lethal environmental currents (Cross-Currents, Thermal Updrafts, Gravity & Solar Winds)
+    if (sim.currents && sim.currents.length > 0 && sim.state !== STATES.FREE_SKY) {
+      for (const cur of sim.currents) {
+        const yTop = cur.y - cur.h * 0.5;
+        const yBot = cur.y + cur.h * 0.5;
+        if (yBot < -1 || yTop > PLAY_ROWS + 1) continue;
+        const isVert = Math.abs(cur.fy) > Math.abs(cur.fx);
+        const glyph = isVert ? '^' : (cur.fx > 0 ? '>' : '<');
+        const col = cur.kind === 'WATER'
+          ? p.zones[1].accent
+          : (cur.kind === 'THERMAL'
+            ? p.exhaust
+            : (cur.kind === 'GRAVITY' ? p.zones[7].accent : p.star));
+        applyTextStyle(col, 0);
+        ctx.globalAlpha = 0.34;
+        const drift = (cur.phase * (cur.fx >= 0 ? 1.6 : -1.6)) % 4;
+        for (let rOff = -2; rOff <= 2; rOff += 2) {
+          const rowY = cur.y + rOff;
+          if (rowY < 0 || rowY >= PLAY_ROWS) continue;
+          const tRow = sim.getRowAtY(rowY);
+          const minC = tRow && tRow.left >= 0 ? tRow.left + 2 : 3;
+          const maxC = tRow && tRow.right < COLS ? tRow.right - 2 : COLS - 3;
+          const py = (PLAY_TOP + rowY) * cellH + halfH;
+          for (let c = minC + ((drift + (rOff & 2) + 8) % 4); c <= maxC; c += 4) {
+            ctx.fillText(glyph, c * cellW + halfW, py);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // 1c. Bioluminescent Abyss (Zone 7, idx 6) expanding ASCII sonar ring
+    if (sim.zoneIdx === 6 && sim.state === STATES.PLAYING) {
+      const sonarPhase = (sim.globalTime % 2.1) / 2.1;
+      const sonarR = 2.5 + sonarPhase * 22;
+      const sonarAlpha = (1 - sonarPhase) * 0.36;
+      if (sonarAlpha > 0.02) {
+        const sonarCol = p.zones[6].wallEdge;
+        applyTextStyle(sonarCol, 4);
+        ctx.globalAlpha = sonarAlpha;
+        const steps = 28;
+        for (let k = 0; k < steps; k++) {
+          const a = (k / steps) * Math.PI * 2;
+          const sx = t.x + Math.cos(a) * sonarR;
+          const sy = t.y + Math.sin(a) * sonarR * 0.62;
+          if (sx < 1 || sx >= COLS - 1 || sy < 0 || sy >= PLAY_ROWS) continue;
+          const ch = Math.abs(Math.cos(a)) > 0.7 ? (Math.cos(a) > 0 ? ')' : '(') : '.';
+          ctx.fillText(ch, sx * cellW + halfW, (PLAY_TOP + sy) * cellH + halfH);
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
     // 2. Tunnel walls & fork pillars (batched by color/glow tier to minimize Canvas2D state churn)
     for (let i = 0; i < sim.tunnelRows.length; i++) {
       const row = sim.tunnelRows[i];
@@ -2529,6 +2689,8 @@ import { SkilledSolver } from './solver.js';
       const s = row.seed;
 
       // Pass A: deep wall body + subtle interior edge dots (zero shadowBlur)
+      // In Bio Abyss (zone 6), dim outer stone softly to accentuate the bioluminescent rim & sonar pulse
+      if (row.zone === 6) ctx.globalAlpha = 0.45;
       applyTextStyle(zPal.wallDeep, 0);
       for (let c = 0; c <= row.left - 3; c++) {
         ctx.fillText(wallChar(s + c * 31, row.left - c, row.zone), c * cellW + halfW, py);
@@ -2542,6 +2704,7 @@ import { SkilledSolver } from './solver.js';
       if ((s & 5) === 0 && row.right < COLS && row.right - 1 > row.left) {
         ctx.fillText('.', (row.right - 1) * cellW + halfW, py);
       }
+      if (row.zone === 6) ctx.globalAlpha = 1;
 
       // Pass B: mid wall band & fork pillar interiors (zero shadowBlur)
       applyTextStyle(zPal.wall, 0);
@@ -2606,7 +2769,7 @@ import { SkilledSolver } from './solver.js';
     // 4. Obstacles
     for (const ob of sim.obstacles) {
       const sy = PLAY_TOP + ob.y;
-      if (sy < PLAY_TOP - 2 || sy > PLAY_BOT + 2) continue;
+      if (sy < PLAY_TOP - 6 || sy > PLAY_BOT + 6) continue;
 
       if (ob.type === 'SPIKE') {
         const bodyLen = Math.max(2, Math.round(ob.w) - 1);
@@ -2619,6 +2782,42 @@ import { SkilledSolver } from './solver.js';
       } else if (ob.type === 'DRONE') {
         const core = Math.floor(sim.globalTime * 10) % 2 === 0 ? 'O' : 'X';
         drawStrFloat(`<-${core}->`, ob.x, sy, p.hazardHot, 12, true);
+      } else if (ob.type === 'TURRET') {
+        const charging = ob.shotsLeft > 0 && ob.y >= 0.4 && (ob.charge / ob.fireInterval) >= 0.4;
+        const flash = charging && Math.floor(sim.globalTime * 18) % 2 === 0;
+        const core = ob.shotsLeft <= 0 ? 'x' : (flash ? '!' : 'o');
+        const txt = ob.side < 0 ? `[=${core}>` : `<${core}=]`;
+        drawStrFloat(txt, ob.x, sy, flash ? p.warning : (ob.shotsLeft <= 0 ? p.hudDim : p.hazard), flash ? 14 : 9, true);
+      } else if (ob.type === 'MISSILE_POD') {
+        const locking = ob.armed && !ob.launched;
+        const flash = locking && Math.floor(sim.globalTime * 22) % 2 === 0;
+        let txt;
+        if (ob.launched) txt = '[--]';
+        else txt = ob.side < 0 ? (flash ? '[!M>' : '[=M>') : (flash ? '<M!]' : '<M=]');
+        const col = ob.launched ? p.hudDim : (flash ? p.warning : p.hazardHot);
+        drawStrFloat(txt, ob.x, sy, col, flash ? 15 : 10, true);
+      } else if (ob.type === 'SWEEP_LASER') {
+        const seg = getSweepLaserSegment(ob);
+        const steps = Math.max(4, Math.ceil(ob.len));
+        const dxStep = (seg.bx - seg.ax) / steps;
+        const dyStep = (seg.by - seg.ay) / steps;
+        const slope = dyStep / (Math.abs(dxStep) > 1e-3 ? dxStep : 1e-3);
+        const flicker = Math.floor(sim.globalTime * 22) % 2 === 0;
+        let beamCh = flicker ? '=' : '-';
+        if (slope > 0.22) beamCh = '\\';
+        else if (slope < -0.22) beamCh = '/';
+        // Draw emitter hub
+        drawStrFloat('[+]', seg.ax, PLAY_TOP + seg.ay, p.warning, 10, true);
+        // Draw rotating ASCII beam glyphs
+        applyTextStyle(p.hazard, 14);
+        for (let k = 1; k < steps; k++) {
+          const gx = seg.ax + dxStep * k;
+          const gy = PLAY_TOP + seg.ay + dyStep * k;
+          if (gy < PLAY_TOP - 1 || gy > PLAY_BOT + 1) continue;
+          ctx.fillText(beamCh, gx * cellW + halfW, gy * cellH + halfH);
+        }
+        // Bright beam tip spark
+        drawStrFloat(flicker ? '*' : '+', seg.bx, PLAY_TOP + seg.by, p.hazardHot, 15, true);
       } else if (ob.type === 'LASER') {
         drawStrFloat('[=', ob.left + 0.5, sy, p.warning, 8, false);
         drawStrFloat('=]', ob.right - 1.5, sy, p.warning, 8, false);
@@ -2632,6 +2831,27 @@ import { SkilledSolver } from './solver.js';
             drawStrFloat(warn, ob.left + 2.5, sy, p.warning, 6, false);
             drawStrFloat('!', (ob.left + ob.right) / 2, sy, p.warning, 10, true);
           }
+        }
+      }
+    }
+
+    // 4b. Active Projectiles (Turret Bolts & Heat-Seeking Missiles)
+    if (sim.projectiles && sim.projectiles.length > 0) {
+      for (const pr of sim.projectiles) {
+        const py = PLAY_TOP + pr.y;
+        if (py < PLAY_TOP - 2 || py > PLAY_BOT + 2) continue;
+        if (pr.type === 'BOLT') {
+          const txt = pr.vx >= 0 ? '==>' : '<==';
+          drawStrFloat(txt, pr.x, py, p.warning, 13, true);
+        } else if (pr.type === 'SEEKER') {
+          const nose = seekerGlyph(pr.ang);
+          const blink = Math.floor(sim.globalTime * 20) % 2 === 0;
+          const col = blink ? p.hazardHot : p.warning;
+          // Draw glowing directional missile nose + flickering exhaust core
+          drawStrFloat(nose, pr.x, py, col, 16, true);
+          const tailX = pr.x - Math.cos(pr.ang) * 1.1;
+          const tailY = py - Math.sin(pr.ang) * 0.72;
+          drawStrFloat(blink ? '*' : 'o', tailX, tailY, p.hazard, 12, true);
         }
       }
     }
@@ -2882,7 +3102,11 @@ import { SkilledSolver } from './solver.js';
         : (sim.skyTime < 42 ? 'STRATOSPHERE // FADING INTO SPACE' : 'DEEP SPACE // FREE FLIGHT');
       drawStr(phaseLabel, 1, 1.25, p.hudBright, 6);
     } else {
-      drawStr(`L${sim.loopCount} Z${sim.zoneIdx + 1}:${zName}`, 1, 1.25, p.zones[sim.zoneIdx].wallEdge, 6);
+      const zPal = p.zones[sim.zoneIdx] || p.zones[0];
+      const zTag = sim.zoneIdx === FINALE_ZONE_IDX
+        ? `BREACH:${zPal.name}`
+        : `L${sim.loopCount} Z${sim.zoneIdx + 1}:${zPal.name}`;
+      drawStr(zTag, 1, 1.25, zPal.wallEdge, 6);
       if (sim.combo > 0) {
         const barFill = Math.ceil((sim.comboTimer / 3.2) * 8);
         const bar = '#'.repeat(barFill) + '.'.repeat(8 - barFill);
@@ -2932,10 +3156,17 @@ import { SkilledSolver } from './solver.js';
     drawChip('[C]', t.chronoTimer > 0, t.chronoTimer, 7.0, p.chrono);
     drawChip('[2]', t.doubleTimer > 0, t.doubleTimer, 10.0, p.double);
 
-    const stateTag = autoPlayEnabled && sim.state === STATES.PLAYING
-      ? 'AI VERIFY'
-      : (sim.state === STATES.ATTRACT ? 'DEMO MODE' : (sim.state === STATES.PAUSED ? 'PAUSED' : 'V2 SEEDED'));
-    drawStr(stateTag, COLS - stateTag.length - 1, botRow, autoPlayEnabled ? p.star : p.hudDim, autoPlayEnabled ? 8 : 0);
+    const hasSeeker = sim.projectiles && sim.projectiles.some(pr => pr.type === 'SEEKER');
+    if (hasSeeker && sim.state === STATES.PLAYING) {
+      const lockBlink = Math.floor(sim.globalTime * 10) % 2 === 0;
+      const alertTxt = '! SEEKER !';
+      drawStr(alertTxt, COLS - alertTxt.length - 1, botRow, lockBlink ? p.hazardHot : p.warning, lockBlink ? 12 : 6);
+    } else {
+      const stateTag = autoPlayEnabled && sim.state === STATES.PLAYING
+        ? 'AI VERIFY'
+        : (sim.state === STATES.ATTRACT ? 'DEMO MODE' : (sim.state === STATES.PAUSED ? 'PAUSED' : 'V2 SEEDED'));
+      drawStr(stateTag, COLS - stateTag.length - 1, botRow, autoPlayEnabled ? p.star : p.hudDim, autoPlayEnabled ? 8 : 0);
+    }
   }
 
   function renderAttractOverlay(p) {
@@ -3042,7 +3273,7 @@ import { SkilledSolver } from './solver.js';
       ['ALTITUDE   ', `${Math.floor(sim.distance)}m`, p.star],
       ['SEED       ', activeSeed, p.hud],
       ['GEMS / MAX COMBO', `${sim.gemsCollected} / x${sim.maxCombo}`, p.gem],
-      ['CLOSE SHAVES', String(sim.nearMissCount), p.shield],
+      ['SHAVES / BAITED', `${sim.nearMissCount} / ${sim.missilesBaited}`, p.shield],
     ];
 
     rows.forEach(([k, v, col], idx) => {
@@ -3518,6 +3749,10 @@ import { SkilledSolver } from './solver.js';
       shield: sim.turtle.shield,
       collectibles: sim.collectibles.length,
       obstacles: sim.obstacles.length,
+      projectiles: sim.projectiles.length,
+      currents: sim.currents.length,
+      missilesBaited: sim.missilesBaited,
+      missileKills: sim.missileKills,
       pointerActive,
       activePointerCount: activePointers.size,
       pointerGain,
@@ -3561,6 +3796,14 @@ import { SkilledSolver } from './solver.js';
     runUsedPreview = true;
     sim.jumpNearSummit();
     showBanner('FINAL ASCENT', 'BREAK THROUGH TO THE SKY');
+  } else if (startDistanceParam !== null) {
+    runUsedPreview = true;
+    sim.jumpNearSummit(startDistanceParam);
+    const zObj = pal().zones[sim.zoneIdx] || pal().zones[0];
+    showBanner(
+      sim.zoneIdx === FINALE_ZONE_IDX ? `FINAL BREACH: ${zObj.name}` : `ZONE ${sim.zoneIdx + 1}: ${zObj.name}`,
+      zObj.hint || `SEED ${activeSeed}`
+    );
   } else if (autoPlayEnabled) {
     showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
   }

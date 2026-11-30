@@ -15,8 +15,11 @@ import {
   TURTLE_MAX_X,
   TURTLE_MIN_Y,
   TURTLE_MAX_Y,
+  SEEKER_Y_SCALE,
   STATES,
   isLaserActiveAt,
+  getSweepLaserSegment,
+  segmentEllipseDistSq,
   getOpenSpans,
   getNavigableIntervals,
 } from './game-core.js';
@@ -46,9 +49,11 @@ function predictDroneX(ob, elapsed) {
   return ob.minX + pos;
 }
 
+const MAX_HORIZON_TICKS = 84;
+
 /**
- * Capture a lightweight snapshot of the scrolling tunnel + active obstacles
- * for ultra-fast forward trajectory rollouts.
+ * Capture a lightweight snapshot of the scrolling tunnel + active obstacles,
+ * projectiles, and environmental currents for ultra-fast forward trajectory rollouts.
  */
 function captureWorldSnapshot(sim) {
   const rows = sim.tunnelRows;
@@ -64,6 +69,9 @@ function captureWorldSnapshot(sim) {
     fLeftArr[i] = r.forkLeft;
     fRightArr[i] = r.forkRight;
   }
+
+  const timeScale = sim.turtle.chronoTimer > 0 ? 0.56 : 1.0;
+  const spd = sim.getCurrentScrollSpeed(false);
 
   const obs = [];
   for (let i = 0; i < sim.obstacles.length; i++) {
@@ -82,13 +90,103 @@ function captureWorldSnapshot(sim) {
       right: ob.right || 0,
       phase: ob.phase || 0,
       period: ob.period || 2.5,
+      baseAngle: ob.baseAngle || 0,
+      amp: ob.amp || 0,
+      omega: ob.omega || 0,
+      len: ob.len || 0,
+      side: ob.side || 0,
       hx: ob.w * 0.5 + 1.15,
       hy: ob.h * 0.5 + 0.8,
     });
   }
 
+  const bolts = [];
+  const seekers = [];
+  // Predict imminent bolts from charging TURRETs (human-equivalent reading of the [=!> flash)
+  const boltSpeedMag = 14.5 + Math.min(4.5, (sim.distance / 10500) * 4.5);
+  for (let i = 0; i < sim.obstacles.length; i++) {
+    const ob = sim.obstacles[i];
+    if (ob.type === 'TURRET' && ob.shotsLeft > 0 && ob.y >= -0.5 && ob.y <= 15.5) {
+      const waitEntry = ob.y < 0.4 ? (0.4 - ob.y) / Math.max(1, spd) : 0;
+      const tFire = waitEntry + Math.max(0, (ob.fireInterval - ob.charge) / timeScale);
+      const fireY = ob.y + tFire * spd;
+      if (tFire <= 0.65 && fireY <= 15.5 && (sim.turtle.y - fireY) >= 3.2) {
+        const dir = ob.side < 0 ? 1 : -1;
+        bolts.push({
+          x: ob.x + dir * 1.6,
+          y: ob.y,
+          vx: dir * boltSpeedMag,
+          spawnAt: tFire,
+        });
+      }
+    }
+  }
+  if (sim.projectiles && sim.projectiles.length > 0) {
+    const tx0 = sim.turtle.x;
+    const ty0 = sim.turtle.y;
+    for (let i = 0; i < sim.projectiles.length; i++) {
+      const pr = sim.projectiles[i];
+      if (pr.type === 'BOLT') {
+        bolts.push({ x: pr.x, y: pr.y, vx: pr.vx, spawnAt: 0 });
+      } else if (pr.type === 'SEEKER') {
+        // Precompute capped-turn-rate seeker path over horizon ticks for O(1) rollout checks
+        const px = new Float32Array(MAX_HORIZON_TICKS + 1);
+        const py = new Float32Array(MAX_HORIZON_TICKS + 1);
+        const alive = new Uint8Array(MAX_HORIZON_TICKS + 1);
+        let sx = pr.x;
+        let sy = pr.y;
+        let ang = pr.ang;
+        let fuel = pr.fuel;
+        let arm = pr.armTimer;
+        px[0] = sx;
+        py[0] = sy;
+        alive[0] = 1;
+        for (let k = 1; k <= MAX_HORIZON_TICKS; k++) {
+          fuel -= FIXED_DT * timeScale;
+          if (arm > 0) arm -= FIXED_DT * timeScale;
+          if (fuel <= 0) break;
+          const desired = Math.atan2((ty0 - sy) / SEEKER_Y_SCALE, tx0 - sx);
+          let diff = desired - ang;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const maxTurn = pr.turnRate * FIXED_DT * timeScale;
+          ang += Math.max(-maxTurn, Math.min(maxTurn, diff));
+          sx += Math.cos(ang) * pr.speed * FIXED_DT * timeScale;
+          sy += Math.sin(ang) * pr.speed * SEEKER_Y_SCALE * FIXED_DT * timeScale;
+          if (sy < -3 || sy > PLAY_ROWS + 3 || sx < 0.5 || sx > COLS - 0.5) break;
+          // Stop tracking if missile would detonate on a cavern wall
+          if (arm <= 0) {
+            const scrolled = spd * k * FIXED_DT;
+            const rIdx = Math.floor(sy - (-2 + sim.scrollRowAccum + scrolled));
+            if (rIdx >= 0 && rIdx < nRows) {
+              const l = leftArr[rIdx];
+              const r = rightArr[rIdx];
+              const fl = fLeftArr[rIdx];
+              const fr = fRightArr[rIdx];
+              if ((l >= 0 && sx <= l + 0.65) || (r < COLS && sx >= r - 0.65) || (fl > 0 && sx >= fl - 0.5 && sx <= fr + 0.5)) {
+                break;
+              }
+            }
+          }
+          px[k] = sx;
+          py[k] = sy;
+          alive[k] = 1;
+        }
+        seekers.push({ x: pr.x, y: pr.y, ang: pr.ang, speed: pr.speed, px, py, alive });
+      }
+    }
+  }
+
+  const currents = [];
+  if (sim.currents && sim.currents.length > 0) {
+    for (let i = 0; i < sim.currents.length; i++) {
+      const c = sim.currents[i];
+      currents.push({ y: c.y, h: c.h, fx: c.fx, fy: c.fy });
+    }
+  }
+
   // Precompute the nearest safe crossing altitude if a LASER is approaching above the turtle.
-  const laserPhaseRate = sim.turtle.chronoTimer > 0 ? 0.56 : 1.0;
+  const laserPhaseRate = timeScale;
   let activeLaserTargetY = null;
   let nearestLaserDist = Infinity;
   for (let i = 0; i < obs.length; i++) {
@@ -97,7 +195,6 @@ function captureWorldSnapshot(sim) {
     const distAbove = sim.turtle.y - ob.y;
     if (distAbove > -0.95 && distAbove < nearestLaserDist) {
       nearestLaserDist = distAbove;
-      const spd = sim.getCurrentScrollSpeed(false);
       let bestY = null;
       let bestCost = Infinity;
       const searchMinY = Math.max(11.5, TURTLE_MIN_Y + 0.6);
@@ -144,21 +241,26 @@ function captureWorldSnapshot(sim) {
     fLeftArr,
     fRightArr,
     scrollRowAccum: sim.scrollRowAccum,
-    speed: sim.getCurrentScrollSpeed(false),
+    speed: spd,
+    zoneIdx: sim.zoneIdx,
     obs,
+    bolts,
+    seekers,
+    currents,
     invulnTimer: sim.turtle.invulnTimer,
     turboTimer: sim.turtle.turboTimer,
+    timeScale,
     laserPhaseRate,
     activeLaserTargetY,
   };
 }
 
 /**
- * Evaluate wall/obstacle collision + minimum lateral clearance at a predicted future
- * state (x, y) after `elapsed` seconds (`scrolled = speed * elapsed` rows).
+ * Evaluate wall/obstacle/projectile collision + minimum lateral clearance at a predicted
+ * future state (x, y) after `elapsed` seconds (`scrolled = speed * elapsed` rows).
  * Returns `{ hit: boolean, clearance: number }`.
  */
-function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
+function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, stepIdx = 0) {
   const tInvuln = (snap.invulnTimer - elapsed) > 0;
   const tTurbo = (snap.turboTimer - elapsed) > 0;
   const ignoreHits = tInvuln || tTurbo;
@@ -203,6 +305,7 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
 
   // 2. Obstacles
   const obs = snap.obs;
+  const timeScale = snap.timeScale ?? 1.0;
   const phaseRate = snap.laserPhaseRate ?? 1.0;
   for (let i = 0; i < obs.length; i++) {
     const ob = obs[i];
@@ -234,8 +337,25 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
       continue;
     }
 
+    if (ob.type === 'SWEEP_LASER') {
+      if (dy < ob.len * 0.65 + 2.2) {
+        const seg = getSweepLaserSegment(ob, oy, ob.phase + elapsed * ob.omega * timeScale);
+        const rx = 1.35 + safetyPad;
+        const ry = 0.95 + safetyPad * 0.7;
+        const dSq = segmentEllipseDistSq(x, y, seg.ax, seg.ay, seg.bx, seg.by, rx, ry);
+        if (!ignoreHits && dSq < 1.0) {
+          return { hit: true, clearance: -1 };
+        }
+        if (dSq < 4.5) {
+          const cBeam = (Math.sqrt(dSq) - 1.0) * 1.4;
+          if (cBeam < minClearance) minClearance = cBeam;
+        }
+      }
+      continue;
+    }
+
     if (dy < ob.hy + safetyPad * 0.5) {
-      const ox = ob.type === 'DRONE' ? predictDroneX(ob, elapsed) : ob.x;
+      const ox = ob.type === 'DRONE' ? predictDroneX(ob, elapsed * timeScale) : ob.x;
       const dx = Math.abs(x - ox);
       const hx = ob.hx + safetyPad;
       if (!ignoreHits && dx < hx) {
@@ -246,6 +366,44 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
     }
   }
 
+  // 3. Active & Imminent Turret Bolts
+  const bolts = snap.bolts;
+  for (let i = 0; i < bolts.length; i++) {
+    const b = bolts[i];
+    if (elapsed < b.spawnAt) continue;
+    const by = b.y + scrolled;
+    const dy = Math.abs(y - by);
+    if (dy < 1.05 + safetyPad * 0.65) {
+      const bx = b.x + b.vx * (elapsed - b.spawnAt) * timeScale;
+      const dx = Math.abs(x - bx);
+      const hx = 1.7 + safetyPad;
+      if (!ignoreHits && dx < hx) {
+        return { hit: true, clearance: -1 };
+      }
+      const cBolt = dx - hx;
+      if (cBolt < minClearance) minClearance = cBolt;
+    }
+  }
+
+  // 4. Active Seeker Missiles
+  const seekers = snap.seekers;
+  if (seekers.length > 0 && stepIdx <= MAX_HORIZON_TICKS) {
+    for (let i = 0; i < seekers.length; i++) {
+      const sk = seekers[i];
+      if (!sk.alive[stepIdx]) continue;
+      const dx = Math.abs(x - sk.px[stepIdx]);
+      const dy = Math.abs(y - sk.py[stepIdx]);
+      const padGrow = Math.min(1.2, elapsed * 1.15);
+      const hx = 1.65 + safetyPad + padGrow;
+      const hy = 1.15 + safetyPad * 0.7 + padGrow * 0.8;
+      if (!ignoreHits && dx < hx && dy < hy) {
+        return { hit: true, clearance: -1 };
+      }
+      const dist = Math.hypot(Math.max(0, dx - hx), Math.max(0, dy - hy));
+      if (dist < minClearance) minClearance = dist;
+    }
+  }
+
   return { hit: false, clearance: minClearance };
 }
 
@@ -253,19 +411,21 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
  * Roll forward a turtle kinematic state by `ticks` fixed steps under action (dx, dy).
  */
 function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5) {
-  let { x, y, vx, vy, elapsed, scrolled, minClear, scoreBonus } = state;
+  let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus } = state;
   const maxVyUp = TURTLE_MAX_VY;
   const maxVyDown = Math.max(TURTLE_MAX_VY, snap.speed);
   const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 8.0);
   const ax = action.dx * TURTLE_ACCEL;
   const ay = action.dy < 0 ? action.dy * TURTLE_ACCEL * 0.85 : action.dy * accelDown;
-  const dampX = Math.pow(0.0005, FIXED_DT);
+  const dampX = Math.pow(snap.zoneIdx === 5 ? 0.015 : 0.0005, FIXED_DT);
   const dampY = Math.pow(0.001, FIXED_DT);
   const dScroll = snap.speed * FIXED_DT;
   const guideY = snap.activeLaserTargetY !== null ? snap.activeLaserTargetY : preferredY;
   const guideWeight = snap.activeLaserTargetY !== null ? 0.16 : 0.045;
+  const currents = snap.currents;
 
   for (let step = 0; step < ticks; step++) {
+    stepIdx++;
     elapsed += FIXED_DT;
     scrolled += dScroll;
 
@@ -287,6 +447,20 @@ function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5
       if (Math.abs(vy) < 0.25) vy = 0;
     }
 
+    // Apply environmental current forces identically to TerrapinSim
+    for (let cIdx = 0; cIdx < currents.length; cIdx++) {
+      const cur = currents[cIdx];
+      const cy = cur.y + scrolled;
+      if (Math.abs(y - cy) < cur.h * 0.5) {
+        if (cur.fx !== 0) {
+          vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, vx + cur.fx * FIXED_DT));
+        }
+        if (cur.fy !== 0) {
+          vy = Math.max(-maxVyUp, Math.min(maxVyDown, vy + cur.fy * FIXED_DT));
+        }
+      }
+    }
+
     x += vx * FIXED_DT;
     y += vy * FIXED_DT;
     if (x < TURTLE_MIN_X) x = TURTLE_MIN_X;
@@ -295,11 +469,11 @@ function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5
     else if (y > TURTLE_MAX_Y) y = TURTLE_MAX_Y;
 
     // Check collisions every tick
-    const res = checkStateAt(snap, x, y, elapsed, scrolled, safetyPad);
+    const res = checkStateAt(snap, x, y, elapsed, scrolled, safetyPad, stepIdx);
     if (res.hit) {
       return {
         alive: false,
-        x, y, vx, vy, elapsed, scrolled,
+        x, y, vx, vy, elapsed, scrolled, stepIdx,
         minClear: -1,
         scoreBonus: scoreBonus - 10000 + elapsed * 1000,
         firstAction: state.firstAction,
@@ -315,7 +489,7 @@ function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5
 
   return {
     alive: true,
-    x, y, vx, vy, elapsed, scrolled,
+    x, y, vx, vy, elapsed, scrolled, stepIdx,
     minClear,
     scoreBonus,
     firstAction: state.firstAction,
@@ -374,6 +548,7 @@ function scoreTerminal(snap, st, preferredY) {
   // the precomputed laser altitude target (if any) or cruise altitude.
   let targetY = snap.activeLaserTargetY !== null ? snap.activeLaserTargetY : preferredY;
   const laserWaiting = snap.activeLaserTargetY !== null && snap.activeLaserTargetY > 23.0;
+  const timeScale = snap.timeScale ?? 1.0;
   for (let i = 0; i < snap.obs.length; i++) {
     const ob = snap.obs[i];
     const oy = ob.y + st.scrolled;
@@ -381,15 +556,64 @@ function scoreTerminal(snap, st, preferredY) {
       continue;
     }
 
-    // Static / drone obstacle still ahead of turtle at horizon end
     const rowsAhead = st.y - oy;
+    if (ob.type === 'SWEEP_LASER') {
+      if (rowsAhead > -2.5 && rowsAhead < 16) {
+        const tCross = st.elapsed + Math.max(0, rowsAhead) / snap.speed;
+        const seg = getSweepLaserSegment(ob, oy, ob.phase + tCross * ob.omega * timeScale);
+        const minX = Math.min(seg.ax, seg.bx) - 1.5;
+        const maxX = Math.max(seg.ax, seg.bx) + 1.5;
+        if (st.x > minX && st.x < maxX) {
+          const urgency = (16 - Math.max(0, rowsAhead)) / 16;
+          const pen = ob.side < 0 ? (maxX - st.x) : (st.x - minX);
+          s -= pen * (6 + 14 * urgency);
+        }
+      }
+      continue;
+    }
+
+    // Static / drone / turret / missile-pod obstacle still ahead of turtle at horizon end
     if (rowsAhead > -1.0 && rowsAhead < 14) {
-      const ox = ob.type === 'DRONE' ? predictDroneX(ob, st.elapsed + Math.max(0, rowsAhead) / snap.speed) : ob.x;
+      const ox = ob.type === 'DRONE'
+        ? predictDroneX(ob, (st.elapsed + Math.max(0, rowsAhead) / snap.speed) * timeScale)
+        : ob.x;
       const dx = Math.abs(st.x - ox);
       const dangerHalf = ob.hx + 1.1;
       if (dx < dangerHalf) {
         const urgency = (14 - Math.max(0, rowsAhead)) / 14;
         s -= (dangerHalf - dx) * (10 + 18 * urgency);
+      }
+    }
+  }
+
+  // Penalize aligning with incoming turret bolts at their predicted crossing time
+  for (let i = 0; i < snap.bolts.length; i++) {
+    const b = snap.bolts[i];
+    const by = b.y + st.scrolled;
+    const rowsAhead = st.y - by;
+    if (rowsAhead > -1.0 && rowsAhead < 14) {
+      const tCross = st.elapsed + Math.max(0, rowsAhead) / snap.speed;
+      if (tCross >= b.spawnAt) {
+        const bx = b.x + b.vx * (tCross - b.spawnAt) * timeScale;
+        const dx = Math.abs(st.x - bx);
+        const dangerHalf = 2.9;
+        if (dx < dangerHalf) {
+          const urgency = (14 - Math.max(0, rowsAhead)) / 14;
+          s -= (dangerHalf - dx) * (9 + 16 * urgency);
+        }
+      }
+    }
+  }
+
+  // Steer clear of active Seeker Missiles so their limited turn radius makes them overshoot
+  if (snap.seekers.length > 0) {
+    const k = Math.min(MAX_HORIZON_TICKS, st.stepIdx);
+    for (let i = 0; i < snap.seekers.length; i++) {
+      const sk = snap.seekers[i];
+      if (!sk.alive[k]) continue;
+      const dist = Math.hypot(st.x - sk.px[k], (st.y - sk.py[k]) / SEEKER_Y_SCALE);
+      if (dist < 10) {
+        s -= (10 - dist) * 5.5;
       }
     }
   }
@@ -465,6 +689,7 @@ export class SkilledSolver {
       vy: turtle.vy,
       elapsed: 0,
       scrolled: 0,
+      stepIdx: 0,
       minClear: 12,
       scoreBonus: 0,
       firstAction: null,
@@ -637,6 +862,7 @@ export function wouldStraightLineCrash(sim, lookTicks = 30) {
     vy: 0,
     elapsed: 0,
     scrolled: 0,
+    stepIdx: 0,
     minClear: 12,
     scoreBonus: 0,
     firstAction: ACTIONS[0],
