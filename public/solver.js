@@ -88,6 +88,7 @@ function captureWorldSnapshot(sim) {
   }
 
   // Precompute the nearest safe crossing altitude if a LASER is approaching above the turtle.
+  const laserPhaseRate = sim.turtle.chronoTimer > 0 ? 0.56 : 1.0;
   let activeLaserTargetY = null;
   let nearestLaserDist = Infinity;
   for (let i = 0; i < obs.length; i++) {
@@ -111,13 +112,13 @@ function captureWorldSnapshot(sim) {
         let safe = true;
         for (let k = 0; k <= 4; k++) {
           const t = Math.max(0, tStart + (tEnd - tStart) * (k / 4));
-          if (isLaserActiveAt(ob.phase + t, ob.period)) {
+          if (isLaserActiveAt(ob.phase + t * laserPhaseRate, ob.period)) {
             safe = false;
             break;
           }
         }
         if (safe) {
-          const cost = Math.abs(candY - sim.turtle.y) + Math.abs(candY - 19.0) * 0.25;
+          const cost = Math.abs(candY - sim.turtle.y) + Math.abs(candY - 20.0) * 0.25;
           if (cost < bestCost) {
             bestCost = cost;
             bestY = candY;
@@ -144,6 +145,7 @@ function captureWorldSnapshot(sim) {
     obs,
     invulnTimer: sim.turtle.invulnTimer,
     turboTimer: sim.turtle.turboTimer,
+    laserPhaseRate,
     activeLaserTargetY,
   };
 }
@@ -175,13 +177,16 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
     const fl = snap.fLeftArr[idx];
     const fr = snap.fRightArr[idx];
 
-    const cLeft = (x - shell) - l;
-    const cRight = r - (x + shell);
-    if (!ignoreHits && (cLeft <= 0 || cRight <= 0)) {
-      return { hit: true, clearance: -1 };
+    if (l >= 0) {
+      const cLeft = (x - shell) - l;
+      if (!ignoreHits && cLeft <= 0) return { hit: true, clearance: -1 };
+      if (cLeft < minClearance) minClearance = cLeft;
     }
-    if (cLeft < minClearance) minClearance = cLeft;
-    if (cRight < minClearance) minClearance = cRight;
+    if (r < COLS) {
+      const cRight = r - (x + shell);
+      if (!ignoreHits && cRight <= 0) return { hit: true, clearance: -1 };
+      if (cRight < minClearance) minClearance = cRight;
+    }
 
     if (fl > 0 && fr >= fl) {
       const hitFork = (x + shell) >= fl && (x - shell) <= fr;
@@ -195,6 +200,7 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
 
   // 2. Obstacles
   const obs = snap.obs;
+  const phaseRate = snap.laserPhaseRate ?? 1.0;
   for (let i = 0; i < obs.length; i++) {
     const ob = obs[i];
     const oy = ob.y + scrolled;
@@ -202,7 +208,7 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
 
     if (ob.type === 'LASER') {
       if (dy < 0.95 + safetyPad * 0.7) {
-        const phaseNow = ob.phase + elapsed;
+        const phaseNow = ob.phase + elapsed * phaseRate;
         const phasePad = safetyPad * 0.55; // ~0.12s timing margin on both edges when safetyPad > 0
         const tMod = ((phaseNow % ob.period) + ob.period) % ob.period;
         const activeBuffered = phasePad > 0
@@ -216,8 +222,8 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
       }
       // Also discourage sitting right on a laser about to fire
       if (dy < 2.2 && !ignoreHits) {
-        const activeNow = isLaserActiveAt(ob.phase + elapsed, ob.period);
-        const activeSoon = isLaserActiveAt(ob.phase + elapsed + 0.16, ob.period);
+        const activeNow = isLaserActiveAt(ob.phase + elapsed * phaseRate, ob.period);
+        const activeSoon = isLaserActiveAt(ob.phase + (elapsed + 0.16) * phaseRate, ob.period);
         if (activeNow || activeSoon) {
           minClearance = Math.min(minClearance, Math.max(0.1, dy - 0.95));
         }
@@ -415,6 +421,17 @@ export class SkilledSolver {
   }
 
   decide(sim) {
+    if (sim.state === STATES.FREE_SKY) {
+      // Gentle soaring arcs across the open sky & space during autoplay spectate
+      const tx = COLS / 2 + Math.sin(sim.skyTime * 0.55) * 14;
+      const ty = PLAY_ROWS * 0.48 + Math.sin(sim.skyTime * 0.85) * 4.5;
+      return {
+        left: sim.turtle.x > tx + 1.2,
+        right: sim.turtle.x < tx - 1.2,
+        up: sim.turtle.y > ty + 1.0,
+        down: sim.turtle.y < ty - 1.0,
+      };
+    }
     if (sim.state !== STATES.PLAYING) return ACTIONS[0].input;
     if (sim.tick - this.lastDecisionTick < this.decisionStride) {
       return this.cachedInput;

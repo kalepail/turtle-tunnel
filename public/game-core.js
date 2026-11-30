@@ -14,7 +14,10 @@ export const BUFFER_ROWS = PLAY_ROWS + 6;
 
 export const FIXED_DT = 1 / 60;
 export const BASE_SPEED = 11.5;
-export const MAX_DIFF_SCALE = 2.45; // 1 + 1.45 => 28.175 rows/sec at >=1700m
+export const SUMMIT_ALTITUDE = 10500;       // 5 full loops x 5 zones x 420m (~8-9 min 1CC clear)
+export const SUMMIT_APPROACH_ALT = 10200;   // surface warning banner
+export const SUMMIT_OPEN_ALT = 10435;       // cavern walls begin flaring open into sky
+export const SUMMIT_CLEAR_BONUS = 10000;
 export const SHELL_HALF = 1.55;
 
 export const TURTLE_ACCEL = 135;
@@ -24,6 +27,8 @@ export const TURTLE_MIN_X = 2.5;
 export const TURTLE_MAX_X = COLS - 3.5;
 export const TURTLE_MIN_Y = PLAY_ROWS * 0.36;
 export const TURTLE_MAX_Y = PLAY_ROWS - 3.2;
+export const SKY_MIN_Y = 3.5;
+export const SKY_MAX_Y = PLAY_ROWS - 3.5;
 
 export const LASER_PERIOD = 2.5;
 export const LASER_WARN_AT = 0.75;
@@ -35,6 +40,7 @@ export const STATES = Object.freeze({
   PAUSED: 'PAUSED',
   CRASHING: 'CRASHING',
   GAMEOVER: 'GAMEOVER',
+  FREE_SKY: 'FREE_SKY',
 });
 
 // =============================================================================
@@ -232,6 +238,7 @@ export class TerrapinSim {
     this.forkHalfW = 2;
     this.forkCooldown = 45;
     this.alcoveRemaining = 0;
+    this.alcoveExitCooldown = 0;
     this.alcoveSide = 0;
     this.alcoveDepth = 0;
     this.obstacleCooldown = 14;
@@ -241,6 +248,14 @@ export class TerrapinSim {
     this.gemLineRemaining = 0;
     this.gemLineCol = COLS / 2;
     this.gemLineDrift = 0;
+
+    // Summit & Free Sky state
+    this.summitApproachShown = false;
+    this.summitCleared = false;
+    this.victoryScore = 0;
+    this.skyTime = 0;
+    this.skyScrollSpeed = BASE_SPEED;
+    this.breachFlareRows = 0;
 
     // Kinematic reachability envelope tracked across generated rows.
     // Guarantees at least one legal lane always survives without widening tunnels.
@@ -282,13 +297,40 @@ export class TerrapinSim {
     return out;
   }
 
+  /**
+   * 5-loop escalation curve up to SUMMIT_ALTITUDE (10,500m):
+   * - Loop 1 (0..2100m): 11.5 -> 22.8 rows/s
+   * - Loops 2-5 (2100..10500m): continues climbing to 33.2 rows/s
+   */
+  getNominalScrollSpeed(dist = this.distance) {
+    const early = Math.min(1, dist / 2100);
+    const late = Math.max(0, Math.min(1, (dist - 2100) / (SUMMIT_ALTITUDE - 2100)));
+    return this.baseSpeed * (1 + early * 0.98 + late * 0.90);
+  }
+
   getCurrentScrollSpeed(isAttract = this.state === STATES.ATTRACT) {
-    const diffScale = 1 + Math.min(1.45, this.distance / 1700);
-    let speed = this.baseSpeed * diffScale;
-    if (isAttract) speed = BASE_SPEED;
+    if (this.state === STATES.FREE_SKY) return this.skyScrollSpeed;
+    let speed = isAttract ? BASE_SPEED : this.getNominalScrollSpeed(this.distance);
     if (this.turtle.turboTimer > 0) speed *= 1.82;
     else if (this.turtle.chronoTimer > 0) speed *= 0.56;
     return speed;
+  }
+
+  /**
+   * Jump near the summit for live previewing the cavern breach & Free Sky -> Space transition.
+   */
+  jumpNearSummit(startDistance = SUMMIT_OPEN_ALT - 65) {
+    this.distance = Math.max(0, Math.min(SUMMIT_ALTITUDE - 20, startDistance));
+    const zInfo = zoneForDistance(this.distance);
+    this.zoneIdx = zInfo.idx;
+    this.loopCount = zInfo.loop;
+    this.summitApproachShown = this.distance >= SUMMIT_APPROACH_ALT;
+    this.obstacles = [];
+    this.collectibles = [];
+    this.turtle.x = COLS / 2;
+    this.turtle.y = 20.5;
+    this.turtle.vx = 0;
+    this.turtle.vy = 0;
   }
 
   getMultiplier() {
@@ -309,9 +351,45 @@ export class TerrapinSim {
     const rng = this.rng;
     this.tunnelNoisePhase += 0.11;
 
+    // Open sky rows once in FREE_SKY or once the summit breach has flared completely open
+    if (this.state === STATES.FREE_SKY || this.distance >= SUMMIT_OPEN_ALT) {
+      if (this.state === STATES.FREE_SKY || this.breachFlareRows >= 18) {
+        return {
+          rowNum,
+          left: -1,
+          right: COLS,
+          forkLeft: -1,
+          forkRight: -1,
+          zone: 4,
+          openSky: true,
+          seed: ((rowNum * 2654435761) ^ this.seedUint32) >>> 0,
+        };
+      }
+      // Dramatically peel cavern walls outward to carve the surface opening
+      this.breachFlareRows++;
+      const prev = this.tunnelRows[0];
+      const prevL = prev ? prev.left : Math.round(this.tunnelCenter - this.tunnelWidth / 2);
+      const prevR = prev ? prev.right : Math.round(this.tunnelCenter + this.tunnelWidth / 2);
+      const step = this.breachFlareRows <= 4 ? 1 : 2;
+      const nextL = prevL <= 0 ? -1 : prevL - step;
+      const nextR = prevR >= COLS - 1 ? COLS : prevR + step;
+      return {
+        rowNum,
+        left: nextL,
+        right: nextR,
+        forkLeft: -1,
+        forkRight: -1,
+        zone: zoneForDistance(this.distance).idx,
+        openSky: nextL < 0 && nextR >= COLS,
+        seed: ((rowNum * 2654435761) ^ this.seedUint32) >>> 0,
+      };
+    }
+
+    // 5-loop escalation: tunnel narrows from 28 -> 18 in Loop 1, then down to 15 in Loops 4-5
     const diff = Math.min(1, this.distance / 2400);
-    const minW = Math.max(17, Math.round(28 - diff * 10));
-    const maxW = Math.max(23, Math.round(34 - diff * 8));
+    const lateRamp = Math.max(0, Math.min(1, (this.distance - 2100) / (SUMMIT_ALTITUDE - 2100)));
+    const minW = Math.max(15, Math.round(28 - diff * 10 - lateRamp * 3));
+    const maxW = Math.max(20, Math.round(34 - diff * 10 - lateRamp * 4));
 
     if (isSafeIntro) {
       this.tunnelCenter = COLS / 2;
@@ -343,8 +421,9 @@ export class TerrapinSim {
       this.tunnelTargetWidth = minW + rng() * (maxW - minW);
     }
 
-    // Smoothly steer center with clamped curvature
-    const maxStep = 0.58 + diff * 0.28;
+    // Smoothly steer center with curvature bounded strictly below turtle's max lateral velocity
+    const nominalSpeedNow = this.getNominalScrollSpeed(this.distance);
+    const maxStep = Math.min(0.58 + diff * 0.28, (TURTLE_MAX_VX * 0.78) / nominalSpeedNow);
     const dc = Math.max(
       -maxStep,
       Math.min(
@@ -404,6 +483,11 @@ export class TerrapinSim {
         });
       }
       this.alcoveRemaining--;
+      if (this.alcoveRemaining === 0) {
+        this.alcoveExitCooldown = 5;
+      }
+    } else if (this.alcoveExitCooldown > 0) {
+      this.alcoveExitCooldown--;
     }
 
     // Branching cavern fork
@@ -447,9 +531,9 @@ export class TerrapinSim {
     };
 
     // Propagate conservative reachable safe X envelope for this new row using un-carved base walls.
-    // Accounts for max speed + turnaround inertia and never treats a closing alcove pocket as permanent space.
-    const nominalSpeed = this.baseSpeed * (1 + Math.min(1.45, this.distance / 1700));
-    const maxLateralPerRow = 15.5 / nominalSpeed; // ~0.55 cols/row at max speed (28.18 rows/s)
+    // Accounts for current speed + turnaround inertia and never treats a closing alcove pocket as permanent space.
+    const nominalSpeed = this.getNominalScrollSpeed(this.distance);
+    const maxLateralPerRow = 15.5 / nominalSpeed;
     const rowNav = getNavigableIntervals({ ...row, left: baseLeft, right: baseRight }, 0.45);
     const expanded = expandIntervals(this.safeIntervals, maxLateralPerRow);
     const nextSafe = intersectIntervals(expanded, rowNav);
@@ -458,7 +542,8 @@ export class TerrapinSim {
     this.rowsSinceObstacle++;
     if (this.laserCooldown > 0) this.laserCooldown--;
 
-    if (this.state === STATES.PLAYING || this.state === STATES.ATTRACT) {
+    // Stop spawning new hazards right before the summit breach so the cavern mouth clears cleanly
+    if ((this.state === STATES.PLAYING || this.state === STATES.ATTRACT) && this.distance < SUMMIT_OPEN_ALT - 25) {
       this.spawnForRow(row, diff);
     }
 
@@ -591,7 +676,7 @@ export class TerrapinSim {
           this.rowsSinceObstacle >= 8 &&
           roll < 0.18
         ) {
-          const nominalSpeed = this.baseSpeed * (1 + Math.min(1.45, this.distance / 1700));
+          const nominalSpeed = this.getNominalScrollSpeed(this.distance);
           spawned = {
             type: 'LASER',
             x: (row.left + row.right) / 2,
@@ -631,7 +716,11 @@ export class TerrapinSim {
           const firstLeft = rng() < 0.5;
           const len = Math.min(6, Math.max(3, Math.floor(spanW * 0.28)));
           const sides = firstLeft ? [true, false] : [false, true];
+          const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
           for (const fromLeft of sides) {
+            if (alcoveActive && ((fromLeft && this.alcoveSide < 0) || (!fromLeft && this.alcoveSide > 0))) {
+              continue;
+            }
             const sx = fromLeft
               ? span.wallLeft + len / 2 + 0.5
               : span.wallRight - len / 2 - 0.5;
@@ -655,8 +744,14 @@ export class TerrapinSim {
         // D. Floating Boulder / Stalactite Pillar
         else {
           const rockW = 3.8;
+          const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
           for (let attempt = 0; attempt < 4; attempt++) {
             const bx = span.a + 3 + rng() * Math.max(1, spanW - 6);
+            // Keep alcove exit mouth clear so diving for a relic never turns into a wall-crush pinch
+            if (alcoveActive) {
+              if (this.alcoveSide < 0 && bx < row.left + 8) continue;
+              if (this.alcoveSide > 0 && bx > row.right - 8) continue;
+            }
             const surviving = this.testStaticObstacleFeasible(bx, rockW);
             if (surviving) {
               this.safeIntervals = surviving;
@@ -813,7 +908,67 @@ export class TerrapinSim {
     }
 
     const isAttract = this.state === STATES.ATTRACT;
+    const isFreeSky = this.state === STATES.FREE_SKY;
     const t = this.turtle;
+
+    if (isFreeSky) {
+      this.skyTime += dt;
+      // Gently ease scroll speed down into serene sky/space glide
+      this.skyScrollSpeed += (7.2 - this.skyScrollSpeed) * Math.min(1, dt * 1.4);
+      const deltaRows = this.skyScrollSpeed * dt;
+      this.scrollRowAccum += deltaRows;
+      while (this.scrollRowAccum >= 1) {
+        this.scrollRowAccum -= 1;
+        this.tunnelRows.pop();
+        this.tunnelRows.unshift(this.makeTunnelRow(this.generatedRows++, false));
+      }
+
+      // Free-flight steering across the full open sky (keyboard or relative touch)
+      const inp = input || {};
+      if (inp.pointerActive) {
+        const desiredVx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, (inp.pointerTargetX - t.x) * 14));
+        const desiredVy = Math.max(-TURTLE_MAX_VY, Math.min(TURTLE_MAX_VY, (inp.pointerTargetY - t.y) * 12));
+        const maxDvX = TURTLE_ACCEL * dt;
+        const maxDvY = TURTLE_ACCEL * 0.9 * dt;
+        t.vx += Math.max(-maxDvX, Math.min(maxDvX, desiredVx - t.vx));
+        t.vy += Math.max(-maxDvY, Math.min(maxDvY, desiredVy - t.vy));
+      } else {
+        let ax = 0;
+        let ay = 0;
+        if (inp.left) ax -= TURTLE_ACCEL * 0.85;
+        if (inp.right) ax += TURTLE_ACCEL * 0.85;
+        if (inp.up) ay -= TURTLE_ACCEL * 0.75;
+        if (inp.down) ay += TURTLE_ACCEL * 0.75;
+
+        if (ax !== 0) {
+          t.vx = Math.max(-TURTLE_MAX_VX * 0.85, Math.min(TURTLE_MAX_VX * 0.85, t.vx + ax * dt));
+        } else {
+          t.vx *= Math.pow(0.015, dt);
+          if (Math.abs(t.vx) < 0.2) t.vx = 0;
+        }
+        if (ay !== 0) {
+          t.vy = Math.max(-TURTLE_MAX_VY * 0.85, Math.min(TURTLE_MAX_VY * 0.85, t.vy + ay * dt));
+        } else {
+          t.vy *= Math.pow(0.015, dt);
+          if (Math.abs(t.vy) < 0.2) t.vy = 0;
+        }
+      }
+
+      t.x = Math.max(TURTLE_MIN_X + 0.5, Math.min(TURTLE_MAX_X - 0.5, t.x + t.vx * dt));
+      t.y = Math.max(SKY_MIN_Y, Math.min(SKY_MAX_Y, t.y + t.vy * dt));
+      t.bank = Math.max(-1, Math.min(1, t.vx / 14));
+
+      // Let any leftover cavern entities finish drifting peacefully offscreen
+      for (let i = this.collectibles.length - 1; i >= 0; i--) {
+        this.collectibles[i].y += deltaRows;
+        if (this.collectibles[i].y > PLAY_ROWS + 3) this.collectibles.splice(i, 1);
+      }
+      for (let i = this.obstacles.length - 1; i >= 0; i--) {
+        this.obstacles[i].y += deltaRows;
+        if (this.obstacles[i].y > PLAY_ROWS + 4) this.obstacles.splice(i, 1);
+      }
+      return;
+    }
 
     const hadTurbo = t.turboTimer > 0;
     if (t.invulnTimer > 0) t.invulnTimer = Math.max(0, t.invulnTimer - dt);
@@ -840,6 +995,32 @@ export class TerrapinSim {
     if (!isAttract) {
       this.distance += deltaRows * 0.85;
       this.score += deltaRows * 1.4 * (t.doubleTimer > 0 ? 2 : 1);
+
+      if (!this.summitApproachShown && this.distance >= SUMMIT_APPROACH_ALT) {
+        this.summitApproachShown = true;
+        this.emit({ type: 'SUMMIT_APPROACH' });
+      }
+
+      if (this.distance >= SUMMIT_ALTITUDE) {
+        this.distance = SUMMIT_ALTITUDE;
+        this.score += SUMMIT_CLEAR_BONUS;
+        this.summitCleared = true;
+        this.victoryScore = Math.floor(this.score);
+        this.state = STATES.FREE_SKY;
+        this.skyTime = 0;
+        this.skyScrollSpeed = Math.min(20, speed);
+        // Clear active power-up timers cleanly for peaceful free flight
+        t.shield = false;
+        t.invulnTimer = 0;
+        t.magnetTimer = 0;
+        t.turboTimer = 0;
+        t.chronoTimer = 0;
+        t.doubleTimer = 0;
+        this.obstacles = [];
+        this.collectibles = [];
+        this.emit({ type: 'SUMMIT_CLEAR', score: this.victoryScore, distance: SUMMIT_ALTITUDE });
+        return;
+      }
 
       const zInfo = zoneForDistance(this.distance);
       if (zInfo.idx !== this.zoneIdx || zInfo.loop !== this.loopCount) {
@@ -955,7 +1136,8 @@ export class TerrapinSim {
         if (ob.x < ob.minX) { ob.x = ob.minX; ob.vx = Math.abs(ob.vx); }
         if (ob.x > ob.maxX) { ob.x = ob.maxX; ob.vx = -Math.abs(ob.vx); }
       } else if (ob.type === 'LASER') {
-        ob.phase += dt;
+        // Scale laser pulse with CHRONO so slow-mo never invalidates a laser's crossing window
+        ob.phase += dt * (t.chronoTimer > 0 ? 0.56 : 1.0);
       }
 
       if (!isAttract) {
@@ -1006,9 +1188,9 @@ export class TerrapinSim {
     if (!isAttract) {
       const checkRows = [this.getRowAtY(t.y - 0.5), this.getRowAtY(t.y + 0.5)];
       for (const row of checkRows) {
-        if (!row) continue;
-        const hitLeftWall = (t.x - SHELL_HALF) <= row.left;
-        const hitRightWall = (t.x + SHELL_HALF) >= row.right;
+        if (!row || row.openSky) continue;
+        const hitLeftWall = row.left >= 0 && (t.x - SHELL_HALF) <= row.left;
+        const hitRightWall = row.right < COLS && (t.x + SHELL_HALF) >= row.right;
         const hitFork = row.forkLeft > 0 && (t.x + SHELL_HALF) >= row.forkLeft && (t.x - SHELL_HALF) <= row.forkRight;
 
         if (hitLeftWall || hitRightWall || hitFork) {

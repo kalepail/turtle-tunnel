@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#08090b" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>TERRAPIN TUNNEL V2 // VERIFIED SEED ASCII CRT ARCADE</title>
 <style>
   :root {
@@ -14,6 +17,13 @@
     --crt-bg: #040706;
     --led-color: #4dff88;
     --accent: #4dff88;
+    --scan-pitch: 4px;
+    --scan-alpha: 0.26;
+    --ui-scale: 1;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
   }
 
   * {
@@ -22,12 +32,19 @@
     padding: 0;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
   }
 
   html, body {
+    position: fixed;
+    inset: 0;
     width: 100%;
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
     background:
       radial-gradient(circle at 50% 42%, #131920 0%, #090b0e 58%, #040507 100%);
     color: #d7e2dc;
@@ -43,46 +60,64 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 100dvh;
-    width: 100vw;
-    padding: 12px;
+    height: 100%;
+    width: 100%;
+    padding:
+      max(10px, var(--safe-top))
+      max(10px, var(--safe-right))
+      max(10px, var(--safe-bottom))
+      max(10px, var(--safe-left));
+    touch-action: none;
   }
 
   .crt-housing {
     position: relative;
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     background: linear-gradient(165deg, #252930 0%, #171a1f 45%, #111317 100%);
     border: 1px solid #353b45;
-    border-radius: 24px;
-    padding: 16px 18px 14px;
+    border-radius: clamp(16px, calc(22px * var(--ui-scale)), 34px);
+    padding:
+      clamp(10px, calc(15px * var(--ui-scale)), 26px)
+      clamp(12px, calc(18px * var(--ui-scale)), 28px)
+      clamp(10px, calc(14px * var(--ui-scale)), 24px);
     box-shadow:
       0 26px 70px rgba(0, 0, 0, 0.85),
       0 0 80px var(--ambient-glow, rgba(77, 255, 136, 0.08)),
       inset 0 1px 0 rgba(255, 255, 255, 0.08),
       inset 0 -3px 8px rgba(0, 0, 0, 0.65);
-    max-height: calc(100dvh - 20px);
-    max-width: calc(100vw - 20px);
+    max-height: 100%;
+    max-width: 100%;
     transition: box-shadow 0.4s ease;
+    touch-action: none;
   }
 
   .crt-top-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 8px 10px;
-    font-size: 11px;
-    letter-spacing: 0.14em;
+    padding: 0 6px clamp(6px, calc(10px * var(--ui-scale)), 16px);
+    font-size: clamp(10px, calc(11px * var(--ui-scale)), 17px);
+    letter-spacing: 0.12em;
     color: var(--bezel-text);
-    gap: 10px;
+    gap: 8px;
+    flex-shrink: 0;
   }
 
   .brand-plate {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: clamp(6px, calc(10px * var(--ui-scale)), 14px);
     font-weight: 700;
     color: #b7c2cc;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .brand-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .brand-badge {
@@ -92,42 +127,95 @@
     border: 1px solid #3a424d;
     background: #121519;
     color: var(--accent);
-    font-size: 10px;
+    font-size: clamp(9px, calc(10px * var(--ui-scale)), 15px);
     letter-spacing: 0.12em;
+    flex-shrink: 0;
   }
 
   .power-cluster {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 10px;
+    font-size: clamp(9px, calc(10px * var(--ui-scale)), 15px);
     color: #77818c;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .power-led {
-    width: 8px;
-    height: 8px;
+    width: clamp(7px, calc(8px * var(--ui-scale)), 12px);
+    height: clamp(7px, calc(8px * var(--ui-scale)), 12px);
     border-radius: 50%;
     background: var(--led-color);
     box-shadow: 0 0 8px var(--led-color), 0 0 2px #fff inset;
     transition: background 0.3s ease, box-shadow 0.3s ease;
+    flex-shrink: 0;
+  }
+
+  .mobile-quick-bar {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .quick-btn {
+    appearance: none;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #c8d3dd;
+    background: linear-gradient(180deg, #272c33 0%, #191d22 100%);
+    border: 1px solid #3c444f;
+    border-bottom-color: #0e1013;
+    border-radius: 8px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    touch-action: manipulation;
+    box-shadow:
+      0 2px 4px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: transform 0.08s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .quick-btn:active {
+    transform: scale(0.95);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .quick-btn.active-state {
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 10px var(--ambient-glow);
   }
 
   .crt-well {
     position: relative;
     background: #07090b;
-    border-radius: 18px;
-    padding: 8px;
+    border-radius: clamp(10px, calc(16px * var(--ui-scale)), 24px);
+    padding: clamp(4px, calc(7px * var(--ui-scale)), 12px);
     box-shadow:
       inset 0 6px 18px rgba(0, 0, 0, 0.95),
       inset 0 0 0 2px #0d1014,
       0 1px 0 rgba(255, 255, 255, 0.06);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
 
   .crt-screen {
     position: relative;
     overflow: hidden;
-    border-radius: 14px;
+    border-radius: clamp(8px, calc(12px * var(--ui-scale)), 18px);
     background: var(--crt-bg);
     box-shadow:
       inset 0 0 42px rgba(0, 0, 0, 0.85),
@@ -385,6 +473,79 @@
     filter: brightness(1.15);
   }
 
+  /* Non-blocking top victory plaque shown while soaring in Free Sky / Deep Space */
+  .victory-banner {
+    position: absolute;
+    top: 9.5%;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 8;
+    display: none;
+    pointer-events: none;
+    width: min(88%, 420px);
+    text-align: center;
+    background: rgba(4, 9, 6, 0.78);
+    border: 1px solid var(--accent);
+    padding: 9px 14px 10px;
+    box-shadow: 0 0 22px rgba(77, 255, 136, 0.22);
+    color: var(--accent);
+  }
+
+  .victory-banner.active {
+    display: block;
+    animation: victoryDrop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes victoryDrop {
+    0% { opacity: 0; transform: translate(-50%, -10px); }
+    100% { opacity: 1; transform: translate(-50%, 0); }
+  }
+
+  .victory-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #effff6;
+    text-shadow: 0 0 10px var(--accent);
+  }
+
+  .victory-meta {
+    margin-top: 4px;
+    font-size: 10px;
+    letter-spacing: 0.09em;
+    opacity: 0.88;
+  }
+
+  .victory-actions {
+    margin-top: 8px;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    pointer-events: auto;
+  }
+
+  .victory-btn {
+    appearance: none;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.11em;
+    padding: 4px 10px;
+    cursor: pointer;
+    border: 1px solid var(--accent);
+    background: rgba(4, 9, 6, 0.85);
+    color: var(--accent);
+  }
+
+  .victory-btn.primary {
+    background: var(--accent);
+    color: #030805;
+  }
+
+  .victory-btn:hover {
+    filter: brightness(1.16);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .crt-screen.power-on { animation: none; }
     .crt-roll { display: none; }
@@ -409,7 +570,7 @@
         <span>TERRAPIN TUNNEL</span>
       </div>
       <div class="power-cluster">
-        <span id="seedLabel">SEED: TERRAPIN-01</span>
+        <span id="seedLabel">SEED: TERRAPIN-09</span>
         <span class="power-led" id="powerLed"></span>
       </div>
     </div>
@@ -419,6 +580,16 @@
         <canvas id="gameCanvas" aria-label="Terrapin Tunnel ASCII Arcade Game"></canvas>
         <div class="crt-roll"></div>
         <div class="crt-overlay"></div>
+
+        <div class="victory-banner" id="victoryBanner" aria-live="polite">
+          <div class="victory-title">*** YOU BEAT TERRAPIN TUNNEL ***</div>
+          <div class="victory-meta" id="victoryMeta">SUMMIT 10,500m &bull; SOAR FREE INTO SPACE</div>
+          <div class="victory-actions">
+            <button id="btnVictoryRestart" class="victory-btn primary" type="button">NEW RUN</button>
+            <button id="btnVictoryNextSeed" class="victory-btn" type="button">NEXT SEED</button>
+            <button id="btnVictoryHide" class="victory-btn" type="button">HIDE</button>
+          </div>
+        </div>
 
         <div class="initials-overlay" id="initialsOverlay">
           <div class="initials-box">
@@ -443,7 +614,7 @@
     <div class="crt-controls">
       <div class="hw-group">
         <button class="hw-btn" id="btnSeed" title="Cycle Verified Seed (N)">
-          <span class="dot"></span>SEED: 01
+          <span class="dot"></span>SEED: 09
         </button>
         <button class="hw-btn off" id="btnAuto" title="Watch Verified AI Solver Fly This Seed (B)">
           <span class="dot"></span>AI: OFF
@@ -479,6 +650,9 @@ import {
   TURTLE_MAX_X,
   TURTLE_MIN_Y,
   TURTLE_MAX_Y,
+  SKY_MIN_Y,
+  SKY_MAX_Y,
+  SUMMIT_ALTITUDE,
   STATES,
   TerrapinSim,
   isLaserActive,
@@ -503,6 +677,11 @@ import { SkilledSolver } from './solver.js';
   const initialsOverlay = document.getElementById('initialsOverlay');
   const initialsInput = document.getElementById('initialsInput');
   const initialsSave = document.getElementById('initialsSave');
+  const victoryBanner = document.getElementById('victoryBanner');
+  const victoryMeta = document.getElementById('victoryMeta');
+  const btnVictoryRestart = document.getElementById('btnVictoryRestart');
+  const btnVictoryNextSeed = document.getElementById('btnVictoryNextSeed');
+  const btnVictoryHide = document.getElementById('btnVictoryHide');
 
   let cellW = 12;
   let cellH = 19;
@@ -775,6 +954,22 @@ import { SkilledSolver } from './solver.js';
       zoneUp: () => {
         [440, 554, 659, 880].forEach((f, i) => tone(f, 0.13, 'triangle', 0.075, null, i * 0.07));
       },
+      summitClear: () => {
+        [392, 493.88, 587.33, 739.99, 783.99, 987.77, 1174.66].forEach((f, i) =>
+          tone(f, 0.28, 'triangle', 0.065, null, i * 0.095)
+        );
+      },
+      tickSpace: (dt) => {
+        if (!enabled || !actx || actx.state !== 'running') return;
+        beatTimer += dt;
+        if (beatTimer >= 1.65) {
+          beatTimer -= 1.65;
+          const chord = [261.63, 329.63, 392.0, 493.88, 587.33, 392.0, 329.63, 293.66];
+          const note = chord[beatStep % chord.length];
+          tone(note, 1.35, 'sine', 0.022);
+          beatStep++;
+        }
+      },
       crash: () => {
         noise(0.48, 0.18, 1400);
         tone(220, 0.42, 'sawtooth', 0.09, 36);
@@ -789,15 +984,15 @@ import { SkilledSolver } from './solver.js';
   // =========================================================================
   const urlParams = new URLSearchParams(window.location.search);
   let verifiedSeeds = [
-    'TERRAPIN-01', 'TERRAPIN-02', 'TERRAPIN-03', 'TERRAPIN-04',
-    'TERRAPIN-05', 'TERRAPIN-06', 'TERRAPIN-07', 'TERRAPIN-09',
-    'TERRAPIN-11',
+    'TERRAPIN-09', 'TERRAPIN-10', 'TERRAPIN-11',
+    'TERRAPIN-12', 'TERRAPIN-15', 'TERRAPIN-16',
   ];
   let seedIdx = 0;
   let activeSeed = urlParams.get('seed')
     ? normalizeSeedLabel(urlParams.get('seed'))
     : verifiedSeeds[0];
   let autoPlayEnabled = urlParams.get('autoplay') === '1' || urlParams.get('autoplay') === 'true';
+  let previewSummitMode = urlParams.get('preview') === 'summit' || urlParams.get('sky') === '1';
 
   const solver = new SkilledSolver({ decisionStride: 2, safetyPad: 0.22 });
 
@@ -900,7 +1095,7 @@ import { SkilledSolver } from './solver.js';
   // =========================================================================
   const sim = new TerrapinSim({
     seed: activeSeed,
-    initialState: autoPlayEnabled ? STATES.PLAYING : STATES.ATTRACT,
+    initialState: (autoPlayEnabled || previewSummitMode) ? STATES.PLAYING : STATES.ATTRACT,
     emitEvents: true,
     ignorePowerups: false,
   });
@@ -913,10 +1108,65 @@ import { SkilledSolver } from './solver.js';
   let bannerSub = '';
   let bannerTimer = 0;
   let pendingHighScore = false;
+  let pendingVictoryPromptTimer = 0;
+  let runUsedPreview = false;
   let trailTimer = 0;
   let particles = [];
   let floatTexts = [];
   let bgDust = [];
+  let skyClouds = [];
+  let spaceStars = [];
+  let spaceLandmarks = [];
+
+  const CLOUD_SHAPES = [
+    ['   .--.   ', ' .-(    ).', '(___.__)__)'],
+    ['  .-~~-. ', ' (______)'],
+    ['  ~~~ --- ~~  '],
+    ['   .---.  ', ' ~(     )~', '   -----  '],
+  ];
+
+  const SPACE_ART = [
+    [' _.. ', '/   `', '\\   ,', ' `\'\' '],
+    ['  .-.  ', '--(o)--', '  \'-\'  '],
+    ['  . * . ', ': . +  :', ' \' .  . '],
+  ];
+
+  function initSkyBackdrop() {
+    skyClouds = [];
+    for (let i = 0; i < 11; i++) {
+      const far = i % 2 === 0;
+      skyClouds.push({
+        x: 4 + Math.random() * (COLS - 10),
+        y: -4 + Math.random() * (PLAY_ROWS + 6),
+        speed: far ? (0.26 + Math.random() * 0.14) : (0.48 + Math.random() * 0.20),
+        alpha: far ? 0.18 : 0.30,
+        art: CLOUD_SHAPES[i % CLOUD_SHAPES.length],
+      });
+    }
+
+    spaceStars = [];
+    const starGlyphs = ['.', '.', ',', "'", '+'];
+    for (let i = 0; i < 36; i++) {
+      spaceStars.push({
+        x: 1 + Math.random() * (COLS - 2),
+        y: Math.random() * PLAY_ROWS,
+        speed: 0.06 + Math.random() * 0.12,
+        phase: Math.random() * Math.PI * 2,
+        ch: starGlyphs[i % starGlyphs.length],
+      });
+    }
+
+    spaceLandmarks = [];
+    for (let i = 0; i < 3; i++) {
+      spaceLandmarks.push({
+        x: 8 + i * 18 + (Math.random() * 6 - 3),
+        y: -6 - i * 13,
+        speed: 0.12 + i * 0.03,
+        alpha: 0.22,
+        art: SPACE_ART[i % SPACE_ART.length],
+      });
+    }
+  }
 
   function initBgDust() {
     bgDust = [];
@@ -975,11 +1225,15 @@ import { SkilledSolver } from './solver.js';
     flashTimer = 0;
     bannerTimer = 0;
     pendingHighScore = false;
+    pendingVictoryPromptTimer = 0;
+    runUsedPreview = false;
     initialsOverlay.classList.remove('active');
+    victoryBanner.classList.remove('active');
     particles = [];
     floatTexts = [];
     trailTimer = 0;
     initBgDust();
+    initSkyBackdrop();
     updateSeedChrome();
 
     if (targetState === STATES.PLAYING) {
@@ -1032,6 +1286,23 @@ import { SkilledSolver } from './solver.js';
         showBanner(`${tag}ZONE ${ev.zoneIdx + 1}: ${zName}`, 'SPEED INCREASED');
         AudioEngine.zoneUp();
         triggerFlash(p.zones[ev.zoneIdx].wallEdge, 0.16);
+      } else if (ev.type === 'SUMMIT_APPROACH') {
+        showBanner('APPROACHING SURFACE', '300m TO OPEN SKY');
+        AudioEngine.zoneUp();
+        triggerFlash(p.hudBright, 0.18);
+      } else if (ev.type === 'SUMMIT_CLEAR') {
+        AudioEngine.summitClear();
+        triggerFlash(p.white, 0.26);
+        spawnParticles(sim.turtle.x, sim.turtle.y, 26, p.star, ['*', '+', '.', '~'], 12);
+        const scStr = String(ev.score).padStart(7, '0');
+        victoryMeta.textContent = `SCORE ${scStr} • ${SUMMIT_ALTITUDE.toLocaleString()}m • SEED ${activeSeed}`;
+        victoryBanner.classList.add('active');
+        if (!autoPlayEnabled && !runUsedPreview) {
+          const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
+          if (ev.score > minTop && ev.score > 0) {
+            pendingVictoryPromptTimer = 2.8;
+          }
+        }
       } else if (ev.type === 'CRASH') {
         triggerShake(10, 0.55);
         triggerFlash(p.hazard, 0.25);
@@ -1109,12 +1380,14 @@ import { SkilledSolver } from './solver.js';
       pointerOriginX += (rawX - TURTLE_MAX_X) / pointerGain;
       rawX = TURTLE_MAX_X;
     }
-    if (rawY < TURTLE_MIN_Y) {
-      pointerOriginY += (rawY - TURTLE_MIN_Y) / pointerGain;
-      rawY = TURTLE_MIN_Y;
-    } else if (rawY > TURTLE_MAX_Y) {
-      pointerOriginY += (rawY - TURTLE_MAX_Y) / pointerGain;
-      rawY = TURTLE_MAX_Y;
+    const minY = sim.state === STATES.FREE_SKY ? SKY_MIN_Y : TURTLE_MIN_Y;
+    const maxY = sim.state === STATES.FREE_SKY ? SKY_MAX_Y : TURTLE_MAX_Y;
+    if (rawY < minY) {
+      pointerOriginY += (rawY - minY) / pointerGain;
+      rawY = minY;
+    } else if (rawY > maxY) {
+      pointerOriginY += (rawY - maxY) / pointerGain;
+      rawY = maxY;
     }
 
     pointerTargetX = rawX;
@@ -1122,7 +1395,7 @@ import { SkilledSolver } from './solver.js';
   }
 
   function getCurrentInput() {
-    if (autoPlayEnabled && sim.state === STATES.PLAYING) {
+    if (autoPlayEnabled && (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
       return solver.decide(sim);
     }
     return {
@@ -1163,6 +1436,65 @@ import { SkilledSolver } from './solver.js';
       if (ft.life <= 0) floatTexts.splice(i, 1);
     }
 
+    if (sim.state === STATES.FREE_SKY) {
+      if (pendingVictoryPromptTimer > 0) {
+        pendingVictoryPromptTimer -= dt;
+        if (pendingVictoryPromptTimer <= 0 && !pendingHighScore) {
+          pendingHighScore = true;
+          initialsOverlay.classList.add('active');
+          initialsInput.value = (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
+          setTimeout(() => {
+            initialsInput.focus();
+            initialsInput.select();
+          }, 50);
+        }
+      }
+
+      const deltaRows = sim.getCurrentScrollSpeed(false) * dt;
+      for (const cl of skyClouds) {
+        cl.y += deltaRows * cl.speed;
+        if (cl.y > PLAY_ROWS + 4) {
+          cl.y = -4 - Math.random() * 5;
+          cl.x = 4 + Math.random() * (COLS - 10);
+        }
+      }
+      for (const st of spaceStars) {
+        st.y += deltaRows * st.speed;
+        st.phase += dt * 1.4;
+        if (st.y > PLAY_ROWS + 1) {
+          st.y = -1;
+          st.x = 1 + Math.random() * (COLS - 2);
+        }
+      }
+      for (const lm of spaceLandmarks) {
+        lm.y += deltaRows * lm.speed;
+        if (lm.y > PLAY_ROWS + 6) {
+          lm.y = -8 - Math.random() * 14;
+          lm.x = 6 + Math.random() * (COLS - 12);
+        }
+      }
+
+      AudioEngine.tickSpace(dt);
+
+      // Gentle soft wind/starlight wake behind the soaring turtle
+      trailTimer += dt;
+      if (trailTimer >= 0.095) {
+        trailTimer = 0;
+        const p = pal();
+        particles.push({
+          x: sim.turtle.x + (Math.random() * 1.0 - 0.5),
+          y: sim.turtle.y + 1.8,
+          vx: (Math.random() * 2 - 1) * 0.8,
+          vy: 3.5,
+          ch: ['.', ':', "'"][Math.floor(Math.random() * 3)],
+          color: p.hudDim,
+          life: 0.35,
+          maxLife: 0.55,
+        });
+      }
+      return;
+    }
+
     if (sim.state === STATES.PLAYING || sim.state === STATES.ATTRACT) {
       const speed = sim.getCurrentScrollSpeed(sim.state === STATES.ATTRACT);
       const deltaRows = speed * dt;
@@ -1175,7 +1507,7 @@ import { SkilledSolver } from './solver.js';
       }
 
       if (sim.state === STATES.PLAYING) {
-        const diffScale = 1 + Math.min(1.45, sim.distance / 1700);
+        const diffScale = sim.getNominalScrollSpeed(sim.distance) / sim.baseSpeed;
         AudioEngine.tickMusic(dt, diffScale, sim.turtle.chronoTimer > 0);
       }
 
@@ -1293,11 +1625,68 @@ import { SkilledSolver } from './solver.js';
     ctx.rect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
     ctx.clip();
 
-    // 1. Background parallax depth glyphs
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = p.bgGlyph;
-    for (const d of bgDust) {
-      ctx.fillText(d.ch, d.x * cellW, (PLAY_TOP + d.y) * cellH);
+    // 1. Background atmosphere: cavern depth dust OR Free Sky clouds fading into Deep Space
+    if (sim.state === STATES.FREE_SKY) {
+      const skyT = sim.skyTime;
+      // Cloud visibility: fades in over 0..3s, holds through 18s, fades smoothly out 18..38s
+      const cloudIn = Math.min(1, skyT / 3.0);
+      const cloudOut = skyT <= 18 ? 1 : Math.max(0, 1 - (skyT - 18) / 20);
+      const cloudVis = cloudIn * cloudOut;
+
+      // Space visibility: begins emerging gently at 20s, fully serene by 44s
+      const spaceVis = skyT <= 20 ? 0 : Math.min(1, (skyT - 20) / 24);
+
+      // Subtle atmospheric twilight tint that fades completely into dark space
+      if (cloudVis > 0.01) {
+        const skyTint = p.id === 'P39'
+          ? `rgba(110, 62, 18, ${(0.14 * cloudVis).toFixed(3)})`
+          : (p.id === 'P31'
+            ? `rgba(24, 92, 52, ${(0.12 * cloudVis).toFixed(3)})`
+            : `rgba(34, 82, 126, ${(0.20 * cloudVis).toFixed(3)})`);
+        const grad = ctx.createLinearGradient(0, PLAY_TOP * cellH, 0, PLAY_BOT * cellH);
+        grad.addColorStop(0, skyTint);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
+      }
+
+      // Faded drifting ASCII clouds beneath the turtle
+      if (cloudVis > 0.02) {
+        ctx.shadowBlur = 0;
+        const cloudColor = p.id === 'P39' ? '#d9a45b' : (p.id === 'P31' ? '#5ed188' : '#8cb8d6');
+        for (const cl of skyClouds) {
+          ctx.globalAlpha = cl.alpha * cloudVis;
+          for (let li = 0; li < cl.art.length; li++) {
+            drawStrFloat(cl.art[li], cl.x, PLAY_TOP + cl.y + li, cloudColor, 0, true);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Faded deep-space stars & distant celestial silhouettes beneath the turtle
+      if (spaceVis > 0.01) {
+        ctx.shadowBlur = 0;
+        const starColor = p.id === 'P39' ? '#e8c488' : (p.id === 'P31' ? '#7ce8a3' : '#b7d4e8');
+        for (const st of spaceStars) {
+          const twinkle = 0.65 + 0.35 * Math.sin(st.phase);
+          ctx.globalAlpha = (0.14 + 0.24 * twinkle) * spaceVis;
+          ctx.fillStyle = starColor;
+          ctx.fillText(st.ch, st.x * cellW, (PLAY_TOP + st.y) * cellH);
+        }
+        for (const lm of spaceLandmarks) {
+          ctx.globalAlpha = lm.alpha * spaceVis;
+          for (let li = 0; li < lm.art.length; li++) {
+            drawStrFloat(lm.art[li], lm.x, PLAY_TOP + lm.y + li, starColor, 0, true);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+    } else {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = p.bgGlyph;
+      for (const d of bgDust) {
+        ctx.fillText(d.ch, d.x * cellW, (PLAY_TOP + d.y) * cellH);
+      }
     }
 
     if (t.chronoTimer > 0) {
@@ -1305,9 +1694,10 @@ import { SkilledSolver } from './solver.js';
       ctx.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH);
     }
 
-    // 2. Tunnel walls & fork pillars
+    // 2. Tunnel walls & fork pillars (flares away smoothly on open-sky rows)
     for (let i = 0; i < sim.tunnelRows.length; i++) {
       const row = sim.tunnelRows[i];
+      if (row.openSky) continue;
       const screenRow = PLAY_TOP + (i - 2) + sim.scrollRowAccum;
       if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_BOT + 0.5) continue;
 
@@ -1329,7 +1719,7 @@ import { SkilledSolver } from './solver.js';
         ctx.fillText(ch, c * cellW, py);
       }
 
-      if ((s & 3) === 0 && row.left + 1 < row.right) {
+      if ((s & 3) === 0 && row.left >= 0 && row.left + 1 < row.right) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = zPal.wallDeep;
         ctx.fillText('.', (row.left + 1) * cellW, py);
@@ -1349,7 +1739,7 @@ import { SkilledSolver } from './solver.js';
         ctx.fillText(ch, c * cellW, py);
       }
 
-      if ((s & 5) === 0 && row.right - 1 > row.left) {
+      if ((s & 5) === 0 && row.right < COLS && row.right - 1 > row.left) {
         ctx.shadowBlur = 0;
         ctx.fillStyle = zPal.wallDeep;
         ctx.fillText('.', (row.right - 1) * cellW, py);
@@ -1499,8 +1889,8 @@ import { SkilledSolver } from './solver.js';
     }
     ctx.globalAlpha = 1;
 
-    // 7. Zone banner
-    if (bannerTimer > 0 && sim.state === STATES.PLAYING) {
+    // 7. Zone / Summit banner
+    if (bannerTimer > 0 && (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
       ctx.globalAlpha = Math.min(1, bannerTimer * 1.5);
       const by = PLAY_TOP + 5.5;
       const boxW = Math.max(bannerText.length, bannerSub.length) + 6;
@@ -1551,25 +1941,43 @@ import { SkilledSolver } from './solver.js';
     drawStr('SCORE', 1, 0.25, p.hudDim, 0);
     drawStr(scoreStr, 7, 0.25, p.hudBright, 9);
     drawStr('ALT', 16, 0.25, p.hudDim, 0);
-    drawStr(depthStr, 20, 0.25, p.star, 8);
-    drawStr(`x${mult}`, 27, 0.25, mult > 1 ? p.double : p.hudDim, mult > 1 ? 10 : 0);
+    if (sim.state === STATES.FREE_SKY) {
+      drawStr('SUMMIT', 20, 0.25, p.hudBright, 10);
+    } else {
+      drawStr(depthStr, 20, 0.25, p.star, 8);
+      drawStr(`x${mult}`, 28, 0.25, mult > 1 ? p.double : p.hudDim, mult > 1 ? 10 : 0);
+    }
     drawStr('HIGH', 39, 0.25, p.hudDim, 0);
     drawStr(bestStr, 44, 0.25, p.hud, 7);
 
-    drawStr(`Z${sim.zoneIdx + 1}:${zName}`, 1, 1.25, p.zones[sim.zoneIdx].wallEdge, 6);
-    if (sim.combo > 0) {
-      const barFill = Math.ceil((sim.comboTimer / 3.2) * 8);
-      const bar = '#'.repeat(barFill) + '.'.repeat(8 - barFill);
-      drawStr(`COMBO ${String(sim.combo).padStart(2, '0')} [${bar}]`, 31, 1.25, p.star, 7);
+    if (sim.state === STATES.FREE_SKY) {
+      const phaseLabel = sim.skyTime < 18
+        ? 'OPEN SKY // ABOVE THE CLOUDS'
+        : (sim.skyTime < 42 ? 'STRATOSPHERE // FADING INTO SPACE' : 'DEEP SPACE // FREE FLIGHT');
+      drawStr(phaseLabel, 1, 1.25, p.hudBright, 6);
     } else {
-      const spdKts = Math.round(sim.baseSpeed * (1 + Math.min(1.45, sim.distance / 1700)) * 10);
-      drawStr(`VEL:${spdKts}KT`, 43, 1.25, p.hudDim, 0);
+      drawStr(`L${sim.loopCount} Z${sim.zoneIdx + 1}:${zName}`, 1, 1.25, p.zones[sim.zoneIdx].wallEdge, 6);
+      if (sim.combo > 0) {
+        const barFill = Math.ceil((sim.comboTimer / 3.2) * 8);
+        const bar = '#'.repeat(barFill) + '.'.repeat(8 - barFill);
+        drawStr(`COMBO ${String(sim.combo).padStart(2, '0')} [${bar}]`, 31, 1.25, p.star, 7);
+      } else {
+        const spdKts = Math.round(sim.getNominalScrollSpeed(sim.distance) * 10);
+        drawStr(`VEL:${spdKts}KT`, 43, 1.25, p.hudDim, 0);
+      }
     }
 
     drawStr('='.repeat(COLS), 0, 2.2, p.hudDim, 0);
     drawStr('-'.repeat(COLS), 0, PLAY_BOT, p.hudDim, 0);
 
     const botRow = PLAY_BOT + 0.85;
+    if (sim.state === STATES.FREE_SKY) {
+      drawStr('SUMMIT CLEARED', 1, botRow, p.star, 8);
+      const hint = 'SPACE: NEW RUN';
+      drawStr(hint, COLS - hint.length - 1, botRow, p.hudDim, 0);
+      return;
+    }
+
     let cursor = 1;
     const t = sim.turtle;
     const drawChip = (tag, active, timer, maxT, col) => {
@@ -1766,7 +2174,7 @@ import { SkilledSolver } from './solver.js';
   function startOrRestart() {
     if (pendingHighScore) return;
     AudioEngine.init();
-    if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
+    if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER || sim.state === STATES.FREE_SKY) {
       resetGame(STATES.PLAYING, activeSeed);
     } else if (sim.state === STATES.PAUSED) {
       sim.state = STATES.PLAYING;
@@ -1892,6 +2300,19 @@ import { SkilledSolver } from './solver.js';
   btnScan.addEventListener('click', () => { toggleScan(); btnScan.blur(); });
   btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
 
+  btnVictoryRestart.addEventListener('click', (e) => {
+    e.stopPropagation();
+    resetGame(STATES.PLAYING, activeSeed);
+  });
+  btnVictoryNextSeed.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cycleSeed();
+  });
+  btnVictoryHide.addEventListener('click', (e) => {
+    e.stopPropagation();
+    victoryBanner.classList.remove('active');
+  });
+
   // =========================================================================
   // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR FOR BIT-EXACT DETERMINISM)
   // =========================================================================
@@ -1948,16 +2369,26 @@ import { SkilledSolver } from './solver.js';
     setAutoPlay: (on) => {
       autoPlayEnabled = Boolean(on);
       updateSeedChrome();
-      if (autoPlayEnabled && sim.state !== STATES.PLAYING) {
+      if (autoPlayEnabled && sim.state !== STATES.PLAYING && sim.state !== STATES.FREE_SKY) {
         resetGame(STATES.PLAYING, activeSeed);
       }
+    },
+    jumpToSummit: (dist) => {
+      resetGame(STATES.PLAYING, activeSeed);
+      runUsedPreview = true;
+      sim.jumpNearSummit(dist);
     },
   };
 
   applyPhosphorChrome();
   updateSeedChrome();
   initBgDust();
-  if (autoPlayEnabled) {
+  initSkyBackdrop();
+  if (previewSummitMode) {
+    runUsedPreview = true;
+    sim.jumpNearSummit();
+    showBanner('FINAL ASCENT', 'BREAK THROUGH TO THE SKY');
+  } else if (autoPlayEnabled) {
     showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
   }
   loadVerifiedSeeds();

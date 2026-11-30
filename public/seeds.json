@@ -1,79 +1,103 @@
 {
   "version": 2,
-  "generatedAt": "2026-11-30T16:06:29.152Z",
-  "horizonMeters": 12000,
+  "generatedAt": "2026-11-30T16:39:42.655Z",
+  "summitAltitudeMeters": 10500,
   "seeds": [
     {
-      "id": "TERRAPIN-01",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.58,
-      "lethalPressurePct": 25.9,
-      "centerBotCrashMeters": 100,
-      "greedyBotCrashMeters": 99
-    },
-    {
-      "id": "TERRAPIN-02",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.6,
-      "lethalPressurePct": 28,
-      "centerBotCrashMeters": 94,
-      "greedyBotCrashMeters": 212
-    },
-    {
-      "id": "TERRAPIN-03",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.77,
-      "lethalPressurePct": 27.9,
-      "centerBotCrashMeters": 169,
-      "greedyBotCrashMeters": 83
-    },
-    {
-      "id": "TERRAPIN-04",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.76,
-      "lethalPressurePct": 25.8,
-      "centerBotCrashMeters": 46,
-      "greedyBotCrashMeters": 132
-    },
-    {
-      "id": "TERRAPIN-05",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.73,
-      "lethalPressurePct": 27.6,
-      "centerBotCrashMeters": 88,
-      "greedyBotCrashMeters": 87
-    },
-    {
-      "id": "TERRAPIN-06",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.7,
-      "lethalPressurePct": 26.1,
-      "centerBotCrashMeters": 97,
-      "greedyBotCrashMeters": 93
-    },
-    {
-      "id": "TERRAPIN-07",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.82,
-      "lethalPressurePct": 28.1,
-      "centerBotCrashMeters": 70,
-      "greedyBotCrashMeters": 219
-    },
-    {
       "id": "TERRAPIN-09",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.61,
-      "lethalPressurePct": 26.5,
-      "centerBotCrashMeters": 184,
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.44,
+      "lethalPressurePct": 33.9,
+      "loopPressurePct": [
+        9.2,
+        36.7,
+        41.5,
+        49.4,
+        51.8
+      ],
+      "centerBotCrashMeters": 168,
       "greedyBotCrashMeters": 34
     },
     {
+      "id": "TERRAPIN-10",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.37,
+      "lethalPressurePct": 32.8,
+      "loopPressurePct": [
+        7.3,
+        33.8,
+        45.8,
+        49.4,
+        46.9
+      ],
+      "centerBotCrashMeters": 34,
+      "greedyBotCrashMeters": 102
+    },
+    {
       "id": "TERRAPIN-11",
-      "verifiedHorizonMeters": 12000,
-      "obsPer100m": 12.67,
-      "lethalPressurePct": 26.3,
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.41,
+      "lethalPressurePct": 33.7,
+      "loopPressurePct": [
+        8.5,
+        38,
+        41.2,
+        49.7,
+        50.5
+      ],
       "centerBotCrashMeters": 131,
-      "greedyBotCrashMeters": 256
+      "greedyBotCrashMeters": 313
+    },
+    {
+      "id": "TERRAPIN-12",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.54,
+      "lethalPressurePct": 33.1,
+      "loopPressurePct": [
+        8.7,
+        30.9,
+        45,
+        48.2,
+        52.4
+      ],
+      "centerBotCrashMeters": 168,
+      "greedyBotCrashMeters": 117
+    },
+    {
+      "id": "TERRAPIN-15",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.39,
+      "lethalPressurePct": 33.8,
+      "loopPressurePct": [
+        9.8,
+        31.9,
+        43.7,
+        47,
+        56.6
+      ],
+      "centerBotCrashMeters": 106,
+      "greedyBotCrashMeters": 106
+    },
+    {
+      "id": "TERRAPIN-16",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.59,
+      "lethalPressurePct": 33.1,
+      "loopPressurePct": [
+        7.8,
+        34.8,
+        38.8,
+        48.8,
+        55.6
+      ],
+      "centerBotCrashMeters": 109,
+      "greedyBotCrashMeters": 83
     }
   ]
 }
