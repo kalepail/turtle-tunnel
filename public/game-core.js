@@ -27,6 +27,11 @@ export const SHELL_HALF = 1.55;
 export const TURTLE_ACCEL = 135;
 export const TURTLE_MAX_VX = 28;
 export const TURTLE_MAX_VY = 18;
+// Direct-step pointer/touch speed ceilings (cols/s, rows/s):
+// Fast enough to match brisk cross-cavern thumb flicks 1:1 with zero rubber-band tail;
+// continuous multi-substep collision checks prevent tunneling on fast pointer steps.
+export const POINTER_MAX_VX = 280;
+export const POINTER_MAX_VY = 180;
 export const TURTLE_MIN_X = 2.5;
 export const TURTLE_MAX_X = COLS - 3.5;
 export const TURTLE_MIN_Y = 1.6;
@@ -326,6 +331,9 @@ export class TerrapinSim {
       chronoTimer: 0,
       doubleTimer: 0,
       nearMissCooldown: 0,
+      pointerDriven: false,
+      _sweepPrevX: COLS / 2,
+      _sweepPrevY: PLAY_ROWS - 6.5,
     };
 
     this.tunnelRows = [];
@@ -1120,16 +1128,22 @@ export class TerrapinSim {
         this.tunnelRows.unshift(this.makeTunnelRow(this.generatedRows++, false));
       }
 
-      // Free-flight steering across the full open sky (keyboard or relative touch)
+      // Free-flight steering across the full open sky (keyboard or direct-step touch)
       const inp = input || {};
       if (inp.pointerActive) {
-        const desiredVx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, (inp.pointerTargetX - t.x) * 14));
-        const desiredVy = Math.max(-TURTLE_MAX_VY, Math.min(TURTLE_MAX_VY, (inp.pointerTargetY - t.y) * 12));
-        const maxDvX = TURTLE_ACCEL * dt;
-        const maxDvY = TURTLE_ACCEL * 0.9 * dt;
-        t.vx += Math.max(-maxDvX, Math.min(maxDvX, desiredVx - t.vx));
-        t.vy += Math.max(-maxDvY, Math.min(maxDvY, desiredVy - t.vy));
+        const maxStepX = POINTER_MAX_VX * dt;
+        const maxStepY = POINTER_MAX_VY * dt;
+        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
+        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
+        t.vx = stepX / dt;
+        t.vy = stepY / dt;
+        t.pointerDriven = true;
       } else {
+        if (t.pointerDriven) {
+          t.vx = 0;
+          t.vy = 0;
+          t.pointerDriven = false;
+        }
         let ax = 0;
         let ay = 0;
         if (inp.left) ax -= TURTLE_ACCEL * 0.85;
@@ -1151,9 +1165,18 @@ export class TerrapinSim {
         }
       }
 
+      t._sweepPrevX = t.x;
+      t._sweepPrevY = t.y;
       t.x = Math.max(TURTLE_MIN_X + 0.5, Math.min(TURTLE_MAX_X - 0.5, t.x + t.vx * dt));
       t.y = Math.max(SKY_MIN_Y, Math.min(SKY_MAX_Y, t.y + t.vy * dt));
-      t.bank = Math.max(-1, Math.min(1, t.vx / 14));
+      const targetSkyBank = Math.max(-1, Math.min(1, t.vx / 14));
+      if (inp.pointerActive) {
+        const bankAlpha = 1 - Math.exp(-16 * dt);
+        t.bank += (targetSkyBank - t.bank) * bankAlpha;
+        if (Math.abs(t.bank) < 0.02 && Math.abs(targetSkyBank) < 0.02) t.bank = 0;
+      } else {
+        t.bank = targetSkyBank;
+      }
 
       // Let any leftover cavern entities finish drifting peacefully offscreen
       for (let i = this.collectibles.length - 1; i >= 0; i--) {
@@ -1301,13 +1324,23 @@ export class TerrapinSim {
       const dampXBase = this.zoneIdx === 5 ? 0.015 : 0.0005;
 
       if (inp.pointerActive) {
-        const desiredVx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, (inp.pointerTargetX - t.x) * 16));
-        const desiredVy = Math.max(-maxVyUp, Math.min(maxVyDown, (inp.pointerTargetY - t.y) * 16));
-        const maxDvX = TURTLE_ACCEL * dt;
-        const maxDvY = (desiredVy > t.vy ? Math.max(TURTLE_ACCEL * 0.9, accelDown) : TURTLE_ACCEL * 0.9) * dt;
-        t.vx += Math.max(-maxDvX, Math.min(maxDvX, desiredVx - t.vx));
-        t.vy += Math.max(-maxDvY, Math.min(maxDvY, desiredVy - t.vy));
+        // Direct-step 1:1 tracking (Phoenix 2 / DoDonPachi model):
+        // Zero acceleration ramp and zero stopping overshoot; continuous multi-substep
+        // collision sweeps below prevent tunneling through walls, lasers, or hazards.
+        const maxStepX = POINTER_MAX_VX * dt;
+        const maxStepY = POINTER_MAX_VY * dt;
+        const stepX = Math.max(-maxStepX, Math.min(maxStepX, inp.pointerTargetX - t.x));
+        const stepY = Math.max(-maxStepY, Math.min(maxStepY, inp.pointerTargetY - t.y));
+        t.vx = stepX / dt;
+        t.vy = stepY / dt;
+        t.pointerDriven = true;
       } else {
+        if (t.pointerDriven) {
+          // Stop cleanly on finger release instead of coasting into a wall
+          t.vx = 0;
+          t.vy = 0;
+          t.pointerDriven = false;
+        }
         let ax = 0;
         let ay = 0;
         if (inp.left) ax -= TURTLE_ACCEL;
@@ -1331,17 +1364,29 @@ export class TerrapinSim {
       }
 
       if (curFx !== 0) {
-        t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + curFx * dt));
+        const curCapX = t.pointerDriven ? POINTER_MAX_VX : TURTLE_MAX_VX;
+        t.vx = Math.max(-curCapX, Math.min(curCapX, t.vx + curFx * dt));
       }
       if (curFy !== 0) {
-        t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + curFy * dt));
+        const curCapUp = t.pointerDriven ? POINTER_MAX_VY : maxVyUp;
+        const curCapDown = t.pointerDriven ? POINTER_MAX_VY : maxVyDown;
+        t.vy = Math.max(-curCapUp, Math.min(curCapDown, t.vy + curFy * dt));
       }
 
+      t._sweepPrevX = t.x;
+      t._sweepPrevY = t.y;
       t.x += t.vx * dt;
       t.y += t.vy * dt;
       t.x = Math.max(TURTLE_MIN_X, Math.min(TURTLE_MAX_X, t.x));
       t.y = Math.max(TURTLE_MIN_Y, Math.min(TURTLE_MAX_Y, t.y));
-      t.bank = Math.max(-1, Math.min(1, t.vx / 14));
+      const targetBank = Math.max(-1, Math.min(1, t.vx / 14));
+      if (inp.pointerActive) {
+        const bankAlpha = 1 - Math.exp(-16 * dt);
+        t.bank += (targetBank - t.bank) * bankAlpha;
+        if (Math.abs(t.bank) < 0.02 && Math.abs(targetBank) < 0.02) t.bank = 0;
+      } else {
+        t.bank = targetBank;
+      }
     }
 
     // Update & check collectibles
@@ -1375,10 +1420,20 @@ export class TerrapinSim {
     }
 
     const timeScale = t.chronoTimer > 0 ? 0.56 : 1.0;
+    const swDx = t.pointerDriven ? (t.x - t._sweepPrevX) : 0;
+    const swDy = t.pointerDriven ? (t.y - t._sweepPrevY) : 0;
+    // Dynamic substep count for pointer sweeps: guarantees <= 0.55 col X / <= 0.45 row Y
+    // sample spacing even at 280 cols/s, eliminating quarter-tick tunneling.
+    const pointerSweepSteps = t.pointerDriven && (Math.abs(swDx) > 0.55 || Math.abs(swDy) > 0.45)
+      ? Math.min(10, Math.ceil(Math.max(Math.abs(swDx) / 0.55, Math.abs(swDy) / 0.45)))
+      : 1;
 
     // Update & check obstacles
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const ob = this.obstacles[i];
+      const prevObX = ob.x;
+      const prevObY = ob.y;
+      const prevObPhase = ob.phase;
       ob.y += deltaRows;
 
       if (ob.type === 'DRONE') {
@@ -1460,27 +1515,68 @@ export class TerrapinSim {
         let hit = false;
         let close = false;
 
-        if (ob.type === 'LASER') {
-          if (isLaserActive(ob) && Math.abs(t.y - ob.y) < 0.95 && t.x > ob.left && t.x < ob.right) {
-            hit = true;
-          }
-        } else if (ob.type === 'SWEEP_LASER') {
-          const seg = getSweepLaserSegment(ob);
-          const dSq = segmentEllipseDistSq(t.x, t.y, seg.ax, seg.ay, seg.bx, seg.by, 1.35, 0.95);
-          if (dSq < 1.0) {
-            hit = true;
-          } else if (!ob.nearMissed && dSq < 2.65 && ob.y > t.y) {
-            close = true;
+        if (pointerSweepSteps === 1) {
+          if (ob.type === 'LASER') {
+            if (isLaserActive(ob) && Math.abs(t.y - ob.y) < 0.95 && t.x > ob.left && t.x < ob.right) {
+              hit = true;
+            }
+          } else if (ob.type === 'SWEEP_LASER') {
+            const seg = getSweepLaserSegment(ob);
+            const dSq = segmentEllipseDistSq(t.x, t.y, seg.ax, seg.ay, seg.bx, seg.by, 1.35, 0.95);
+            if (dSq < 1.0) {
+              hit = true;
+            } else if (!ob.nearMissed && dSq < 2.65 && ob.y > t.y) {
+              close = true;
+            }
+          } else {
+            const dx = Math.abs(t.x - ob.x);
+            const dy = Math.abs(t.y - ob.y);
+            const hx = ob.w * 0.5 + 1.15;
+            const hy = ob.h * 0.5 + 0.8;
+            if (dx < hx && dy < hy) {
+              hit = true;
+            } else if (!ob.nearMissed && dx < hx + 2.3 && dy < hy + 1.1 && ob.y > t.y) {
+              close = true;
+            }
           }
         } else {
-          const dx = Math.abs(t.x - ob.x);
-          const dy = Math.abs(t.y - ob.y);
-          const hx = ob.w * 0.5 + 1.15;
-          const hy = ob.h * 0.5 + 0.8;
-          if (dx < hx && dy < hy) {
-            hit = true;
-          } else if (!ob.nearMissed && dx < hx + 2.3 && dy < hy + 1.1 && ob.y > t.y) {
-            close = true;
+          // Continuous-time multi-substep sweep: evaluates turtle, drone X, laser phase,
+          // sweeping laser angle, and vertical scroll at each intermediate frac in (0, 1].
+          for (let si = 1; si <= pointerSweepSteps; si++) {
+            const frac = si / pointerSweepSteps;
+            const sx = t._sweepPrevX + swDx * frac;
+            const sy = t._sweepPrevY + swDy * frac;
+            const obX = prevObX + (ob.x - prevObX) * frac;
+            const obY = prevObY + (ob.y - prevObY) * frac;
+
+            if (ob.type === 'LASER') {
+              const sPhase = prevObPhase + (ob.phase - prevObPhase) * frac;
+              if (isLaserActive({ phase: sPhase }) && Math.abs(sy - obY) < 0.95 && sx > ob.left && sx < ob.right) {
+                hit = true;
+                break;
+              }
+            } else if (ob.type === 'SWEEP_LASER') {
+              const sPhase = prevObPhase + (ob.phase - prevObPhase) * frac;
+              const seg = getSweepLaserSegment(ob, obY, sPhase);
+              const dSq = segmentEllipseDistSq(sx, sy, seg.ax, seg.ay, seg.bx, seg.by, 1.35, 0.95);
+              if (dSq < 1.0) {
+                hit = true;
+                break;
+              } else if (si === pointerSweepSteps && !ob.nearMissed && dSq < 2.65 && ob.y > t.y) {
+                close = true;
+              }
+            } else {
+              const dx = Math.abs(sx - obX);
+              const dy = Math.abs(sy - obY);
+              const hx = ob.w * 0.5 + 1.15;
+              const hy = ob.h * 0.5 + 0.8;
+              if (dx < hx && dy < hy) {
+                hit = true;
+                break;
+              } else if (si === pointerSweepSteps && !ob.nearMissed && dx < hx + 2.3 && dy < hy + 1.1 && ob.y > t.y) {
+                close = true;
+              }
+            }
           }
         }
 
@@ -1517,6 +1613,8 @@ export class TerrapinSim {
       if (!pr) continue;
 
       if (pr.type === 'BOLT') {
+        const prevPrX = pr.x;
+        const prevPrY = pr.y;
         pr.x += pr.vx * dt * timeScale;
         pr.y += deltaRows;
 
@@ -1539,9 +1637,25 @@ export class TerrapinSim {
         }
 
         if (!isAttract) {
+          let hitBolt = false;
+          if (pointerSweepSteps === 1) {
+            hitBolt = Math.abs(t.x - pr.x) < 1.7 && Math.abs(t.y - pr.y) < 1.05;
+          } else {
+            for (let si = 1; si <= pointerSweepSteps; si++) {
+              const frac = si / pointerSweepSteps;
+              const sx = t._sweepPrevX + swDx * frac;
+              const sy = t._sweepPrevY + swDy * frac;
+              const px = prevPrX + (pr.x - prevPrX) * frac;
+              const py = prevPrY + (pr.y - prevPrY) * frac;
+              if (Math.abs(sx - px) < 1.7 && Math.abs(sy - py) < 1.05) {
+                hitBolt = true;
+                break;
+              }
+            }
+          }
           const dx = Math.abs(t.x - pr.x);
           const dy = Math.abs(t.y - pr.y);
-          if (dx < 1.7 && dy < 1.05) {
+          if (hitBolt) {
             if (t.turboTimer > 0) {
               this.awardPoints(100, pr.x, pr.y, 'turbo', 'SMASH +');
               this.emit({ type: 'SMASH', x: pr.x, y: pr.y });
@@ -1583,6 +1697,8 @@ export class TerrapinSim {
         const maxTurn = pr.turnRate * dt * timeScale;
         pr.ang += Math.max(-maxTurn, Math.min(maxTurn, angDiff));
 
+        const prevPrX = pr.x;
+        const prevPrY = pr.y;
         pr.x += Math.cos(pr.ang) * pr.speed * dt * timeScale;
         pr.y += Math.sin(pr.ang) * pr.speed * SEEKER_Y_SCALE * dt * timeScale;
 
@@ -1676,9 +1792,25 @@ export class TerrapinSim {
 
         // 4. Seeker vs Turtle
         if (!isAttract) {
+          let hitSeeker = false;
+          if (pointerSweepSteps === 1) {
+            hitSeeker = Math.abs(t.x - pr.x) < 1.65 && Math.abs(t.y - pr.y) < 1.15;
+          } else {
+            for (let si = 1; si <= pointerSweepSteps; si++) {
+              const frac = si / pointerSweepSteps;
+              const sx = t._sweepPrevX + swDx * frac;
+              const sy = t._sweepPrevY + swDy * frac;
+              const px = prevPrX + (pr.x - prevPrX) * frac;
+              const py = prevPrY + (pr.y - prevPrY) * frac;
+              if (Math.abs(sx - px) < 1.65 && Math.abs(sy - py) < 1.15) {
+                hitSeeker = true;
+                break;
+              }
+            }
+          }
           const dx = Math.abs(t.x - pr.x);
           const dy = Math.abs(t.y - pr.y);
-          if (dx < 1.65 && dy < 1.15) {
+          if (hitSeeker) {
             if (t.turboTimer > 0) {
               this.awardPoints(150, pr.x, pr.y, 'turbo', 'SMASH +');
               this.emit({ type: 'SMASH', x: pr.x, y: pr.y });
@@ -1705,36 +1837,85 @@ export class TerrapinSim {
 
     // Check tunnel wall & fork pillar collision
     if (!isAttract) {
-      const checkRows = [this.getRowAtY(t.y - 0.5), this.getRowAtY(t.y + 0.5)];
-      for (const row of checkRows) {
-        if (!row || row.openSky) continue;
-        const hitLeftWall = row.left >= 0 && (t.x - SHELL_HALF) <= row.left;
-        const hitRightWall = row.right < COLS && (t.x + SHELL_HALF) >= row.right;
-        const hitFork = row.forkLeft > 0 && (t.x + SHELL_HALF) >= row.forkLeft && (t.x - SHELL_HALF) <= row.forkRight;
+      if (pointerSweepSteps === 1) {
+        // Exact original sequential wall-row check (preserves 100% keyboard/solver/turbo determinism)
+        const checkRows = [this.getRowAtY(t.y - 0.5), this.getRowAtY(t.y + 0.5)];
+        for (const row of checkRows) {
+          if (!row || row.openSky) continue;
+          const hitLeftWall = row.left >= 0 && (t.x - SHELL_HALF) <= row.left;
+          const hitRightWall = row.right < COLS && (t.x + SHELL_HALF) >= row.right;
+          const hitFork = row.forkLeft > 0 && (t.x + SHELL_HALF) >= row.forkLeft && (t.x - SHELL_HALF) <= row.forkRight;
 
-        if (hitLeftWall || hitRightWall || hitFork) {
-          if (t.turboTimer > 0) {
-            if (hitLeftWall) { t.x = row.left + SHELL_HALF + 0.5; t.vx = Math.abs(t.vx) * 0.5 + 4; }
-            if (hitRightWall) { t.x = row.right - SHELL_HALF - 0.5; t.vx = -Math.abs(t.vx) * 0.5 - 4; }
-            if (hitFork) {
-              const midFork = (row.forkLeft + row.forkRight) / 2;
-              t.x = t.x < midFork ? row.forkLeft - SHELL_HALF - 0.5 : row.forkRight + SHELL_HALF + 0.5;
+          if (hitLeftWall || hitRightWall || hitFork) {
+            if (t.turboTimer > 0) {
+              if (hitLeftWall) { t.x = row.left + SHELL_HALF + 0.5; t.vx = Math.abs(t.vx) * 0.5 + 4; }
+              if (hitRightWall) { t.x = row.right - SHELL_HALF - 0.5; t.vx = -Math.abs(t.vx) * 0.5 - 4; }
+              if (hitFork) {
+                const midFork = (row.forkLeft + row.forkRight) / 2;
+                t.x = t.x < midFork ? row.forkLeft - SHELL_HALF - 0.5 : row.forkRight + SHELL_HALF + 0.5;
+              }
+              this.emit({ type: 'WALL_BOUNCE', x: t.x, y: t.y });
+              if (t.pointerDriven) break; // prevent double-bounce / WALL_BOUNCE flood on touch
+            } else {
+              this.handleCrash(hitFork ? 'SMASHED INTO FORK PILLAR' : 'SCRAPED CAVERN WALL');
+              if (this.state !== STATES.PLAYING) return;
+              break;
             }
-            this.emit({ type: 'WALL_BOUNCE', x: t.x, y: t.y });
-          } else {
-            this.handleCrash(hitFork ? 'SMASHED INTO FORK PILLAR' : 'SCRAPED CAVERN WALL');
-            if (this.state !== STATES.PLAYING) return;
-            break;
+          } else if (t.nearMissCooldown <= 0) {
+            const nearLeft = (t.x - SHELL_HALF) - row.left < 1.1;
+            const nearRight = row.right - (t.x + SHELL_HALF) < 1.1;
+            // Deterministic wall-skim trigger (no gameplay RNG burn)
+            if ((nearLeft || nearRight) && (this.tick % 13 === 0)) {
+              t.nearMissCooldown = 0.9;
+              this.nearMissCount++;
+              this.awardPoints(35, t.x, t.y - 2, 'hudBright', 'WALL SKIM +');
+              this.emit({ type: 'NEAR_MISS', x: t.x, y: t.y });
+            }
           }
-        } else if (t.nearMissCooldown <= 0) {
-          const nearLeft = (t.x - SHELL_HALF) - row.left < 1.1;
-          const nearRight = row.right - (t.x + SHELL_HALF) < 1.1;
-          // Deterministic wall-skim trigger (no gameplay RNG burn)
-          if ((nearLeft || nearRight) && (this.tick % 13 === 0)) {
-            t.nearMissCooldown = 0.9;
-            this.nearMissCount++;
-            this.awardPoints(35, t.x, t.y - 2, 'hudBright', 'WALL SKIM +');
-            this.emit({ type: 'NEAR_MISS', x: t.x, y: t.y });
+        }
+      } else {
+        // Continuous-time pointer wall/fork sweep in scrolling coordinates
+        let bouncedThisTick = false;
+        for (let si = 1; si <= pointerSweepSteps && !bouncedThisTick; si++) {
+          const frac = si / pointerSweepSteps;
+          let wx = t._sweepPrevX + swDx * frac;
+          // Evaluate row lookup at intermediate scroll time (rows shifted down by deltaRows * (1 - frac))
+          const wyScroll = (t._sweepPrevY + swDy * frac) + deltaRows * (1 - frac);
+          const checkRows = [this.getRowAtY(wyScroll - 0.5), this.getRowAtY(wyScroll + 0.5)];
+          for (const row of checkRows) {
+            if (!row || row.openSky) continue;
+            const hitLeftWall = row.left >= 0 && (wx - SHELL_HALF) <= row.left;
+            const hitRightWall = row.right < COLS && (wx + SHELL_HALF) >= row.right;
+            const hitFork = row.forkLeft > 0 && (wx + SHELL_HALF) >= row.forkLeft && (wx - SHELL_HALF) <= row.forkRight;
+
+            if (hitLeftWall || hitRightWall || hitFork) {
+              if (t.turboTimer > 0) {
+                if (hitLeftWall) { t.x = row.left + SHELL_HALF + 0.5; t.vx = Math.abs(t.vx) * 0.5 + 4; }
+                if (hitRightWall) { t.x = row.right - SHELL_HALF - 0.5; t.vx = -Math.abs(t.vx) * 0.5 - 4; }
+                if (hitFork) {
+                  const midFork = (row.forkLeft + row.forkRight) / 2;
+                  t.x = wx < midFork ? row.forkLeft - SHELL_HALF - 0.5 : row.forkRight + SHELL_HALF + 0.5;
+                }
+                wx = t.x;
+                this.emit({ type: 'WALL_BOUNCE', x: t.x, y: t.y });
+                bouncedThisTick = true;
+                break;
+              } else {
+                this.handleCrash(hitFork ? 'SMASHED INTO FORK PILLAR' : 'SCRAPED CAVERN WALL');
+                if (this.state !== STATES.PLAYING) return;
+                bouncedThisTick = true;
+                break;
+              }
+            } else if (si === pointerSweepSteps && t.nearMissCooldown <= 0) {
+              const nearLeft = (t.x - SHELL_HALF) - row.left < 1.1;
+              const nearRight = row.right - (t.x + SHELL_HALF) < 1.1;
+              if ((nearLeft || nearRight) && (this.tick % 13 === 0)) {
+                t.nearMissCooldown = 0.9;
+                this.nearMissCount++;
+                this.awardPoints(35, t.x, t.y - 2, 'hudBright', 'WALL SKIM +');
+                this.emit({ type: 'NEAR_MISS', x: t.x, y: t.y });
+              }
+            }
           }
         }
       }
