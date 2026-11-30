@@ -1,11 +1,11 @@
 {
-  "name": "terrapin-tunnel-v2",
+  "name": "terrapin-tunnel",
   "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "verify": "node scripts/verify-seeds.mjs",
     "verify:deep": "node scripts/verify-seeds.mjs --fuzz 25 --human-check --powerup-check",
-    "deploy:v2": "npm run verify && wrangler pages deploy public --project-name turtle-tunnel --branch v2"
+    "deploy": "npm run verify && wrangler pages deploy public --project-name turtle-tunnel --branch main"
   }
 }

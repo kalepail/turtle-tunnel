@@ -1,23 +1,18 @@
 # Terrapin Tunnel
 
-An ASCII CRT arcade flyer built with zero runtime dependencies. Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
-
-## Branches
-
-- **`main`** — Original single-file v1 release (`turtle-tunnel.pages.dev`).
-- **`v2`** — Deterministic seeded core (14 verified seeds), 8-biome × 3-loop escalation + Solar Corona finale (`10,500m` → Free Sky → Deep Space), wall turrets, sweeping lasers, matador seeker missiles, automated end-to-end solvability & difficulty verifier, and direct-step 1:1 touch steering with optional Offset Follow (`v2.turtle-tunnel.pages.dev`).
+An ASCII CRT arcade flyer built with zero runtime dependencies (`turtle-tunnel.pages.dev`). Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
 
 ## Controls
 
 - **Keyboard:** `WASD` or Arrow keys to steer, `Space`/`Enter` start or restart, `P` pause, `N` cycle verified seed, `B` toggle live AI solver, `C` phosphor palette, `M` audio, `V` CRT scanlines.
-- **Touch / Pointer (`v2`):** Direct-step 1:1 relative drag by default (`STEER: REL`, `1.0x` sensitivity, zero acceleration ramp, zero stopping overshoot, instant reversal, zero playfield-edge deadzone, continuous-time swept collision on fast flicks, and multi-touch relay). Optional **Offset Follow** mode (`STEER: OFFSET` in `SYS` menu) floats the turtle cleanly above your fingertip on canvas with automatic 1:1 relative fallback in the bottom thumb deck / landscape rails.
-- **URL params (`v2`):**
+- **Touch / Pointer:** Direct-step 1:1 relative drag by default (`STEER: REL`, `1.0x` sensitivity, zero acceleration ramp, zero stopping overshoot, instant reversal, zero playfield-edge deadzone, continuous-time swept collision on fast flicks, and multi-touch relay). Optional **Offset Follow** mode (`STEER: OFFSET` in `SYS` menu) floats the turtle cleanly above your fingertip on canvas with automatic 1:1 relative fallback in the bottom thumb deck / landscape rails.
+- **URL params:**
   - `?seed=TERRAPIN-07` — play a specific verified seed
   - `?autoplay=1` — watch the verified legal-input solver fly live (never submits to leaderboard)
   - `?start=1680` — jump to a specific altitude/zone to preview biomes (e.g. `1260` Clockwork, `1680` Magma Seekers, `2520` Bio Abyss, `10080` Solar Corona)
   - `?preview=summit` — jump near `10,500m` to preview the cavern breach into Free Sky & Deep Space
 
-## Architecture (`v2`)
+## Architecture
 
 | Path | Role |
 | --- | --- |
@@ -28,7 +23,7 @@ An ASCII CRT arcade flyer built with zero runtime dependencies. Pilot a flying t
 | `scripts/verify-seeds.mjs` | Headless Node verifier proving end-to-end Summit Clears and difficulty balance. |
 | `functions/api/scores.js` | Cloudflare Pages Function for the KV-backed global leaderboard. |
 
-## Seed Verification (`v2`)
+## Seed Verification
 
 Requires Node.js 20+.
 
@@ -55,7 +50,7 @@ To deploy with the KV leaderboard:
 cp wrangler.example.toml wrangler.toml
 wrangler kv namespace create LEADERBOARD
 # Paste the KV namespace ID into wrangler.toml (gitignored)
-npm run deploy:v2
+npm run deploy
 ```
 
-For multiple Wrangler profiles, pass `-- --profile <name>` to `npm run deploy:v2`.
+For multiple Wrangler profiles, pass `-- --profile <name>` to `npm run deploy`.
