@@ -784,6 +784,10 @@ html, body {
   text-shadow: 0 0 8px var(--accent);
 }
 
+#btnMobFullscreen {
+  grid-column: 1 / -1;
+}
+
 .sheet-btn.primary:hover,
 .sheet-btn.primary:active {
   background: var(--accent);

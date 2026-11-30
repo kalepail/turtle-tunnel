@@ -274,9 +274,7 @@ function updateTouchPrefsChrome() {
   btnMobGuide.classList.toggle('off', !touchGuideOn);
   btnMobGuide.setAttribute('aria-pressed', String(touchGuideOn));
   if (touchDeckHint) {
-    touchDeckHint.innerHTML = isOffset
-      ? 'DECK: 1:1 STEER &bull; CANVAS: OFFSET FOLLOW'
-      : 'SLIDE THUMB ANYWHERE &bull; 1:1 STEER';
+    touchDeckHint.textContent = isOffset ? 'STEER PAD' : 'DRAG TO STEER';
   }
   if (hasSeenTouch) {
     btnTouchMode.classList.remove('hidden-cap');
@@ -2338,7 +2336,7 @@ if (previewSummitMode) {
     zObj.hint || `SEED ${activeSeed}`
   );
 } else if (autoPlayEnabled) {
-  showBanner('ZONE 1: MOSS GROTTO', `AI VERIFY // ${activeSeed}`);
+  showBanner('ZONE 1: MOSS GROTTO', `AUTOPILOT // ${activeSeed}`);
 }
 let crtBootComplete = false;
 

@@ -34,7 +34,7 @@
 <!-- Twitter / X Card -->
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="Terrapin Tunnel — ASCII CRT Arcade Flyer" />
-<meta name="twitter:description" content="Pilot an ASCII flying turtle up 9 subterranean biomes to breach the Big Sky. Free browser arcade with keyboard and 1:1 touch controls." />
+<meta name="twitter:description" content="Pilot an ASCII flying turtle up 9 subterranean biomes to breach the Big Sky. Free browser arcade with snappy keyboard, mouse, and touch controls." />
 <meta name="twitter:image" content="https://turtle-tunnel.pages.dev/og-card.png" />
 <meta name="twitter:image:alt" content="Terrapin Tunnel ASCII CRT arcade cabinet showing live gameplay in Sunken Clockwork." />
 
@@ -87,7 +87,7 @@
           <p>Terrapin Tunnel is a free browser ASCII CRT arcade flyer. Pilot a flying turtle upward through 9 subterranean biomes to reach the 10,500m Big Sky summit.</p>
           <dl>
             <dt>Controls</dt>
-            <dd>Steer with WASD, Arrow keys, or direct 1:1 relative touch steering. Press Space to start, P to pause, N to cycle seeds, C to switch CRT phosphor palettes, and M to toggle audio.</dd>
+            <dd>Steer with WASD, Arrow keys, or smooth mouse and touch drag. Press Space to start, P to pause, N to cycle seeds, C to switch CRT phosphor palettes, and M to toggle audio.</dd>
             <dt>Biomes</dt>
             <dd>Moss Grotto, Crystal Aquifer, Ancient Ruins, Sunken Clockwork, Magma Chimney, Glacial Rift, Bioluminescent Abyss, Astral Void, and the Solar Corona breach into Free Sky and Deep Space.</dd>
             <dt>Challenges</dt>
@@ -101,7 +101,7 @@
     </div>
 
     <div class="touch-deck" id="touchDeck" aria-label="Touch steering pad">
-      <div class="touch-deck-hint" id="touchDeckHint">SLIDE THUMB ANYWHERE &bull; 1:1 STEER</div>
+      <div class="touch-deck-hint" id="touchDeckHint">DRAG TO STEER</div>
       <div class="touch-deck-anchor" id="touchDeckAnchor" aria-hidden="true"></div>
       <div class="touch-deck-puck" id="touchDeckPuck" aria-hidden="true"></div>
     </div>
@@ -136,8 +136,8 @@
           <span class="dot" aria-hidden="true"></span>FULL
         </button>
       </div>
-      <div class="hw-hint">WASD / 1:1 TOUCH &bull; SPACE START</div>
-      <div class="rail-zone-hint" aria-hidden="true">THUMB<br/>STEER<br/>ZONE</div>
+      <div class="hw-hint">ARROWS / WASD / DRAG &bull; SPACE START</div>
+      <div class="rail-zone-hint" aria-hidden="true">STEER<br/>PAD</div>
     </div>
   </div>
 </main>
@@ -191,7 +191,7 @@
       value="AAA"
       aria-label="Enter 3-letter arcade initials"
     />
-    <div class="initials-sub">ENTER 3 INITIALS &amp; PRESS RETURN</div>
+    <div class="initials-sub">ENTER 3 INITIALS</div>
     <button id="initialsSave" class="initials-save" type="button">[ SAVE SCORE ]</button>
     <div class="ascii-rule" aria-hidden="true">+==========================+</div>
   </div>

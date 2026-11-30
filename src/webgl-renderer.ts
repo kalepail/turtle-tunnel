@@ -184,7 +184,7 @@ void main() {
 `;
 
 const CRT_FS = `#version 300 es
-precision mediump float;
+precision highp float;
 
 uniform sampler2D u_scene;
 uniform vec2 u_texSize;
@@ -879,8 +879,8 @@ export function createWebGLRenderer(
       drawStr(gustTxt, COLS - gustTxt.length - 1, botRow, gustCol, gustBlink ? 11 : 6);
     } else {
       const stateTag = f.autoPlayEnabled && sim.state === STATES.PLAYING
-        ? 'AUTOPILOT'
-        : (sim.state === STATES.ATTRACT ? 'DEMO MODE' : (sim.state === STATES.PAUSED ? 'PAUSED' : 'SEEDED RUN'));
+        ? 'AI PILOT'
+        : (sim.state === STATES.ATTRACT ? 'ATTRACT' : (sim.state === STATES.PAUSED ? 'PAUSED' : 'ASCENDING'));
       drawStr(stateTag, COLS - stateTag.length - 1, botRow, f.autoPlayEnabled ? p.star : p.hudDim, f.autoPlayEnabled ? 8 : 0);
     }
   }
@@ -904,27 +904,31 @@ export function createWebGLRenderer(
       drawStr(TITLE_ART[idx], COLS / 2, by + 1.5 + idx, idx < 2 ? p.hudBright : p.hud, 10, true);
     }
 
-    drawStr(`== SEED: ${f.activeSeed} // 9 BIOMES ==`, COLS / 2, by + 7.2, p.star, 10, true);
+    drawStr('== 9 CAVERNS // BREACH THE SKY ==', COLS / 2, by + 7.2, p.star, 10, true);
 
     const bob = Math.sin(f.sim.globalTime * 4) * 0.2;
     drawStr('  (o)  ', COLS / 2, by + 9.2 + bob, p.turtleHead, 10, true);
     drawStr('_/###\\_', COLS / 2, by + 10.2 + bob, p.turtleShell, 11, true);
     drawStr('\\[#@#]/', COLS / 2, by + 11.2 + bob, p.turtleFlipper, 9, true);
 
+    const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';
     if (Math.floor(f.sim.globalTime * 2.4) % 2 === 0) {
-      drawStr('>>> PRESS SPACE OR TOUCH TO FLY_ <<<', COLS / 2, by + 13.4, p.hudBright, 13, true);
+      drawStr(
+        isTouchUi ? '>>> TAP ANYWHERE TO FLY_ <<<' : '>>> PRESS SPACE OR CLICK TO FLY_ <<<',
+        COLS / 2,
+        by + 13.5,
+        p.hudBright,
+        13,
+        true,
+      );
     }
 
-    const touchHintLine = f.touchMode === 'offset'
-      ? 'OFFSET FOLLOW: TURTLE FLOATS ABOVE THUMB'
-      : '1:1 TOUCH: SLIDE THUMB ANYWHERE BELOW';
-    drawStr(touchHintLine, COLS / 2, by + 15.6, p.hudDim, 0, true);
-    drawStr('* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 16.8, p.star, 6, true);
-    drawStr('[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 18.0, p.shield, 6, true);
-    drawStr('[C] CHRONO SLOW     [2] 2X OVERDRIVE', COLS / 2, by + 19.2, p.double, 6, true);
+    drawStr('* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 15.8, p.star, 6, true);
+    drawStr('[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 17.1, p.shield, 6, true);
+    drawStr('[C] CHRONO SLOW      [2] 2X SCORE', COLS / 2, by + 18.4, p.double, 6, true);
 
     const lbTitle = f.leaderboardGlobal ? '-- GLOBAL HIGH SCORES --' : '-- HIGH SCORES --';
-    drawStr(lbTitle, COLS / 2, by + 21.1, p.hud, 6, true);
+    drawStr(lbTitle, COLS / 2, by + 20.6, p.hud, 6, true);
     const lbLen = Math.min(5, f.highScores.length);
     for (let idx = 0; idx < lbLen; idx++) {
       const entry = f.highScores[idx];
@@ -932,11 +936,11 @@ export function createWebGLRenderer(
       const nm = (entry.name || 'AAA').padEnd(3, ' ');
       const sc = String(entry.score).padStart(7, '0');
       const dp = String(entry.depth || 0).padStart(4, '0') + 'm';
-      drawStr(`${rank} ${nm}  ${sc}  ${dp}`, COLS / 2, by + 22.3 + idx, idx === 0 ? p.star : p.hud, idx === 0 ? 7 : 0, true);
+      drawStr(`${rank} ${nm}  ${sc}  ${dp}`, COLS / 2, by + 21.9 + idx, idx === 0 ? p.star : p.hud, idx === 0 ? 7 : 0, true);
     }
   }
 
-  function renderPauseOverlay(p: PhosphorPalette): void {
+  function renderPauseOverlay(f: RenderFrameState, p: PhosphorPalette): void {
     const bw = 34;
     const bh = 7;
     const bx = Math.floor((COLS - bw) / 2);
@@ -950,8 +954,9 @@ export function createWebGLRenderer(
       drawChar('|', bx, by + r, p.hud, 4);
       drawChar('|', bx + bw - 1, by + r, p.hud, 4);
     }
+    const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';
     drawStr('FLIGHT PAUSED', COLS / 2, by + 2, p.hudBright, 11, true);
-    drawStr('SPACE / P / TOUCH TO RESUME', COLS / 2, by + 4, p.star, 6, true);
+    drawStr(isTouchUi ? 'TAP ANYWHERE TO RESUME' : 'SPACE / P / CLICK TO RESUME', COLS / 2, by + 4, p.star, 6, true);
   }
 
   function renderGameOverOverlay(f: RenderFrameState, p: PhosphorPalette): void {
@@ -979,7 +984,7 @@ export function createWebGLRenderer(
       ['ALTITUDE   ', `${Math.floor(sim.distance)}m`, p.star],
       ['SEED       ', f.activeSeed, p.hud],
       ['GEMS / MAX COMBO', `${sim.gemsCollected} / x${sim.maxCombo}`, p.gem],
-      ['SHAVES / BAITED', `${sim.nearMissCount} / ${sim.missilesBaited}`, p.shield],
+      ['NEAR MISS / BAITED', `${sim.nearMissCount} / ${sim.missilesBaited}`, p.shield],
     ];
 
     for (let idx = 0; idx < rows.length; idx++) {
@@ -998,8 +1003,16 @@ export function createWebGLRenderer(
       drawStr(`${idx + 1}. ${(entry.name || 'AAA').padEnd(3, ' ')}  ${sc}  ${dp}`, COLS / 2, by + 13.6 + idx, idx === 0 ? p.star : p.hud, 0, true);
     }
 
+    const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';
     if (!f.pendingHighScore && Math.floor(sim.globalTime * 2.5) % 2 === 0) {
-      drawStr('PRESS SPACE OR TOUCH TO FLY AGAIN', COLS / 2, by + 19.3, p.hudBright, 12, true);
+      drawStr(
+        isTouchUi ? 'TAP ANYWHERE TO FLY AGAIN' : 'PRESS SPACE OR CLICK TO FLY AGAIN',
+        COLS / 2,
+        by + 19.3,
+        p.hudBright,
+        12,
+        true,
+      );
     }
   }
 
@@ -1562,7 +1575,7 @@ export function createWebGLRenderer(
     }
 
     if (sim.state === STATES.ATTRACT) renderAttractOverlay(f, p);
-    if (sim.state === STATES.PAUSED) renderPauseOverlay(p);
+    if (sim.state === STATES.PAUSED) renderPauseOverlay(f, p);
     if (sim.state === STATES.GAMEOVER) renderGameOverOverlay(f, p);
 
     if (f.flashTimer > 0) {
@@ -1592,7 +1605,7 @@ export function createWebGLRenderer(
       gl.uniform1f(uCrtScanPitch, scanPitch);
       gl.uniform1f(uCrtScanAlpha, scanAlpha);
       gl.uniform1f(uCrtIsMono, p.id === 'P31' || p.id === 'P39' ? 1.0 : 0.0);
-      gl.uniform1f(uCrtTime, performance.now() * 0.001);
+      gl.uniform1f(uCrtTime, (performance.now() * 0.001) % 7.5);
       const acc = parseColor(p.accent);
       gl.uniform3f(uCrtAccent, acc[0], acc[1], acc[2]);
       gl.bindVertexArray(crtVao);
