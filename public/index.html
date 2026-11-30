@@ -915,7 +915,7 @@
         <span class="brand-title">TERRAPIN TUNNEL</span>
       </div>
       <div class="power-cluster">
-        <span id="seedLabel">SEED: TERRAPIN-09</span>
+        <span id="seedLabel">SEED: TERRAPIN-05</span>
         <span class="power-led" id="powerLed"></span>
       </div>
       <div class="mobile-quick-bar" id="mobileQuickBar">
@@ -941,7 +941,7 @@
     <div class="crt-controls" id="crtControls">
       <div class="hw-group">
         <button class="hw-btn" id="btnSeed" type="button" title="Cycle Verified Seed (N)">
-          <span class="dot"></span>SEED: 09
+          <span class="dot"></span>SEED: 05
         </button>
         <button class="hw-btn off" id="btnAuto" type="button" title="Watch Verified AI Solver Fly This Seed (B)">
           <span class="dot"></span>AI: OFF
@@ -979,7 +979,7 @@
       <span class="power-led"></span>
     </div>
     <div class="settings-grid">
-      <button class="sheet-btn" id="btnMobSeed" type="button"><span class="dot"></span>SEED: 09</button>
+      <button class="sheet-btn" id="btnMobSeed" type="button"><span class="dot"></span>SEED: 05</button>
       <button class="sheet-btn off" id="btnMobAuto" type="button"><span class="dot"></span>AI: OFF</button>
       <button class="sheet-btn" id="btnMobPhosphor" type="button"><span class="dot"></span>CRT: RGB</button>
       <button class="sheet-btn" id="btnMobSfx" type="button"><span class="dot"></span>SFX: ON</button>
@@ -1606,6 +1606,22 @@ import { SkilledSolver } from './solver.js';
       powerup: () => {
         [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.10, 'square', 0.07, f * 1.05, i * 0.042));
       },
+      powerupEnd: (kind) => {
+        if (kind === 'TURBO') {
+          noise(0.16, 0.055, 950);
+          tone(520, 0.20, 'sawtooth', 0.055, 155);
+        } else if (kind === 'CHRONO') {
+          tone(240, 0.15, 'triangle', 0.06, 540);
+          tone(620, 0.06, 'square', 0.035, 580, 0.12);
+        } else if (kind === 'MAGNET') {
+          tone(680, 0.07, 'triangle', 0.05, 440, 0.00);
+          tone(440, 0.10, 'sine', 0.05, 250, 0.065);
+        } else {
+          // DOUBLE (2X Overdrive) or generic buff expiry
+          tone(740, 0.07, 'square', 0.045, null, 0.00);
+          tone(494, 0.11, 'square', 0.045, 440, 0.07);
+        }
+      },
       nearMiss: () => {
         tone(880, 0.05, 'triangle', 0.045, 1320);
       },
@@ -1650,8 +1666,8 @@ import { SkilledSolver } from './solver.js';
   // =========================================================================
   const urlParams = new URLSearchParams(window.location.search);
   let verifiedSeeds = [
-    'TERRAPIN-09', 'TERRAPIN-10', 'TERRAPIN-11',
-    'TERRAPIN-12', 'TERRAPIN-15', 'TERRAPIN-16',
+    'TERRAPIN-05', 'TERRAPIN-06', 'TERRAPIN-07',
+    'TERRAPIN-09', 'TERRAPIN-11', 'TERRAPIN-16',
   ];
   let seedIdx = 0;
   let activeSeed = urlParams.get('seed')
@@ -1960,6 +1976,10 @@ import { SkilledSolver } from './solver.js';
         triggerShake(2.5, 0.14);
         const colMap = { SHIELD: p.shield, MAGNET: p.magnet, TURBO: p.turbo, CHRONO: p.chrono, DOUBLE: p.double };
         spawnParticles(ev.x, ev.y, 14, colMap[ev.powerup] || p.accent, ['*', '+', '!'], 12);
+      } else if (ev.type === 'POWERUP_END') {
+        AudioEngine.powerupEnd(ev.powerup);
+        const colMap = { MAGNET: p.magnet, TURBO: p.turbo, CHRONO: p.chrono, DOUBLE: p.double };
+        spawnParticles(ev.x, ev.y, 6, colMap[ev.powerup] || p.hudDim, ['.', ':', '-'], 6);
       } else if (ev.type === 'SMASH') {
         spawnParticles(ev.x, ev.y, 16, p.turbo, ['#', '%', '*', '+'], 16);
         triggerShake(3.5, 0.14);

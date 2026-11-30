@@ -25,10 +25,10 @@ export const TURTLE_MAX_VX = 28;
 export const TURTLE_MAX_VY = 18;
 export const TURTLE_MIN_X = 2.5;
 export const TURTLE_MAX_X = COLS - 3.5;
-export const TURTLE_MIN_Y = PLAY_ROWS * 0.36;
-export const TURTLE_MAX_Y = PLAY_ROWS - 3.2;
-export const SKY_MIN_Y = 3.5;
-export const SKY_MAX_Y = PLAY_ROWS - 3.5;
+export const TURTLE_MIN_Y = 1.6;
+export const TURTLE_MAX_Y = PLAY_ROWS - 1.8;
+export const SKY_MIN_Y = 1.6;
+export const SKY_MAX_Y = PLAY_ROWS - 1.8;
 
 export const LASER_PERIOD = 2.5;
 export const LASER_WARN_AT = 0.75;
@@ -971,7 +971,10 @@ export class TerrapinSim {
       return;
     }
 
+    const hadMagnet = t.magnetTimer > 0;
     const hadTurbo = t.turboTimer > 0;
+    const hadChrono = t.chronoTimer > 0;
+    const hadDouble = t.doubleTimer > 0;
     if (t.invulnTimer > 0) t.invulnTimer = Math.max(0, t.invulnTimer - dt);
     if (t.magnetTimer > 0) t.magnetTimer = Math.max(0, t.magnetTimer - dt);
     if (t.turboTimer > 0) t.turboTimer = Math.max(0, t.turboTimer - dt);
@@ -979,10 +982,15 @@ export class TerrapinSim {
     if (t.doubleTimer > 0) t.doubleTimer = Math.max(0, t.doubleTimer - dt);
     if (t.nearMissCooldown > 0) t.nearMissCooldown = Math.max(0, t.nearMissCooldown - dt);
 
-    // Brief post-Turbo grace window so dropping out of 51 rows/s never instakills on frame 0
+    // Emit drop-off events when timed power-ups expire
+    if (hadMagnet && t.magnetTimer <= 0) this.emit({ type: 'POWERUP_END', powerup: 'MAGNET', x: t.x, y: t.y });
     if (hadTurbo && t.turboTimer <= 0) {
+      // Brief post-Turbo grace window so dropping out of 51 rows/s never instakills on frame 0
       t.invulnTimer = Math.max(t.invulnTimer, 0.45);
+      this.emit({ type: 'POWERUP_END', powerup: 'TURBO', x: t.x, y: t.y });
     }
+    if (hadChrono && t.chronoTimer <= 0) this.emit({ type: 'POWERUP_END', powerup: 'CHRONO', x: t.x, y: t.y });
+    if (hadDouble && t.doubleTimer <= 0) this.emit({ type: 'POWERUP_END', powerup: 'DOUBLE', x: t.x, y: t.y });
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -1058,13 +1066,16 @@ export class TerrapinSim {
       }
     } else {
       const inp = input || {};
+      // Downward speed matches current scroll speed so pulling back down stays crisp even in Loop 5
+      const maxVyUp = TURTLE_MAX_VY;
+      const maxVyDown = Math.max(TURTLE_MAX_VY, speed);
+      const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 8.0);
+
       if (inp.pointerActive) {
-        // Relative pointer steering respects the EXACT same acceleration & max-velocity envelope
-        // as keyboard controls so touch/mouse can never cheat physics.
         const desiredVx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, (inp.pointerTargetX - t.x) * 16));
-        const desiredVy = Math.max(-TURTLE_MAX_VY, Math.min(TURTLE_MAX_VY, (inp.pointerTargetY - t.y) * 14));
+        const desiredVy = Math.max(-maxVyUp, Math.min(maxVyDown, (inp.pointerTargetY - t.y) * 16));
         const maxDvX = TURTLE_ACCEL * dt;
-        const maxDvY = TURTLE_ACCEL * 0.9 * dt;
+        const maxDvY = (desiredVy > t.vy ? Math.max(TURTLE_ACCEL * 0.9, accelDown) : TURTLE_ACCEL * 0.9) * dt;
         t.vx += Math.max(-maxDvX, Math.min(maxDvX, desiredVx - t.vx));
         t.vy += Math.max(-maxDvY, Math.min(maxDvY, desiredVy - t.vy));
       } else {
@@ -1073,7 +1084,7 @@ export class TerrapinSim {
         if (inp.left) ax -= TURTLE_ACCEL;
         if (inp.right) ax += TURTLE_ACCEL;
         if (inp.up) ay -= TURTLE_ACCEL * 0.85;
-        if (inp.down) ay += TURTLE_ACCEL * 0.85;
+        if (inp.down) ay += accelDown;
 
         if (ax !== 0) {
           t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + ax * dt));
@@ -1083,7 +1094,7 @@ export class TerrapinSim {
         }
 
         if (ay !== 0) {
-          t.vy = Math.max(-TURTLE_MAX_VY, Math.min(TURTLE_MAX_VY, t.vy + ay * dt));
+          t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + ay * dt));
         } else {
           t.vy *= Math.pow(0.001, dt);
           if (Math.abs(t.vy) < 0.25) t.vy = 0;

@@ -100,11 +100,14 @@ function captureWorldSnapshot(sim) {
       const spd = sim.getCurrentScrollSpeed(false);
       let bestY = null;
       let bestCost = Infinity;
-      for (let candY = TURTLE_MIN_Y + 0.6; candY <= TURTLE_MAX_Y - 0.6; candY += 0.75) {
+      const searchMinY = Math.max(11.5, TURTLE_MIN_Y + 0.6);
+      const searchMaxY = TURTLE_MAX_Y - 0.6;
+      for (let candY = searchMinY; candY <= searchMaxY; candY += 0.75) {
         // Ensure the turtle can physically reach candY before the laser arrives there
         const tCross = (candY - ob.y) / spd;
         if (tCross <= 0.02) continue;
-        const tMove = Math.abs(candY - sim.turtle.y) / (TURTLE_MAX_VY * 0.85) + 0.08;
+        const vyRate = candY > sim.turtle.y ? Math.max(TURTLE_MAX_VY, spd) * 0.85 : TURTLE_MAX_VY * 0.85;
+        const tMove = Math.abs(candY - sim.turtle.y) / vyRate + 0.08;
         if (tMove > tCross + 0.05) continue;
 
         const tStart = (candY - 0.95 - ob.y) / spd - 0.16;
@@ -251,8 +254,11 @@ function checkStateAt(snap, x, y, elapsed, scrolled, safetyPad) {
  */
 function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5) {
   let { x, y, vx, vy, elapsed, scrolled, minClear, scoreBonus } = state;
+  const maxVyUp = TURTLE_MAX_VY;
+  const maxVyDown = Math.max(TURTLE_MAX_VY, snap.speed);
+  const accelDown = Math.max(TURTLE_ACCEL * 0.85, maxVyDown * 8.0);
   const ax = action.dx * TURTLE_ACCEL;
-  const ay = action.dy * TURTLE_ACCEL * 0.85;
+  const ay = action.dy < 0 ? action.dy * TURTLE_ACCEL * 0.85 : action.dy * accelDown;
   const dampX = Math.pow(0.0005, FIXED_DT);
   const dampY = Math.pow(0.001, FIXED_DT);
   const dScroll = snap.speed * FIXED_DT;
@@ -274,8 +280,8 @@ function rolloutSegment(snap, state, action, ticks, safetyPad, preferredY = 18.5
 
     if (ay !== 0) {
       vy += ay * FIXED_DT;
-      if (vy > TURTLE_MAX_VY) vy = TURTLE_MAX_VY;
-      else if (vy < -TURTLE_MAX_VY) vy = -TURTLE_MAX_VY;
+      if (vy > maxVyDown) vy = maxVyDown;
+      else if (vy < -maxVyUp) vy = -maxVyUp;
     } else {
       vy *= dampY;
       if (Math.abs(vy) < 0.25) vy = 0;
@@ -389,7 +395,11 @@ function scoreTerminal(snap, st, preferredY) {
   }
 
   s -= Math.abs(st.y - targetY) * (snap.activeLaserTargetY !== null ? 5.5 : 2.2);
-  // Strong bottom-edge repulsion unless actively waiting out an imminent laser
+  // Keep solver out of the extreme top reaction-time strip (y < 12.5) and bottom edge (y > 23.5)
+  if (st.y < 12.5) {
+    const excessTop = 12.5 - st.y;
+    s -= excessTop * excessTop * 12;
+  }
   if (!laserWaiting && st.y > 23.5) {
     const excess = st.y - 23.5;
     s -= excess * excess * 14;

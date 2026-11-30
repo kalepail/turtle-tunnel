@@ -1,99 +1,99 @@
 {
   "version": 2,
-  "generatedAt": "2026-11-30T16:39:42.655Z",
+  "generatedAt": "2026-11-30T17:28:21.669Z",
   "summitAltitudeMeters": 10500,
   "seeds": [
+    {
+      "id": "TERRAPIN-05",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.56,
+      "lethalPressurePct": 36.1,
+      "loopPressurePct": [
+        8.2,
+        38.2,
+        46.9,
+        55.9,
+        52.7
+      ],
+      "centerBotCrashMeters": 107,
+      "greedyBotCrashMeters": 104
+    },
+    {
+      "id": "TERRAPIN-06",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.46,
+      "lethalPressurePct": 32.4,
+      "loopPressurePct": [
+        6.7,
+        38.2,
+        44.2,
+        45,
+        46.6
+      ],
+      "centerBotCrashMeters": 97,
+      "greedyBotCrashMeters": 93
+    },
+    {
+      "id": "TERRAPIN-07",
+      "summitAltitudeMeters": 10500,
+      "clearTimeMinutes": 8.5,
+      "obsPer100m": 12.51,
+      "lethalPressurePct": 33.9,
+      "loopPressurePct": [
+        7,
+        42.6,
+        36.9,
+        50.6,
+        52.4
+      ],
+      "centerBotCrashMeters": 70,
+      "greedyBotCrashMeters": 253
+    },
     {
       "id": "TERRAPIN-09",
       "summitAltitudeMeters": 10500,
       "clearTimeMinutes": 8.5,
       "obsPer100m": 12.44,
-      "lethalPressurePct": 33.9,
+      "lethalPressurePct": 32.6,
       "loopPressurePct": [
         9.2,
-        36.7,
-        41.5,
-        49.4,
-        51.8
+        31.6,
+        41,
+        47,
+        53.1
       ],
       "centerBotCrashMeters": 168,
       "greedyBotCrashMeters": 34
-    },
-    {
-      "id": "TERRAPIN-10",
-      "summitAltitudeMeters": 10500,
-      "clearTimeMinutes": 8.5,
-      "obsPer100m": 12.37,
-      "lethalPressurePct": 32.8,
-      "loopPressurePct": [
-        7.3,
-        33.8,
-        45.8,
-        49.4,
-        46.9
-      ],
-      "centerBotCrashMeters": 34,
-      "greedyBotCrashMeters": 102
     },
     {
       "id": "TERRAPIN-11",
       "summitAltitudeMeters": 10500,
       "clearTimeMinutes": 8.5,
       "obsPer100m": 12.41,
-      "lethalPressurePct": 33.7,
+      "lethalPressurePct": 33.1,
       "loopPressurePct": [
-        8.5,
-        38,
+        7.7,
+        38.7,
         41.2,
-        49.7,
-        50.5
+        47,
+        49.8
       ],
       "centerBotCrashMeters": 131,
       "greedyBotCrashMeters": 313
-    },
-    {
-      "id": "TERRAPIN-12",
-      "summitAltitudeMeters": 10500,
-      "clearTimeMinutes": 8.5,
-      "obsPer100m": 12.54,
-      "lethalPressurePct": 33.1,
-      "loopPressurePct": [
-        8.7,
-        30.9,
-        45,
-        48.2,
-        52.4
-      ],
-      "centerBotCrashMeters": 168,
-      "greedyBotCrashMeters": 117
-    },
-    {
-      "id": "TERRAPIN-15",
-      "summitAltitudeMeters": 10500,
-      "clearTimeMinutes": 8.5,
-      "obsPer100m": 12.39,
-      "lethalPressurePct": 33.8,
-      "loopPressurePct": [
-        9.8,
-        31.9,
-        43.7,
-        47,
-        56.6
-      ],
-      "centerBotCrashMeters": 106,
-      "greedyBotCrashMeters": 106
     },
     {
       "id": "TERRAPIN-16",
       "summitAltitudeMeters": 10500,
       "clearTimeMinutes": 8.5,
       "obsPer100m": 12.59,
-      "lethalPressurePct": 33.1,
+      "lethalPressurePct": 31.5,
       "loopPressurePct": [
-        7.8,
-        34.8,
-        38.8,
-        48.8,
+        7.3,
+        35.8,
+        34.5,
+        43.5,
         55.6
       ],
       "centerBotCrashMeters": 109,
