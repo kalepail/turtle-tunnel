@@ -1,0 +1,568 @@
+import AVFoundation
+import XCTest
+@testable import TerrapinTunnel
+
+// =============================================================================
+// UNIT TESTS: SynthDSP, AudioEngine, HapticsEngine, LeaderboardService
+// =============================================================================
+
+final class AudioAndServiceTests: XCTestCase {
+    private var testSuiteName: String!
+    private var testDefaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        testSuiteName = "com.tinyanvil.terrapin.tests.\(UUID().uuidString)"
+        testDefaults = UserDefaults(suiteName: testSuiteName)!
+        testDefaults.removePersistentDomain(forName: testSuiteName)
+    }
+
+    override func tearDown() {
+        if let suite = testSuiteName {
+            testDefaults?.removePersistentDomain(forName: suite)
+        }
+        testDefaults = nil
+        testSuiteName = nil
+        MockLeaderboardURLProtocol.handler = nil
+        super.tearDown()
+    }
+
+    // MARK: - 1. SynthDSP Offline Buffer Rendering & Limiter Compliance
+
+    func testSynthDSPAllWaveformsProduceNonZeroFiniteAudioAndDecay() {
+        let waveforms: [SynthWaveform] = [.square, .triangle, .sawtooth, .sine, .noise]
+        for wf in waveforms {
+            let dsp = SynthDSP(sampleRate: 44100.0, initialMasterGain: 1.0)
+            if wf == .noise {
+                XCTAssertTrue(dsp.enqueue(.noise(duration: 0.12, volume: 0.30, cutoff: 1800, delay: 0, priority: true)))
+            } else {
+                XCTAssertTrue(dsp.enqueue(.tone(freq: 440, duration: 0.10, waveform: wf, volume: 0.22, slideTo: 880, delay: 0, priority: true)))
+            }
+
+            let samples = dsp.renderOffline(frameCount: 4410) // 100ms
+            var peak: Float = 0.0
+            var energy: Double = 0.0
+            for s in samples {
+                XCTAssertTrue(s.isFinite, "Waveform \(wf) produced NaN or Inf")
+                let a = abs(s)
+                if a > peak { peak = a }
+                energy += Double(s * s)
+            }
+            XCTAssertGreaterThan(peak, 0.02, "Waveform \(wf) must render audible non-zero signal")
+            XCTAssertGreaterThan(energy, 0.1, "Waveform \(wf) must have non-trivial signal energy")
+            XCTAssertLessThanOrEqual(peak, 1.0, "Waveform \(wf) must never clip above 1.0")
+
+            // Render additional 150ms and confirm voice completes & decays cleanly
+            let tail = dsp.renderOffline(frameCount: 6615)
+            for s in tail {
+                XCTAssertTrue(s.isFinite)
+            }
+            XCTAssertEqual(dsp.activeVoiceCount, 0, "Voice \(wf) should be inactive after duration completes")
+            let tailEndPeak = tail.suffix(256).map(abs).max() ?? 0
+            XCTAssertLessThan(tailEndPeak, 0.001, "Waveform \(wf) must decay cleanly to silence")
+        }
+    }
+
+    func testSynthDSPMaxSfxVoicesAndPriorityOverride() {
+        let dsp = SynthDSP(sampleRate: 44100.0, initialMasterGain: 1.0)
+
+        // Enqueue 18 non-priority voices; only MAX_SFX_VOICES (14) should be accepted
+        for i in 0..<18 {
+            XCTAssertTrue(dsp.enqueue(.tone(
+                freq: Float(220 + i * 35),
+                duration: 0.25,
+                waveform: .square,
+                volume: 0.15,
+                priority: false
+            )))
+        }
+        _ = dsp.renderOffline(frameCount: 64)
+        XCTAssertEqual(dsp.activeVoiceCount, SynthDSP.maxSfxVoices, "Non-priority voices must cap at MAX_SFX_VOICES = 14")
+
+        // Enqueue 3 priority voices; they must bypass the 14-voice cap
+        for i in 0..<3 {
+            XCTAssertTrue(dsp.enqueue(.tone(
+                freq: Float(660 + i * 110),
+                duration: 0.25,
+                waveform: .sawtooth,
+                volume: 0.25,
+                priority: true
+            )))
+        }
+        _ = dsp.renderOffline(frameCount: 64)
+        XCTAssertEqual(dsp.activeVoiceCount, SynthDSP.maxSfxVoices + 3, "Priority voices must override MAX_SFX_VOICES")
+    }
+
+    func testSynthDSPMasterLimiterComplianceUnder14VoiceBurst() {
+        let dsp = SynthDSP(sampleRate: 44100.0, initialMasterGain: 1.0)
+
+        // Trigger a worst-case simultaneous 14-voice full-amplitude burst + 4 priority crash layers
+        for i in 0..<14 {
+            dsp.enqueue(.tone(
+                freq: Float(180 + i * 47),
+                duration: 0.25,
+                waveform: i % 2 == 0 ? .square : .sawtooth,
+                volume: 0.35,
+                slideTo: Float(90 + i * 20),
+                delay: 0,
+                priority: false
+            ))
+        }
+        dsp.enqueue(.noise(duration: 0.35, volume: 0.45, cutoff: 2400, delay: 0, priority: true))
+        dsp.enqueue(.tone(freq: 220, duration: 0.35, waveform: .sawtooth, volume: 0.40, slideTo: 40, delay: 0, priority: true))
+        dsp.enqueue(.tone(freq: 145, duration: 0.35, waveform: .square, volume: 0.35, slideTo: 30, delay: 0, priority: true))
+        dsp.enqueue(.noise(duration: 0.25, volume: 0.45, cutoff: 3000, delay: 0, priority: true))
+
+        let burst = dsp.renderOffline(frameCount: 11025) // 250ms
+        var maxPeak: Float = 0.0
+        for s in burst {
+            XCTAssertTrue(s.isFinite, "Burst output must contain zero NaN/Inf")
+            let a = abs(s)
+            if a > maxPeak { maxPeak = a }
+        }
+
+        XCTAssertGreaterThan(maxPeak, 0.5, "14+ voice burst should produce strong output up to the limiter ceiling")
+        XCTAssertLessThanOrEqual(maxPeak, 1.0, "Master safety limiter must strictly prevent clipping above 1.0")
+        // Verify -1 dBFS (~0.89125) ceiling target
+        XCTAssertLessThanOrEqual(maxPeak, 0.892, "Master safety limiter must keep worst-case bursts below -1 dBFS")
+        XCTAssertLessThan(dsp.limiterReductionDb, -1.0, "Limiter should engage negative gain reduction during heavy burst")
+    }
+
+    func testSynthDSPRenderBlockStereoAudioBufferList() {
+        let dsp = SynthDSP(sampleRate: 48000.0, initialMasterGain: 1.0)
+        dsp.enqueue(.tone(freq: 587, duration: 0.08, waveform: .square, volume: 0.16, slideTo: 880, priority: true))
+
+        let frameCount = 512
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48000.0, channels: 2)!
+        let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount))!
+        pcmBuffer.frameLength = AVAudioFrameCount(frameCount)
+
+        let renderBlock = dsp.makeRenderBlock()
+        var isSilence: ObjCBool = false
+        var timestamp = AudioTimeStamp()
+        let status = renderBlock(&isSilence, &timestamp, AVAudioFrameCount(frameCount), pcmBuffer.mutableAudioBufferList)
+        XCTAssertEqual(status, noErr)
+
+        let left = pcmBuffer.floatChannelData![0]
+        let right = pcmBuffer.floatChannelData![1]
+        var peak: Float = 0
+        for i in 0..<frameCount {
+            XCTAssertTrue(left[i].isFinite)
+            XCTAssertEqual(left[i], right[i], accuracy: 1e-6, "Mono synth output should mirror cleanly to stereo channels")
+            peak = max(peak, abs(left[i]))
+        }
+        XCTAssertGreaterThan(peak, 0.02)
+        XCTAssertLessThanOrEqual(peak, 1.0)
+    }
+
+    func testSynthDSPClearAllVoicesAndMasterMute() {
+        let dsp = SynthDSP(sampleRate: 44100.0, initialMasterGain: 1.0)
+        dsp.enqueue(.tone(freq: 440, duration: 0.5, waveform: .square, volume: 0.20, priority: true))
+        _ = dsp.renderOffline(frameCount: 256)
+        XCTAssertEqual(dsp.activeVoiceCount, 1)
+
+        dsp.clearAllVoices()
+        dsp.setMasterGain(0.0, rampSeconds: 0.0)
+        let silent = dsp.renderOffline(frameCount: 256)
+        XCTAssertEqual(dsp.activeVoiceCount, 0)
+        let peak = silent.map(abs).max() ?? 0
+        XCTAssertEqual(peak, 0.0, accuracy: 1e-6)
+    }
+
+    // MARK: - 2. AudioEngine State Machine, Farewell Chirp, Music Modes & Fallback
+
+    func testAudioEngineStartsMutedByDefaultAndFindsBundledTracks() {
+        let audio = AudioEngine(enableHardwareAudio: false)
+        XCTAssertFalse(audio.isEnabled(), "Audio must start muted by default")
+
+        let telemetry = audio.getTelemetry()
+        XCTAssertFalse(telemetry.enabled)
+        XCTAssertFalse(telemetry.engineRunning)
+        XCTAssertEqual(telemetry.musicMode, .silent)
+        XCTAssertFalse(telemetry.backgrounded)
+        XCTAssertEqual(telemetry.trackIndex, 0)
+        XCTAssertEqual(telemetry.trackId, "endless-bit-runner")
+        XCTAssertEqual(telemetry.trackTitle, "Endless Bit Runner")
+        XCTAssertFalse(telemetry.musicPlaying)
+        XCTAssertFalse(telemetry.fallbackActive, "Bundled MP3 tracks should load cleanly from app bundle")
+
+        // Calling startEngineIfNeeded while disabled must remain a no-op
+        audio.startEngineIfNeeded()
+        XCTAssertFalse(audio.getTelemetry().engineRunning)
+    }
+
+    func testAudioEngineToggleOnEnableChirpAndToggleOffFarewellChirp() {
+        let audio = AudioEngine(enableHardwareAudio: false)
+
+        // Toggle OFF -> ON in .silent mode triggers enable chirp (587 -> 880 Hz)
+        let nowEnabled = audio.toggle()
+        XCTAssertTrue(nowEnabled)
+        XCTAssertTrue(audio.isEnabled())
+        XCTAssertTrue(audio.getTelemetry().engineRunning)
+        XCTAssertEqual(audio.currentMasterGainTarget, 1.0, accuracy: 1e-4)
+
+        let enableSamples = audio.dsp.renderOffline(frameCount: 2400)
+        XCTAssertGreaterThan(enableSamples.map(abs).max() ?? 0, 0.01, "Enable chirp must render audible waveform")
+
+        // Let enable chirp finish
+        _ = audio.dsp.renderOffline(frameCount: 4000)
+
+        // Toggle ON -> OFF triggers farewell chirp (660 -> 330 Hz) + 85ms delayed mute ramp
+        let nowDisabled = audio.toggle()
+        XCTAssertFalse(nowDisabled)
+        XCTAssertFalse(audio.isEnabled())
+        XCTAssertTrue(audio.hasPendingMuteTimer, "Farewell chirp must schedule 85ms delayed mute ramp")
+        XCTAssertEqual(audio.currentMasterGainTarget, 1.0, accuracy: 1e-4, "Master stays open during 85ms farewell chirp")
+
+        let farewellSamples = audio.dsp.renderOffline(frameCount: 2800)
+        XCTAssertGreaterThan(farewellSamples.map(abs).max() ?? 0, 0.01, "Farewell chirp must render audible waveform")
+
+        // Wait past 85ms and verify delayed mute ramp executed
+        let exp = expectation(description: "Farewell mute ramp fires after 85ms")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.14) {
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 1.0)
+
+        XCTAssertFalse(audio.hasPendingMuteTimer)
+        XCTAssertLessThan(audio.currentMasterGainTarget, 0.001, "Master gain must mute after 85ms farewell delay")
+    }
+
+    func testAudioEngineFarewellMuteCancelledWhenReEnabledOrBackgrounded() {
+        let audio = AudioEngine(enableHardwareAudio: false)
+        XCTAssertTrue(audio.toggle()) // ON
+
+        // Case A: Re-enabling within 85ms cancels the pending mute ramp
+        XCTAssertFalse(audio.toggle()) // OFF (starts 85ms timer)
+        XCTAssertTrue(audio.hasPendingMuteTimer)
+
+        XCTAssertTrue(audio.toggle()) // Re-ON immediately
+        XCTAssertFalse(audio.hasPendingMuteTimer, "Re-enabling must cancel pending farewell mute timer")
+        XCTAssertEqual(audio.currentMasterGainTarget, 1.0, accuracy: 1e-4)
+
+        let expA = expectation(description: "Stale farewell timer must not mute re-enabled engine")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.13) {
+            expA.fulfill()
+        }
+        wait(for: [expA], timeout: 1.0)
+        XCTAssertTrue(audio.isEnabled())
+        XCTAssertEqual(audio.currentMasterGainTarget, 1.0, accuracy: 1e-4)
+
+        // Case B: Backgrounding within 85ms cancels the pending mute timer and silences synchronously
+        XCTAssertFalse(audio.toggle()) // OFF (starts 85ms timer)
+        XCTAssertTrue(audio.hasPendingMuteTimer)
+
+        audio.setBackgrounded(true)
+        XCTAssertFalse(audio.hasPendingMuteTimer, "Backgrounding must cancel pending farewell mute timer")
+        XCTAssertTrue(audio.getTelemetry().backgrounded)
+        XCTAssertLessThan(audio.currentMasterGainTarget, 0.001, "Backgrounding must silence master synchronously")
+    }
+
+    func testAudioEngineMusicModesChronoDuckingAndBackgrounding() {
+        let audio = AudioEngine(enableHardwareAudio: false)
+        audio.toggle() // ON
+
+        // start() switches to .playing and plays launch jingle
+        audio.start()
+        XCTAssertEqual(audio.getTelemetry().musicMode, .playing)
+        XCTAssertTrue(audio.getTelemetry().musicPlaying)
+        XCTAssertEqual(audio.currentMusicFadeTarget, 1.0, accuracy: 1e-4)
+
+        // Chrono filter sweep engages smoothly
+        audio.tickMusic(dt: 1.0 / 60.0, speedMult: 1.0, chronoActive: true)
+        XCTAssertTrue(audio.currentChronoActive)
+        audio.tickMusic(dt: 1.0 / 60.0, speedMult: 1.0, chronoActive: false)
+        XCTAssertFalse(audio.currentChronoActive)
+
+        // Ducking priority: shieldBreak (0.50) must NOT be overwritten by shallower relic (0.68)
+        audio.shieldBreak()
+        XCTAssertEqual(audio.currentDuckTarget, 0.50, accuracy: 1e-4)
+        audio.relic()
+        XCTAssertEqual(audio.currentDuckTarget, 0.50, accuracy: 1e-4, "Shallower duck must not cut short deeper active duck")
+
+        // Music mode transitions
+        audio.setMusicMode(.paused)
+        XCTAssertEqual(audio.getTelemetry().musicMode, .paused)
+        XCTAssertLessThan(audio.currentMusicFadeTarget, 0.001)
+
+        audio.setMusicMode(.playing)
+        XCTAssertEqual(audio.getTelemetry().musicMode, .playing)
+        XCTAssertEqual(audio.currentMusicFadeTarget, 1.0, accuracy: 1e-4)
+
+        audio.summitClear()
+        XCTAssertEqual(audio.getTelemetry().musicMode, .space)
+        XCTAssertLessThan(audio.currentMusicFadeTarget, 0.001)
+
+        audio.setMusicMode(.playing)
+        audio.crash()
+        XCTAssertEqual(audio.getTelemetry().musicMode, .gameover)
+        XCTAssertLessThan(audio.currentMusicFadeTarget, 0.001)
+
+        // Backgrounding & returning to foreground
+        audio.setMusicMode(.playing)
+        XCTAssertTrue(audio.getTelemetry().musicPlaying)
+        audio.setBackgrounded(true)
+        XCTAssertTrue(audio.getTelemetry().backgrounded)
+        XCTAssertFalse(audio.getTelemetry().musicPlaying)
+        XCTAssertLessThan(audio.currentMasterGainTarget, 0.001)
+
+        audio.setBackgrounded(false)
+        XCTAssertFalse(audio.getTelemetry().backgrounded)
+        XCTAssertTrue(audio.getTelemetry().musicPlaying)
+        XCTAssertEqual(audio.currentMasterGainTarget, 1.0, accuracy: 1e-4)
+    }
+
+    func testAudioEngineAllGameplaySfxAndProceduralFallback() {
+        // Use test bundle (which does NOT contain theme MP3s) to exercise procedural bassline fallback
+        let testBundle = Bundle(for: AudioAndServiceTests.self)
+        let audio = AudioEngine(bundle: testBundle, enableHardwareAudio: false)
+        XCTAssertTrue(audio.getTelemetry().fallbackActive, "Missing MP3s must activate procedural bassline fallback")
+
+        audio.toggle()
+        audio.start()
+
+        // Step procedural fallback bassline and verify audio is synthesized
+        for _ in 0..<20 {
+            audio.tickMusic(dt: 0.05, speedMult: 1.1, chronoActive: false)
+        }
+        let bassSamples = audio.dsp.renderOffline(frameCount: 4096)
+        XCTAssertGreaterThan(bassSamples.map(abs).max() ?? 0, 0.01, "Procedural bassline fallback must produce audible output")
+
+        // Exercise every single gameplay SFX cue
+        audio.star(combo: 5)
+        audio.gem(combo: 3)
+        audio.relic()
+        audio.powerup()
+        audio.powerupEnd(kind: "TURBO")
+        audio.powerupEnd(kind: "CHRONO")
+        audio.powerupEnd(kind: "MAGNET")
+        audio.powerupEnd(kind: "DOUBLE")
+        audio.nearMiss()
+        audio.turretFire()
+        audio.missileLock()
+        audio.missileLaunch()
+        audio.missileBait()
+        audio.missileKill()
+        audio.missileFizzle()
+        audio.smash()
+        audio.shieldBreak()
+        audio.zoneUp()
+        audio.summitClear()
+        audio.tickSpace(dt: 1.7)
+        audio.crash()
+
+        let mixed = audio.dsp.renderOffline(frameCount: 8192)
+        var peak: Float = 0
+        for s in mixed {
+            XCTAssertTrue(s.isFinite)
+            peak = max(peak, abs(s))
+        }
+        XCTAssertGreaterThan(peak, 0.05)
+        XCTAssertLessThanOrEqual(peak, 1.0)
+    }
+
+    func testAudioEngineHardwareGraphSmokeTest() {
+        let audio = AudioEngine(enableHardwareAudio: true)
+        XCTAssertFalse(audio.isEnabled())
+        XCTAssertFalse(audio.getTelemetry().fallbackActive)
+
+        // Toggle ON -> start -> SFX -> background -> foreground -> toggle OFF
+        XCTAssertTrue(audio.toggle())
+        audio.start()
+        audio.star(combo: 2)
+        audio.tickMusic(dt: 1.0 / 60.0, speedMult: 1.0, chronoActive: true)
+        audio.setBackgrounded(true)
+        XCTAssertTrue(audio.getTelemetry().backgrounded)
+        audio.setBackgrounded(false)
+        XCTAssertFalse(audio.getTelemetry().backgrounded)
+        XCTAssertFalse(audio.toggle())
+    }
+
+    // MARK: - 3. HapticsEngine Smoke & No-Op Verification
+
+    func testHapticsEngineGracefulPlaybackAndDisable() {
+        let haptics = HapticsEngine()
+        haptics.prepare()
+        let allCues: [HapticCue] = [
+            .uiClick, .star(combo: 0), .star(combo: 10), .gem, .relic,
+            .powerup, .nearMiss, .missileLock, .missileBait, .missileKill,
+            .smash, .shieldBreak, .zoneUp, .summitClear, .crash,
+        ]
+        for cue in allCues {
+            haptics.play(cue)
+        }
+        haptics.isEnabled = false
+        XCTAssertFalse(haptics.isEnabled)
+        for cue in allCues {
+            haptics.play(cue)
+        }
+    }
+
+    // MARK: - 4. LeaderboardService Local Cache, Sanitization & Offline/Remote API
+
+    func testLeaderboardDefaultsAndLocalCacheSanitization() {
+        let service = LeaderboardService(userDefaults: testDefaults)
+
+        // Empty cache returns 5 default scores
+        let initial = service.loadLocalHighScores()
+        XCTAssertEqual(initial, LeaderboardService.defaultScores)
+        XCTAssertEqual(initial.count, 5)
+
+        // Corrupted JSON falls back cleanly to defaults
+        testDefaults.set(Data("not-json{{{".utf8), forKey: LeaderboardService.highScoresKey)
+        XCTAssertEqual(service.loadLocalHighScores(), LeaderboardService.defaultScores)
+
+        // Save 7 entries with dirty names, negative score, negative depth, and dirty seed
+        let dirty: [HighScoreEntry] = [
+            HighScoreEntry(name: "k@l!", score: 99000, depth: 3780, seed: "terrapin-09!@#"),
+            HighScoreEntry(name: "   ", score: 50000, depth: -40, seed: nil),
+            HighScoreEntry(name: "BAD", score: -100, depth: 500, seed: "TERRAPIN-01"), // rejected
+            HighScoreEntry(name: "ab1234", score: 12000, depth: 1800, seed: "SEED_42"),
+            HighScoreEntry(name: "x", score: 8000, depth: 900, seed: "TERRAPIN-02"),
+            HighScoreEntry(name: "zz", score: 4000, depth: 400, seed: "TERRAPIN-03"),
+            HighScoreEntry(name: "ovr", score: 1000, depth: 100, seed: "TERRAPIN-04"), // truncated by 5-cap
+        ]
+        service.saveLocalHighScores(dirty)
+
+        let loaded = service.loadLocalHighScores()
+        XCTAssertEqual(loaded.count, 5, "Local cache must cap at 5 entries")
+        XCTAssertEqual(loaded[0].name, "KL")
+        XCTAssertEqual(loaded[0].score, 99000)
+        XCTAssertEqual(loaded[0].depth, 3780)
+        XCTAssertEqual(loaded[0].seed, "TERRAPIN-09")
+
+        XCTAssertEqual(loaded[1].name, "AAA", "Empty/invalid name must fallback to AAA")
+        XCTAssertEqual(loaded[1].depth, 0, "Negative depth must clamp to 0")
+        XCTAssertEqual(loaded[1].seed, "TERRAPIN-01")
+
+        XCTAssertEqual(loaded[2].name, "AB1", "Names must uppercase and slice to 3 alphanumeric chars")
+        XCTAssertEqual(loaded[2].seed, "SEED_42")
+        XCTAssertEqual(loaded[3].name, "X")
+        XCTAssertEqual(loaded[4].name, "ZZ")
+    }
+
+    func testLeaderboardLastInitialsPersistenceAndSanitization() {
+        let service = LeaderboardService(userDefaults: testDefaults)
+        XCTAssertEqual(service.loadLastInitials(), "AAA")
+
+        service.saveLastInitials("t!")
+        XCTAssertEqual(service.loadLastInitials(), "TAA")
+
+        service.saveLastInitials("abc99")
+        XCTAssertEqual(service.loadLastInitials(), "ABC")
+
+        service.saveLastInitials("   $$$  ")
+        XCTAssertEqual(service.loadLastInitials(), "AAA")
+
+        service.saveLastInitials("k7z")
+        XCTAssertEqual(service.loadLastInitials(), "K7Z")
+    }
+
+    func testLeaderboardRemoteFetchAndPostWithMockSession() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockLeaderboardURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let service = LeaderboardService(
+            endpointURL: URL(string: "https://terrapin.tyler.link/api/scores")!,
+            session: mockSession,
+            userDefaults: testDefaults
+        )
+
+        // 1. Valid GET response with dirty/overflowing scores
+        MockLeaderboardURLProtocol.handler = { req in
+            XCTAssertEqual(req.httpMethod, "GET")
+            let body = """
+            {
+              "global": true,
+              "scores": [
+                {"name": "t!y9", "score": 88420.9, "depth": 3780, "seed": "TERRAPIN-07"},
+                {"name": "bad", "score": -5, "depth": 100},
+                {"name": "", "score": 4200, "depth": -10, "seed": "terrapin-01"},
+                {"name": "aaa", "score": 3000, "depth": 500},
+                {"name": "bbb", "score": 2000, "depth": 400},
+                {"name": "ccc", "score": 1000, "depth": 300},
+                {"name": "ddd", "score": 500, "depth": 200}
+              ]
+            }
+            """
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(body.utf8))
+        }
+
+        let fetched = await service.fetchGlobalScores()
+        XCTAssertNotNil(fetched)
+        XCTAssertTrue(fetched?.isGlobal == true)
+        XCTAssertEqual(fetched?.scores.count, 5)
+        XCTAssertEqual(fetched?.scores[0].name, "TY9")
+        XCTAssertEqual(fetched?.scores[0].score, 88420)
+        XCTAssertEqual(fetched?.scores[0].depth, 3780)
+        XCTAssertEqual(fetched?.scores[1].name, "AAA")
+        XCTAssertEqual(fetched?.scores[1].depth, 0)
+
+        // 2. Valid POST response
+        MockLeaderboardURLProtocol.handler = { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            let body = """
+            {
+              "global": true,
+              "accepted": true,
+              "scores": [
+                {"name": "KAA", "score": 12345, "depth": 1500, "seed": "TERRAPIN-01"}
+              ]
+            }
+            """
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(body.utf8))
+        }
+
+        let posted = await service.postGlobalScore(HighScoreEntry(name: "k", score: 12345, depth: 1500, seed: "terrapin-01"))
+        XCTAssertNotNil(posted)
+        XCTAssertTrue(posted?.isGlobal == true)
+        XCTAssertEqual(posted?.scores.first?.name, "KAA")
+        XCTAssertEqual(posted?.scores.first?.score, 12345)
+
+        // 3. HTTP 500 returns nil gracefully
+        MockLeaderboardURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!
+            return (resp, Data("{\"error\":\"write_failed\"}".utf8))
+        }
+        let serverError = await service.fetchGlobalScores()
+        XCTAssertNil(serverError)
+
+        // 4. Network offline error returns nil gracefully
+        MockLeaderboardURLProtocol.handler = { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        let offlineFetch = await service.fetchGlobalScores()
+        XCTAssertNil(offlineFetch)
+        let offlinePost = await service.postGlobalScore(HighScoreEntry(name: "TER", score: 5000, depth: 800))
+        XCTAssertNil(offlinePost)
+    }
+}
+
+// MARK: - Mock URLProtocol for Deterministic Offline/Remote Tests
+
+private final class MockLeaderboardURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
