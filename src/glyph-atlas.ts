@@ -114,6 +114,13 @@ class AtlasSheet {
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.nextIdx = 0;
   }
+
+  dispose(): void {
+    // Explicitly release GPU/backing-store memory immediately (critical on iOS Safari)
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.nextIdx = 0;
+  }
 }
 
 export class GlyphAtlas {
@@ -123,6 +130,8 @@ export class GlyphAtlas {
   private configKey = '';
   private glyphFont = '';
   private glowScale = 1.0;
+  private dpr = 1.0;
+  private maxBlurPx = 24;
 
   syncConfig(
     cellW: number,
@@ -139,19 +148,40 @@ export class GlyphAtlas {
     this.configKey = key;
     this.glyphFont = glyphFont;
     this.glowScale = glowScale;
+    this.dpr = dpr;
     this.cache.clear();
+
+    // Release prior backing stores before allocating replacements
+    if (this.plainSheet) this.plainSheet.dispose();
+    if (this.glowSheet) this.glowSheet.dispose();
 
     // Tight 2px pad for non-glow glyphs (fits ~800+ cells in a compact 1024px texture)
     this.plainSheet = new AtlasSheet(cellW, cellH, 2, dpr, 1024);
-    // Generous glow pad for phosphor bloom glyphs (fits ~550-750 cells in a single 2048px texture)
-    const glowPad = Math.max(6, Math.min(24, Math.ceil(16 * glowScale * 1.1)));
-    this.glowSheet = new AtlasSheet(cellW, cellH, glowPad, dpr, 2048);
+    // Generous glow pad for phosphor bloom glyphs (fits ~400-750 cells in a single 2048px texture)
+    const glowPadCss = Math.max(6, Math.min(28, Math.ceil(15 * glowScale * 1.15)));
+    this.glowSheet = new AtlasSheet(cellW, cellH, glowPadCss, dpr, 2048);
+    // Canvas2D shadowBlur is in physical backing-store pixels (unscaled by setTransform);
+    // cap strictly inside the physical slot padding so wide bloom never clips at slot edges.
+    this.maxBlurPx = Math.min(48, Math.max(4, Math.floor(glowPadCss * dpr * 0.95)));
     return true;
+  }
+
+  dispose(): void {
+    this.cache.clear();
+    if (this.plainSheet) {
+      this.plainSheet.dispose();
+      this.plainSheet = null;
+    }
+    if (this.glowSheet) {
+      this.glowSheet.dispose();
+      this.glowSheet = null;
+    }
+    this.configKey = '';
   }
 
   /**
    * Quantize continuous glow inputs into 3 crisp phosphor tiers (0 = none, 1 = soft 6px,
-   * 2 = medium 10px, 3 = bright 15px) so cache hit rate stays near 100%.
+   * 2 = medium 10px, 3 = bright 15px in CSS px) so cache hit rate stays near 100%.
    */
   private quantizeGlowTier(glow: number, crtEffectsOn: boolean): number {
     if (!crtEffectsOn || glow <= 0) return 0;
@@ -162,8 +192,9 @@ export class GlyphAtlas {
 
   private tierToBlur(tier: number): number {
     if (tier === 0) return 0;
-    const base = tier === 1 ? 6 : (tier === 2 ? 10 : 15);
-    return Math.round(base * this.glowScale * 10) / 10;
+    const baseCss = tier === 1 ? 6 : (tier === 2 ? 10 : 15);
+    const blurPx = Math.min(this.maxBlurPx, baseCss * this.glowScale * this.dpr);
+    return Math.round(blurPx * 10) / 10;
   }
 
   private getSlot(ch: string, color: string, tier: number): AtlasSlot | null {
