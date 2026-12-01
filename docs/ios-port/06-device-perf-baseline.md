@@ -2,25 +2,27 @@
 
 - **Recorded:** December 1, 2026
 - **Branch / Commit Audited:** `feat/ios-native-app` @ `f3da08d` (post-`MTKView.draw()` `IOFence` fix, new 1024×1024 ASCII CRT AppIcon, 60/120 Hz cadence lattice pin)
-- **Physical Reference Device:** iPad (A16) (`iPad15,7`), iPadOS 27.2.1 (`24B156`), `1640×2360` @2x native (`60 Hz`), `Release` build (`arm64-apple-ios17.0`, `-O -wmo`, 0 Swift warnings)
+- **Physical Reference Devices:**
+  - **iPad (A16)** (`iPad15,7`), iPadOS 27.2.1 (`24B156`), `1640×2360` @2x native (`60 Hz`), `Release` (`arm64-apple-ios17.0`, `-O -wmo`, 0 warnings)
+  - **iPhone 17e** (`iPhone18,5`, A19, Taptic Engine / CoreHaptics active), `1170×2532` @3x native (`60 Hz`), `Release` (`arm64-apple-ios17.0`, `-O -wmo`, 0 warnings)
 - **Review Panel:** Fable (frame pacing & 120 Hz), Astra (Metal GPU & shaders), Neon (`SceneDraw` & frame prep), Opus (`TerrapinSim` & `Solver`), Sonnet (audio DSP, haptics, input & idle power)
 
 ---
 
-## 1. Measured Physical A16 iPad Baseline (`Release`, `-autoplay -perfHud`)
+## 1. Measured Physical Device Baselines (`Release`, `-autoplay -perfHud`)
 
-Captured via 15-second live Release soak + 8-second `xcrun xctrace record --template 'Time Profiler'` (cold launch through sustained `HumanAutopilot` flight):
+Captured via live Release soaks + 8-second `xcrun xctrace record --template 'Time Profiler'` traces (cold launch through sustained `HumanAutopilot` flight):
 
-| Metric | Measured Result |
-| --- | --- |
-| **Frame pacing (0m → 169m, 52× combo)** | Locked **60.0 FPS**, `16.7 / 16.7 ms` avg/p95, **`S20: 0`** |
-| **Metal GPU `IOFence` / reset events** | **0** (`delta = 0` across sustained soak) |
-| **Hang Risks (`xctrace` `hang-risks` table)** | **0** |
-| **Cold startup CPU (`0.0–1.5s`, incl. dyld + 94-glyph atlas bake + Metal PSOs)** | **137 ms** total active main-thread CPU |
-| **Steady flight Main-Thread CPU (`1.5–8.0s`, ~390 frames w/ AI ON + PerfHUD)** | **234 ms** total = **3.60% of 1 core** (**0.60 ms/frame**) |
-| **Main-Thread Core Scheduling (steady flight)** | **100% Efficiency Cores** (`CPU 0/1/2 E-Core` — 0 Performance Core wakeups) |
-| **All-threads CPU (8.0s total incl. startup)** | **8.1%** of 1 core (`649 ms` / `8,000 ms`) |
-| **GPU Draw Calls / Instances per frame** | **3–5 draw calls**, **1,230–1,350 instances** (~33% of 4,096 preallocated slot) |
+| Metric | iPad (A16, `1640×2360`) | iPhone 17e (`1170×2532`, CoreHaptics ON) |
+| --- | --- | --- |
+| **Frame pacing** | Locked **60.0 FPS**, `16.7/16.7 ms`, **`S20: 0`** (`0m → 169m`, `52×` combo) | Locked **60.0 FPS**, `16.7/16.7 ms`, **`S20: 0`** (`0m → 123m`, `28×` combo) |
+| **Metal GPU `IOFence` / reset events** | **0** (`delta = 0`) | **0** (`delta = 0`) |
+| **Hang Risks (`xctrace` `hang-risks`)** | **0** | **0** |
+| **Cold startup CPU (`0.0–1.5s`, incl. dyld + 94-glyph bake)** | **137 ms** | **38 ms** |
+| **Steady flight Main-Thread CPU (`1.5–8.0s`, ~390 frames)** | **234 ms** = **3.60%** of 1 core (**0.60 ms/frame**) | **336 ms** = **5.17%** of 1 core (**0.86 ms/frame**, incl. live CoreHaptics) |
+| **Main-Thread Core Scheduling (steady flight)** | **100% Efficiency Cores** (0 P-core wakeups) | **84.5% E-Cores** (`284 ms` E / `52 ms` P) |
+| **All-threads CPU (8.0s total incl. startup)** | **8.10%** of 1 core (`649 ms`) | **8.82%** of 1 core (`706 ms`) |
+| **GPU Draw Calls / Instances per frame** | **3–5 draw calls**, `1,230–1,350` instances | **3–5 draw calls**, `1,250–1,279` instances |
 
 ### Why Perf HUD `RN` Reads `~5.3 ms`
 `GameCoordinator` measures `RN` around the entire `renderer.render(frame:in:)` call (`frameSemaphore.wait()` + `view.currentDrawable` / `CAMetalLayer.nextDrawable` blocking vsync wait + `SceneDraw` + Metal encoding) and reports the **p95 tail** (`index 57/60`), while the main thread stays parked on an E-core. The `xctrace` trace proves active main-thread CPU is only **`0.60 ms/frame`** (~7.2% of an 8.33 ms 120 Hz ProMotion budget; lower still without `HumanAutopilot`).
