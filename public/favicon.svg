@@ -1,29 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Terrapin Tunnel">
-  <rect width="64" height="64" rx="12" fill="#080b0a"/>
-  <rect x="3" y="3" width="58" height="58" rx="9" fill="#040706" stroke="#2eb865" stroke-width="2.5"/>
-  <!-- Subtle CRT scanlines -->
-  <g opacity="0.16" fill="#4dff88">
-    <rect x="5" y="10" width="54" height="1"/>
-    <rect x="5" y="18" width="54" height="1"/>
-    <rect x="5" y="26" width="54" height="1"/>
-    <rect x="5" y="34" width="54" height="1"/>
-    <rect x="5" y="42" width="54" height="1"/>
-    <rect x="5" y="50" width="54" height="1"/>
-  </g>
-  <!-- Flying Terrapin Head -->
-  <rect x="26" y="12" width="12" height="9" rx="3" fill="#a8ffd0"/>
-  <rect x="29" y="15" width="2" height="2" fill="#040706"/>
-  <rect x="33" y="15" width="2" height="2" fill="#040706"/>
-  <!-- Flippers -->
-  <rect x="11" y="24" width="9" height="6" rx="2" fill="#25d46b"/>
-  <rect x="44" y="24" width="9" height="6" rx="2" fill="#25d46b"/>
-  <rect x="14" y="37" width="8" height="5" rx="2" fill="#25d46b"/>
-  <rect x="42" y="37" width="8" height="5" rx="2" fill="#25d46b"/>
-  <!-- Armored Shell -->
-  <rect x="19" y="21" width="26" height="22" rx="6" fill="#4dff88"/>
-  <rect x="24" y="26" width="16" height="12" rx="3" fill="#0d381e"/>
-  <rect x="28" y="29" width="8" height="6" rx="1.5" fill="#4dff88"/>
-  <!-- Thruster Exhaust -->
-  <rect x="27" y="45" width="10" height="4" rx="1.5" fill="#ffae38"/>
-  <rect x="30" y="49" width="4" height="5" rx="1" fill="#fff1a8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" shape-rendering="crispEdges" role="img" aria-label="Terrapin Tunnel">
+  <style>
+    .rim { stroke: #257a48; stroke-opacity: 0.72; }
+    @media (prefers-color-scheme: light) {
+      .rim { stroke: #0c2115; stroke-opacity: 0.92; }
+    }
+  </style>
+  <defs>
+    <radialGradient id="g" cx="50%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#0b2415"/>
+      <stop offset="100%" stop-color="#030705"/>
+    </radialGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="6" fill="url(#g)" class="rim" stroke-width="1" shape-rendering="geometricPrecision"/>
+  <path fill="#a8ffd0" d="M12 4h1v1h-1ZM11 5h1v1h-1ZM11 6h1v1h-1ZM11 7h1v1h-1ZM12 8h1v1h-1ZM15 5h2v1h-2ZM14 6h1v1h-1ZM17 6h1v1h-1ZM15 7h2v1h-2ZM19 4h1v1h-1ZM20 5h1v1h-1ZM20 6h1v1h-1ZM20 7h1v1h-1ZM19 8h1v1h-1Z"/>
+  <path fill="#25d46b" d="M2 14h3v1h-3ZM27 14h3v1h-3ZM2 16h1v1h-1ZM2 17h1v1h-1ZM3 18h1v1h-1ZM4 19h1v1h-1ZM4 20h1v1h-1ZM6 16h2v1h-2ZM6 17h1v1h-1ZM6 18h1v1h-1ZM6 19h1v1h-1ZM6 20h2v1h-2ZM24 16h2v1h-2ZM25 17h1v1h-1ZM25 18h1v1h-1ZM25 19h1v1h-1ZM24 20h2v1h-2ZM29 16h1v1h-1ZM29 17h1v1h-1ZM28 18h1v1h-1ZM27 19h1v1h-1ZM27 20h1v1h-1Z"/>
+  <path fill="#4dff88" d="M8 10h1v1h-1ZM8 11h1v1h-1ZM7 12h1v1h-1ZM6 13h1v1h-1ZM6 14h1v1h-1ZM10 10h1v1h-1ZM12 10h1v1h-1ZM10 11h3v1h-3ZM10 12h1v1h-1ZM12 12h1v1h-1ZM10 13h3v1h-3ZM10 14h1v1h-1ZM12 14h1v1h-1ZM14 10h1v1h-1ZM17 10h1v1h-1ZM14 11h4v1h-4ZM14 12h1v1h-1ZM17 12h1v1h-1ZM14 13h4v1h-4ZM14 14h1v1h-1ZM17 14h1v1h-1ZM19 10h1v1h-1ZM21 10h1v1h-1ZM19 11h3v1h-3ZM19 12h1v1h-1ZM21 12h1v1h-1ZM19 13h3v1h-3ZM19 14h1v1h-1ZM21 14h1v1h-1ZM23 10h1v1h-1ZM23 11h1v1h-1ZM24 12h1v1h-1ZM25 13h1v1h-1ZM25 14h1v1h-1ZM10 16h1v1h-1ZM12 16h1v1h-1ZM10 17h3v1h-3ZM10 18h1v1h-1ZM12 18h1v1h-1ZM10 19h3v1h-3ZM10 20h1v1h-1ZM12 20h1v1h-1ZM19 16h1v1h-1ZM21 16h1v1h-1ZM19 17h3v1h-3ZM19 18h1v1h-1ZM21 18h1v1h-1ZM19 19h3v1h-3ZM19 20h1v1h-1ZM21 20h1v1h-1Z"/>
+  <path fill="#dcffec" d="M15 16h3v1h-3ZM14 17h1v1h-1ZM17 17h1v1h-1ZM14 18h1v1h-1ZM16 18h2v1h-2ZM14 19h1v1h-1ZM15 20h3v1h-3Z"/>
+  <path fill="#fff1a8" d="M15 22h2v1h-2ZM14 23h1v1h-1ZM17 23h1v1h-1Z"/>
+  <path fill="#ffae38" d="M14 25h4v1h-4ZM15 27h2v1h-2Z"/>
 </svg>
