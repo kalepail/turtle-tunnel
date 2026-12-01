@@ -2632,6 +2632,7 @@ window.__TERRAPIN__ = {
     lastDriftX: Number(sim.lastDriftX.toFixed(4)),
     lastDriftY: Number(sim.lastDriftY.toFixed(4)),
     showVictoryPlaque,
+    attractSfxVisible: btnAttractSfx.classList.contains('visible'),
     leaderboardGlobal,
     topScore: highScores[0] ? highScores[0].score : 0,
     audio: AudioEngine.getTelemetry(),
