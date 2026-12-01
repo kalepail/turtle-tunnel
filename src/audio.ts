@@ -155,6 +155,8 @@ export function createAudioEngine(): AudioEngineApi {
 
   let pauseTimerId: number | null = null;
   let pauseTimerGen = 0;
+  let muteTimerId: number | null = null;
+  let muteTimerGen = 0;
   let musicFadeTarget = 0.0001;
   let chronoFilterActive = false;
 
@@ -174,6 +176,14 @@ export function createAudioEngine(): AudioEngineApi {
     if (pauseTimerId !== null) {
       window.clearTimeout(pauseTimerId);
       pauseTimerId = null;
+    }
+  }
+
+  function clearPendingMute(): void {
+    muteTimerGen++;
+    if (muteTimerId !== null) {
+      window.clearTimeout(muteTimerId);
+      muteTimerId = null;
     }
   }
 
@@ -278,10 +288,15 @@ export function createAudioEngine(): AudioEngineApi {
     tone(587, 0.055, 'square', 0.12, 880, 0.00, true);
   }
 
+  function playDisableChirp(): void {
+    // Descending mirror of playEnableChirp so toggling SFX OFF gives crisp farewell feedback
+    tone(660, 0.065, 'square', 0.12, 330, 0.00, true);
+  }
+
   function handleContextStateChange(): void {
     if (!isContextRunning()) return;
     const masterTarget = enabled && !backgrounded ? 1.0 : 0.0001;
-    if (masterSumGain && Math.abs(masterSumGain.gain.value - masterTarget) > 0.01) {
+    if (muteTimerId === null && masterSumGain && Math.abs(masterSumGain.gain.value - masterTarget) > 0.01) {
       setSmoothGain(masterSumGain, masterTarget, 0.015);
     }
 
@@ -640,6 +655,7 @@ export function createAudioEngine(): AudioEngineApi {
     if (hidden) {
       pendingStartJingleAt = 0;
       clearPendingPause();
+      clearPendingMute();
       musicFadeTarget = 0.0001;
       // Pause synchronously on hide: iOS/Android freeze setTimeout immediately on app switch/lock
       setSmoothGain(masterSumGain, 0.0001, 0);
@@ -789,8 +805,9 @@ export function createAudioEngine(): AudioEngineApi {
     needsUnlock,
     isEnabled: () => enabled,
     toggle: () => {
-      enabled = !enabled;
-      if (enabled) {
+      if (!enabled) {
+        clearPendingMute();
+        enabled = true;
         init();
         setSmoothGain(masterSumGain, backgrounded ? 0.0001 : 1.0, 0.015);
         if (shouldPlayMusic()) {
@@ -805,10 +822,27 @@ export function createAudioEngine(): AudioEngineApi {
           }
         }
       } else {
+        const playFarewell = !backgrounded && isContextRunning();
+        if (playFarewell) {
+          playDisableChirp();
+        }
+        enabled = false;
         pendingStartJingleAt = 0;
         pendingEnableChirpAt = 0;
-        setSmoothGain(masterSumGain, 0.0001, 0.04);
-        fadeOutAndPauseMedia(0.05);
+        clearPendingMute();
+        fadeOutAndPauseMedia(0.04);
+        if (playFarewell) {
+          const gen = ++muteTimerGen;
+          muteTimerId = window.setTimeout(() => {
+            if (gen !== muteTimerGen) return;
+            muteTimerId = null;
+            if (!enabled) {
+              setSmoothGain(masterSumGain, 0.0001, 0.03);
+            }
+          }, 85);
+        } else {
+          setSmoothGain(masterSumGain, 0.0001, 0.04);
+        }
       }
       return enabled;
     },

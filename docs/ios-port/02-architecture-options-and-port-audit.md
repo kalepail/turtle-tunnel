@@ -50,7 +50,7 @@ Why? Look at the actual math of `turtle-tunnel`:
 ## 3. Deep Technical Design Notes
 
 ### A. Bit-for-Bit Determinism Guarantee (TypeScript ↔ Swift)
-Because Terrapin Tunnel's 14 published seeds (`public/seeds.json`) are mathematically verified to be 100% clearable to 10,500m, the Swift simulation **must** produce identical tunnel geometry and obstacle trajectories:
+Because Terrapin Tunnel's 14 published seeds (`public/seeds.json`) are mathematically verified to be 100% clearable to 3,780m, the Swift simulation **must** produce identical tunnel geometry and obstacle trajectories:
 - Use `Double` (64-bit IEEE-754) for all simulation coordinates, velocities, timers, and `sin`/`cos` math — matching JavaScript's `number`.
 - Implement `hashSeed` and `Mulberry32` using Swift's `UInt32` wrapping operators (`&+`, `&*`, `^`, `>>`) and `Double(result) / 4294967296.0`.
 - **Golden Parity Harness (Phase 0):** Add a tiny Node script (`scripts/export-parity-vectors.ts`) that runs `TerrapinSim` on 3–5 seeds with scripted inputs (and `SkilledSolver` traces) and dumps `(tick, hash, score, distance, turtleX, turtleY, rowCount, obstacleCount)` checkpoints to JSON. Run an `XCTest` suite in Swift that replays the exact same inputs and asserts `abs(swiftVal - jsVal) < 1e-9` (and exact integer equality on PRNG outputs, tick, and row geometry)!

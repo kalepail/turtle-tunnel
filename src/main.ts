@@ -1189,17 +1189,10 @@ function consumeSimEvents(): void {
       spawnParticles(ex, ey, 6, p.hudDim, ['.', ':', '-'], 5);
     } else if (ev.type === 'ZONE_UP') {
       const zIdx = ev.zoneIdx ?? 0;
-      const loopCount = ev.loopCount ?? 1;
       const zObj = p.zones[zIdx] || p.zones[0];
-      if (ev.isFinale || zIdx === FINALE_ZONE_IDX) {
-        showBanner(`FINAL BREACH: ${zObj.name}`, zObj.hint || '420m TO BIG SKY');
-        triggerFlash(p.star, 0.22);
-      } else {
-        const tag = loopCount > 1 ? `LOOP ${loopCount} // ` : '';
-        const sub = loopCount === 1 && zObj.hint ? zObj.hint : 'SPEED INCREASED';
-        showBanner(`${tag}ZONE ${zIdx + 1}: ${zObj.name}`, sub);
-        triggerFlash(zObj.wallEdge, 0.16);
-      }
+      const isFinale = Boolean(ev.isFinale || zIdx === FINALE_ZONE_IDX);
+      showBanner(`ZONE ${zIdx + 1}: ${zObj.name}`, zObj.hint || '420m TO BIG SKY');
+      triggerFlash(isFinale ? p.star : zObj.wallEdge, isFinale ? 0.22 : 0.16);
       AudioEngine.zoneUp();
     } else if (ev.type === 'SUMMIT_APPROACH') {
       showBanner('APPROACHING SURFACE', '300m TO OPEN SKY');
@@ -3012,7 +3005,7 @@ if (previewSummitMode) {
   sim.jumpNearSummit(startDistanceParam);
   const zObj = pal().zones[sim.zoneIdx] || pal().zones[0];
   showBanner(
-    sim.zoneIdx === FINALE_ZONE_IDX ? `FINAL BREACH: ${zObj.name}` : `ZONE ${sim.zoneIdx + 1}: ${zObj.name}`,
+    `ZONE ${sim.zoneIdx + 1}: ${zObj.name}`,
     zObj.hint || `SEED ${activeSeed}`
   );
 } else if (autoPlayEnabled) {

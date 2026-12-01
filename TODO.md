@@ -77,9 +77,9 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
 
 > **Feedback:** Toy with a boss encounter every 3 zones: hit a clear straight stretch, play a boss entrance animation, dodge incoming fire while hitting power-ups that fire rockets back at the boss (3–4 hits to clear), then advance to the next 3 zones and a trickier boss. Playtester noted this changes the feel from standard survival/high-score chasing into a different arcade structure.
 
-- [?] **Decide product direction & boss cadence against the actual 25-stage ascent**
-  - **Actual game structure (corrected):** Terrapin Tunnel is **not** endless — it is a **10,500 m** summit ascent spanning **25 stages** (`3 loops × 8 biomes × 420 m = 10,080 m` + `420 m` `SOLAR CORONA` finale → `FREE_SKY`). Every 3 absolute stages would be **8 bosses** (adding several minutes to the 7.5 min clear time); "3 bosses total" aligns to **1 boss per loop** (e.g., end of Loop 1 / Loop 2 / Loop 3 before Solar Corona) or a shorter dedicated campaign.
-  - **Option 1 — Separate Mode (`CLASSIC` vs. `BOSS RUSH` / `CAMPAIGN`):** Preserves classic 10,500 m summit runs and existing `top_scores_v2` leaderboard fairness.
+- [?] **Decide product direction & boss cadence against the single-pass 9-cavern ascent**
+  - **Actual game structure (updated):** Terrapin Tunnel is **not** endless — it is a single-pass **3,780 m** summit ascent spanning **9 caverns** (`8 subterranean biomes × 420 m = 3,360 m` + `420 m` Zone 9 `SOLAR CORONA` finale → `FREE_SKY`, ~3.7 min 1CC). Every 3 zones aligns cleanly to **3 bosses total** (Zones 3, 6, and 9).
+  - **Option 1 — Separate Mode (`CLASSIC` vs. `BOSS RUSH` / `CAMPAIGN`):** Preserves classic 3,780 m summit runs and existing `top_scores_v2` leaderboard fairness.
   - **Option 2 — Integrated into main run:** Requires a leaderboard key/mode split (`top_scores_v3` or mode field) and full 14-seed re-verification.
 - [?] **Architecture constraints to settle before prototyping:**
   - **Arena generation & scroll:** `openCorridor` does not exist yet (only `openSky`). Freeze distance & row-scroll score inside the arena (with a boss timeout) so stalling can't farm infinite score or advance zones mid-fight; isolate boss RNG onto its own stream derived from `seedUint32` so corridor suppression doesn't scramble post-boss terrain.
@@ -128,7 +128,7 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
 
 ### P3 — Completed Polish & Cleanup
 
-- [x] **Leaderboard API hardening (`functions/api/scores.ts`)** — Preserves valid `ts` timestamps in `sanitizeList()` and enforces plausibility bounds (`depth` in `[0, 10500]`, `score` in `[0, 5000000]`, rejects `depth === 0 && score > 25000` with HTTP 400).
+- [x] **Leaderboard API hardening (`functions/api/scores.ts`)** — Preserves valid `ts` timestamps in `sanitizeList()` and enforces plausibility bounds (`depth` in `[0, 3780]`, `score` in `[0, 5000000]`, rejects `depth === 0 && score > 25000` with HTTP 400).
 - [x] **Codebase hygiene (`src/types.ts`, `src/main.ts`, `README.md`)** — Removed dead `_px`/`_py`/`_pphase` fields, fixed stale control comments, updated `README.md` (WebGL2/glyph-atlas/scene-draw/flags/`https://terrapin.tyler.link`), made `Escape` cancel (not submit) the initials modal, and throttled rAF rendering to ~15 Hz while `PAUSED`/`GAMEOVER`.
 
 ### P4 — Completed in Dec 1, 2026 Five-Model Holistic Audit (`2ade9c2`)

@@ -54,7 +54,7 @@ turtle-tunnel/
 - [ ] Port `src/types.ts` → `Types.swift` and `src/palettes.ts` → `Palettes.swift`.
 - [ ] Port `hashSeed` (FNV-1a), `createRng` (Mulberry32), geometry helpers (`getSweepLaserSegment`, `segmentEllipseDistSq`, `isLaserActive`), and `TerrapinSim` (`src/game-core.ts`) → `TerrapinSim.swift`.
 - [ ] Port `src/solver.ts` (`SkilledSolver` + `HumanAutopilot`) → `Solver.swift`.
-- [ ] Run `TerrapinParityTests`: verify **exact bit-for-bit PRNG output** and **< 1e-9 state parity** against Node's `export-parity-vectors.ts` across all 5 golden seeds + full Summit Clear (10,500m) on all 14 seeds in `public/seeds.json`.
+- [ ] Run `TerrapinParityTests`: verify **exact bit-for-bit PRNG output** and **< 1e-9 state parity** against Node's `export-parity-vectors.ts` across all 5 golden seeds + full Summit Clear (3,780m) on all 14 seeds in `public/seeds.json`.
 
 ### 1B. `TerrapinRender` (120 Hz Metal Instanced ASCII + GPU CRT)
 - [ ] Build `GlyphAtlasMetal.swift`: rasterize the 16×6 printable ASCII table (`32..127`) using `CoreText` (`SF Mono Bold`) into a 3-channel `MTLTexture` (`R` = crisp core, `G` = 7px Gaussian halo, `B` = 14px wide bloom via `MPSImageGaussianBlur` or `vImageConvolve`), cached per `(cellW, cellH, scale)` with DPR-scaled blur radii and debounced rebuild on resize.

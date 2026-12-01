@@ -6,7 +6,7 @@
 //   1. Deterministically reproducible (exact fixed-step simulation)
 //   2. Definitely winnable from 0m all the way to SUMMIT / FREE_SKY (3,780m)
 //      using legal keyboard controls only, ZERO power-ups required
-//   3. Challenging & properly paced across all escalating loops
+//   3. Challenging & properly paced across all 9 escalating caverns
 //      ("not too easy" audit via baseline bots + pressure telemetry)
 // =============================================================================
 
