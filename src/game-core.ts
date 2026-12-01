@@ -27,7 +27,12 @@ export const HUD_BOT_ROWS = 2;
 export const PLAY_TOP = HUD_TOP_ROWS;
 export const PLAY_BOT = ROWS - HUD_BOT_ROWS;
 export const PLAY_ROWS = PLAY_BOT - PLAY_TOP;
-export const BUFFER_ROWS = PLAY_ROWS + 6;
+// Keep 5 rows buffered above PLAY_TOP (SPAWN_Y = -4.5) so the 3-row obstacle/collectible
+// conflict-clearance window (c.y < -1.5) completes strictly off-screen before any entity draws.
+export const TOP_BUFFER_ROWS = 5;
+export const SPAWN_Y = -(TOP_BUFFER_ROWS - 0.5);
+export const COLLECTIBLE_OBS_CLEAR_Y = SPAWN_Y + 3.0;
+export const BUFFER_ROWS = PLAY_ROWS + TOP_BUFFER_ROWS + 4;
 
 export const FIXED_DT = 1 / 60;
 export const BASE_SPEED = 12.8;
@@ -512,7 +517,7 @@ export class TerrapinSim {
   }
 
   getRowAtY(py: number): TunnelRow | null {
-    const idx = Math.floor(py - (-2 + this.scrollRowAccum));
+    const idx = Math.floor(py - (-TOP_BUFFER_ROWS + this.scrollRowAccum));
     if (idx < 0 || idx >= this.tunnelRows.length) return null;
     return this.tunnelRows[idx];
   }
@@ -650,7 +655,7 @@ export class TerrapinSim {
         this.collectibles.push({
           type: 'RELIC',
           x: rx,
-          y: -1.5,
+          y: SPAWN_Y,
           vx: 0,
           pulse: rng() * 6,
         });
@@ -749,8 +754,8 @@ export class TerrapinSim {
     const bandMaxY = 27.5;
     const isPhasePassable = (p0: number): boolean => {
       for (let y = bandMinY; y <= bandMaxY; y += 1.0) {
-        const tStart = (y - 0.95 - (-1.5)) / nominalSpeed - margin;
-        const tEnd = (y + 0.95 - (-1.5)) / nominalSpeed + margin;
+        const tStart = (y - 0.95 - SPAWN_Y) / nominalSpeed - margin;
+        const tEnd = (y + 0.95 - SPAWN_Y) / nominalSpeed + margin;
         let ok = true;
         for (let k = 0; k <= 4; k++) {
           const t = tStart + (tEnd - tStart) * (k / 4);
@@ -771,7 +776,7 @@ export class TerrapinSim {
 
     // Deterministic fallback: align safe window to cross either upper-mid or lower-mid
     const targetY = rng() < 0.5 ? 17.0 : 26.5;
-    const tMid = (targetY + 1.5) / nominalSpeed;
+    const tMid = (targetY - SPAWN_Y) / nominalSpeed;
     return (((0.65 - tMid) % LASER_PERIOD) + LASER_PERIOD) % LASER_PERIOD;
   }
 
@@ -825,13 +830,13 @@ export class TerrapinSim {
         return Math.abs(mid - this.gemLineCol) < Math.abs((best.a + best.b) / 2 - this.gemLineCol) ? s : best;
       }, spans[0]);
       this.gemLineCol = Math.max(span.a + 1, Math.min(span.b - 1, this.gemLineCol));
-      const nearObs = this.obstacles.some(ob => ob.y < 1.5 && Math.abs(ob.x - this.gemLineCol) < ob.w * 0.65 + 2.2);
+      const nearObs = this.obstacles.some(ob => ob.y < COLLECTIBLE_OBS_CLEAR_Y && Math.abs(ob.x - this.gemLineCol) < ob.w * 0.65 + 2.2);
       if (!nearObs) {
         const itemType: CollectibleType = (this.gemLineRemaining === 1 && rng() < 0.45) ? 'GEM' : 'STAR';
         this.collectibles.push({
           type: itemType,
           x: this.gemLineCol,
-          y: -1.5,
+          y: SPAWN_Y,
           vx: 0,
           pulse: rng() * 6,
         });
@@ -850,7 +855,7 @@ export class TerrapinSim {
       this.collectibles.push({
         type: 'GEM',
         x: span.a + 1 + rng() * Math.max(1, span.b - span.a - 2),
-        y: -1.5,
+        y: SPAWN_Y,
         vx: 0,
         pulse: rng() * 6,
       });
@@ -867,7 +872,7 @@ export class TerrapinSim {
       this.collectibles.push({
         type: pick,
         x: (span.a + span.b) / 2 + (rng() * 4 - 2),
-        y: -1.5,
+        y: SPAWN_Y,
         vx: 0,
         pulse: 0,
       });
@@ -885,6 +890,7 @@ export class TerrapinSim {
         const roll = rng();
         const alcoveActive = this.alcoveRemaining > 0 || this.alcoveExitCooldown > 0;
         let spawned: Obstacle | null = null;
+        let pincher: Obstacle | null = null;
 
         // Zone unlocks (Loop 1 introduces each biome's signature challenge quickly; Loop 2+ combines them)
         const allowDrone = z >= 1 || loop >= 2 || this.distance >= 260;
@@ -945,7 +951,7 @@ export class TerrapinSim {
               type: 'SWEEP_LASER',
               side: fromLeft ? -1 : 1,
               x: ax,
-              y: -1.5,
+              y: SPAWN_Y,
               baseAngle: fromLeft ? 0 : Math.PI,
               amp: 0.57,
               omega: 1.75 + diff * 0.55 + (loop > 1 ? 0.20 : 0),
@@ -973,7 +979,7 @@ export class TerrapinSim {
           spawned = {
             type: 'LASER',
             x: (row.left + row.right) / 2,
-            y: -1.5,
+            y: SPAWN_Y,
             left: row.left + 1,
             right: row.right - 1,
             phase: this.pickLegalLaserPhase(rng, nominalSpeed),
@@ -1000,7 +1006,7 @@ export class TerrapinSim {
             type: 'MISSILE_POD',
             side,
             x: mx,
-            y: -1.5,
+            y: SPAWN_Y,
             w: 2.6,
             h: 1.5,
             armed: false,
@@ -1026,7 +1032,7 @@ export class TerrapinSim {
             type: 'TURRET',
             side,
             x: mx,
-            y: -1.5,
+            y: SPAWN_Y,
             w: 2.6,
             h: 1.4,
             charge: 0,
@@ -1048,7 +1054,7 @@ export class TerrapinSim {
             spawned = {
               type: 'DRONE',
               x: (minX + maxX) / 2,
-              y: -1.5,
+              y: SPAWN_Y,
               minX,
               maxX,
               vx: (rng() < 0.5 ? -1 : 1) * (6.8 + diff * 5.2),
@@ -1066,7 +1072,7 @@ export class TerrapinSim {
             type: 'SPIKE',
             side,
             x: mx,
-            y: -1.5,
+            y: SPAWN_Y,
             w: len,
             h: 1.2,
             nearMissed: false,
@@ -1083,15 +1089,16 @@ export class TerrapinSim {
               const surviving2 = this.testStaticObstacleFeasible(oppX, oppLen, 2.6, 0.65);
               if (surviving2) {
                 this.safeIntervals = surviving2;
-                this.obstacles.push({
+                pincher = {
                   type: 'SPIKE',
                   side: oppSide,
                   x: oppX,
-                  y: -1.5,
+                  y: SPAWN_Y,
                   w: oppLen,
                   h: 1.2,
                   nearMissed: false,
-                });
+                };
+                this.obstacles.push(pincher);
               }
             }
           }
@@ -1112,7 +1119,7 @@ export class TerrapinSim {
               spawned = {
                 type: 'ROCK',
                 x: bx,
-                y: -1.5,
+                y: SPAWN_Y,
                 w: rockW,
                 h: 2.0,
                 nearMissed: false,
@@ -1126,15 +1133,18 @@ export class TerrapinSim {
         if (spawned) {
           this.obstacles.push(spawned);
           this.rowsSinceObstacle = 0;
-          if (spawned.type !== 'LASER' && spawned.type !== 'SWEEP_LASER') {
+          const clearCollectiblesNear = (ob: Obstacle): void => {
+            if (ob.type === 'LASER' || ob.type === 'SWEEP_LASER') return;
             this.collectibles = this.collectibles.filter((c) => {
-              const overlap = c.y < 1.5 && Math.abs(c.x - spawned.x) < spawned.w * 0.65 + 2.2;
+              const overlap = c.y < COLLECTIBLE_OBS_CLEAR_Y && Math.abs(c.x - ob.x) < ob.w * 0.65 + 2.2;
               if (overlap && this.state === STATES.PLAYING && c.type === 'STAR' && loop === 1 && row.zone === 0) {
                 this.zone1StarsSpawned = Math.max(0, this.zone1StarsSpawned - 1);
               }
               return !overlap;
             });
-          }
+          };
+          clearCollectiblesNear(spawned);
+          if (pincher) clearCollectiblesNear(pincher);
         } else {
           // Wait 2 rows before trying again so density stays lively
           this.obstacleCooldown = 2;
@@ -1591,7 +1601,7 @@ export class TerrapinSim {
       c.y += deltaRows;
       c.pulse += dt * 7;
 
-      if (!isAttract && t.magnetTimer > 0 && (c.type === 'STAR' || c.type === 'GEM' || c.type === 'RELIC')) {
+      if (!isAttract && t.magnetTimer > 0 && c.y >= COLLECTIBLE_OBS_CLEAR_Y && (c.type === 'STAR' || c.type === 'GEM' || c.type === 'RELIC')) {
         const dx = t.x - c.x;
         const dy = t.y - c.y;
         const dist = Math.hypot(dx, dy);

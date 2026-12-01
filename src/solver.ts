@@ -6,6 +6,8 @@
 import {
   COLS,
   PLAY_ROWS,
+  TOP_BUFFER_ROWS,
+  COLLECTIBLE_OBS_CLEAR_Y,
   FIXED_DT,
   SHELL_HALF,
   TURTLE_ACCEL,
@@ -294,7 +296,7 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
           // Stop tracking if missile would detonate on a cavern wall
           if (arm <= 0) {
             const scrolled = spd * k * FIXED_DT;
-            const rIdx = Math.floor(sy - (-2 + sim.scrollRowAccum + scrolled));
+            const rIdx = Math.floor(sy - (-TOP_BUFFER_ROWS + sim.scrollRowAccum + scrolled));
             if (rIdx >= 0 && rIdx < nRows) {
               const l = leftArr[rIdx];
               const r = rightArr[rIdx];
@@ -326,9 +328,9 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
   if (sim.collectibles && sim.collectibles.length > 0) {
     for (let i = 0; i < sim.collectibles.length && loot.length < 24; i++) {
       const c = sim.collectibles[i];
-      if (c.y < -12 || c.y > PLAY_ROWS - 1) continue;
+      if (c.y < COLLECTIBLE_OBS_CLEAR_Y || c.y > PLAY_ROWS - 1) continue;
       // Filter out risky wall-hugging / pillar-hugging collectibles so the AI only chases safe lines
-      const rIdx = Math.max(0, Math.min(nRows - 1, Math.floor(c.y - (-2 + sim.scrollRowAccum))));
+      const rIdx = Math.max(0, Math.min(nRows - 1, Math.floor(c.y - (-TOP_BUFFER_ROWS + sim.scrollRowAccum))));
       const l = leftArr[rIdx];
       const r = rightArr[rIdx];
       const fl = fLeftArr[rIdx];
@@ -448,7 +450,7 @@ function checkStateAt(
   let minClearance = 12;
 
   // 1. Tunnel walls & fork pillars (matches TerrapinSim y +/- 0.5 checks)
-  const baseOffset = -2 + snap.scrollRowAccum + scrolled;
+  const baseOffset = -TOP_BUFFER_ROWS + snap.scrollRowAccum + scrolled;
   const shell = SHELL_HALF + safetyPad;
   for (let k = 0; k < 2; k++) {
     const py = k === 0 ? y - 0.5 : y + 0.5;
@@ -746,7 +748,7 @@ function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number
 
   // Look ahead across the next 14 rows above `st.y` to align with open corridor & commit
   // early around upcoming fork pillars (prevents backing down underneath a fork tip!)
-  const baseRowOffset = -2 + snap.scrollRowAccum + st.scrolled;
+  const baseRowOffset = -TOP_BUFFER_ROWS + snap.scrollRowAccum + st.scrolled;
   const idx4 = Math.max(0, Math.min(snap.nRows - 1, Math.floor((st.y - 4) - baseRowOffset)));
   const l4 = snap.leftArr[idx4];
   const r4 = snap.rightArr[idx4];
@@ -1273,7 +1275,7 @@ export class HumanAutopilot implements BotController {
 
       // 1. Gather smart candidate X targets: committed lane, hold straight, open corridor/fork mids, safe loot X, wide dodges
       const candXs: number[] = [this.committedGoalX, t.x];
-      const baseRowOffset = -2 + snap.scrollRowAccum;
+      const baseRowOffset = -TOP_BUFFER_ROWS + snap.scrollRowAccum;
       const probeRows = [6, 12, 18];
       for (let p = 0; p < probeRows.length; p++) {
         const rIdx = Math.max(0, Math.min(snap.nRows - 1, Math.floor((t.y - probeRows[p]) - baseRowOffset)));

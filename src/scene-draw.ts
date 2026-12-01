@@ -13,6 +13,7 @@ import {
   PLAY_TOP,
   PLAY_BOT,
   PLAY_ROWS,
+  TOP_BUFFER_ROWS,
   FINALE_ZONE_IDX,
   SUMMIT_ALTITUDE,
   STATES,
@@ -877,7 +878,7 @@ export function renderScene(
   for (let i = 0; i < sim.tunnelRows.length; i++) {
     const row = sim.tunnelRows[i];
     if (row.openSky) continue;
-    const screenRow = PLAY_TOP + (i - 2) + renderScrollAccum;
+    const screenRow = PLAY_TOP + (i - TOP_BUFFER_ROWS) + renderScrollAccum;
     if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_BOT + 0.5) continue;
     sink.drawTunnelRow(row, screenRow, p);
   }

@@ -537,10 +537,10 @@ resizeCanvas();
 // =========================================================================
 const urlParams = initialParams;
 let verifiedSeeds = [
-  'TERRAPIN-07', 'TERRAPIN-04', 'TERRAPIN-05', 'TERRAPIN-08',
-  'TERRAPIN-09', 'TERRAPIN-12', 'TERRAPIN-14', 'TERRAPIN-15',
-  'TERRAPIN-21', 'TERRAPIN-26', 'TERRAPIN-28', 'TERRAPIN-30',
-  'TERRAPIN-34', 'TERRAPIN-35',
+  'TERRAPIN-01', 'TERRAPIN-02', 'TERRAPIN-03', 'TERRAPIN-04',
+  'TERRAPIN-05', 'TERRAPIN-08', 'TERRAPIN-09', 'TERRAPIN-12',
+  'TERRAPIN-14', 'TERRAPIN-15', 'TERRAPIN-21', 'TERRAPIN-28',
+  'TERRAPIN-30', 'TERRAPIN-35',
 ];
 let seedIdx = 0;
 let activeSeed = urlParams.get('seed')

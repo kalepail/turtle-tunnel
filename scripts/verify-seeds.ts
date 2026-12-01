@@ -32,7 +32,7 @@ const MANIFEST_PATH = path.join(ROOT, 'public', 'seeds.json');
 // Deterministic core subset for default pointer-path verification (<15s total).
 // Pass --pointer to verify every seed with HumanAutopilot pointer steering.
 const POINTER_CORE_SEEDS = new Set([
-  'TERRAPIN-07',
+  'TERRAPIN-01',
   'TERRAPIN-04',
   'TERRAPIN-15',
   'TERRAPIN-35',
