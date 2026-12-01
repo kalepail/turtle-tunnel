@@ -606,6 +606,10 @@ html, body {
   transition: opacity 0.25s ease;
 }
 
+.touch-deck-hint::before {
+  content: attr(data-hint);
+}
+
 .touch-deck.flying .touch-deck-hint {
   opacity: 0.2;
 }
@@ -662,6 +666,11 @@ html, body {
   text-align: center;
   line-height: 1.45;
   padding: 4px;
+  white-space: pre;
+}
+
+.rail-zone-hint::before {
+  content: "STEER\APAD";
 }
 
 /* Mobile / Quick Settings Drawer (Pure ASCII CRT Terminal Style) */
@@ -776,7 +785,6 @@ html, body {
   text-shadow: 0 0 8px var(--accent);
 }
 
-#btnMobTouchMode,
 #btnMobFullscreen {
   grid-column: 1 / -1;
 }

@@ -1121,8 +1121,7 @@ export function renderScene(
   sink.setAlpha(1);
 
   // 6b. Pointer target crosshair + tether & touch guide reticle (flushed BEFORE banners/overlays/flash)
-  const isOffsetActive = f.lastPointerType === 'touch' && f.activeGestureMode === 'offset';
-  if (f.pointerActive && (!isOffsetActive || f.offsetArmed) &&
+  if (f.pointerActive &&
       (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
     const lagDist = Math.hypot(f.pointerTargetX - turtleX, f.pointerTargetY - turtleY);
     if (lagDist > 1.25) {
@@ -1145,14 +1144,10 @@ export function renderScene(
     if (fx >= -20 && fx <= cssW + 20 && fy >= PLAY_TOP * cellH - 20 && fy <= PLAY_BOT * cellH + 20) {
       const rThumb = Math.max(12, Math.min(24, cellH * 1.35));
       const lw = Math.max(1, cellH * 0.09);
-      if (f.activeGestureMode === 'offset') {
-        sink.drawDashedLine(fx, fy - rThumb, shipPxX, shipPxY + cellH * 1.1, 2, 4, p.accent, 0.20 * f.touchVisualAlpha, lw);
-      } else {
-        const ax = f.touchAnchorClientX - rect.left;
-        const ay = f.touchAnchorClientY - rect.top;
-        sink.drawCircle(ax, ay, rThumb * 0.35, 16, p.accent, 0.18 * f.touchVisualAlpha, lw);
-        sink.drawDashedLine(ax, ay, fx, fy, 3, 4, p.accent, 0.22 * f.touchVisualAlpha, lw);
-      }
+      const ax = f.touchAnchorClientX - rect.left;
+      const ay = f.touchAnchorClientY - rect.top;
+      sink.drawCircle(ax, ay, rThumb * 0.35, 16, p.accent, 0.18 * f.touchVisualAlpha, lw);
+      sink.drawDashedLine(ax, ay, fx, fy, 3, 4, p.accent, 0.22 * f.touchVisualAlpha, lw);
       sink.drawCircle(fx, fy, rThumb, 24, p.accent, 0.34 * f.touchVisualAlpha, lw);
     }
   }

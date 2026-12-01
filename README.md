@@ -5,7 +5,7 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
 ## Controls
 
 - **Keyboard:** `WASD` or Arrow keys to steer with V3 razor-sharp arcade kinematics (`46 cols/s` lateral, `30 rows/s` vertical, `~67ms` ramp, instant opposite-direction snap-reversal, and crisp stop-on-release), `Space`/`Enter` start or restart, `P` pause, `N` cycle verified seed, `B` toggle live AI solver, `C` phosphor palette, `M` audio.
-- **Touch / Pointer:** Direct 1:1 locked-anchor relative drag by default (`STEER: REL`, `1.0x` sensitivity, zero acceleration inertia, persistent grab offset with zero regrabs, pixel-1 playfield-edge reversal, continuous multi-substep swept collision & collectible anti-tunneling, and multi-touch relay). Optional **Offset Follow** mode (`STEER: OFFSET` in `SYS` menu) tracks directly above your fingertip on canvas with automatic locked relative fallback in the bottom thumb deck / landscape rails.
+- **Touch / Pointer:** Direct 1:1 locked-anchor relative drag everywhere (playfield, bottom thumb deck, and landscape rails) with zero acceleration inertia, persistent grab offset with zero regrabs, pixel-1 playfield-edge reversal, true wind/current drift through your grip, continuous multi-substep swept collision & collectible anti-tunneling, and multi-touch relay.
 - **URL params:**
   - `?seed=TERRAPIN-07` — play a specific verified seed
   - `?autoplay=1` — watch the verified legal-input solver (`HumanAutopilot`) fly live (never submits to leaderboard)

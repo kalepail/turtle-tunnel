@@ -2,7 +2,6 @@ import './styles.css';
 import {
   COLS,
   ROWS,
-  PLAY_TOP,
   PLAY_ROWS,
   FIXED_DT,
   TURTLE_MIN_X,
@@ -47,7 +46,6 @@ import type {
   PhosphorPalette,
   SeedManifest,
   SimInput,
-  TouchMode,
 } from './types.ts';
 
 const AudioEngine = createAudioEngine();
@@ -162,12 +160,10 @@ const btnAuto = byId<HTMLButtonElement>('btnAuto');
 const btnPhosphor = byId<HTMLButtonElement>('btnPhosphor');
 const btnSfx = byId<HTMLButtonElement>('btnSfx');
 const btnPause = byId<HTMLButtonElement>('btnPause');
-const btnTouchMode = byId<HTMLButtonElement>('btnTouchMode');
 const btnFullscreen = byId<HTMLButtonElement>('btnFullscreen');
 const btnQuickPause = byId<HTMLButtonElement>('btnQuickPause');
 const btnSettings = byId<HTMLButtonElement>('btnSettings');
 const touchDeck = byId<HTMLDivElement>('touchDeck');
-const touchDeckHint = byId<HTMLDivElement>('touchDeckHint');
 const touchDeckAnchor = byId<HTMLDivElement>('touchDeckAnchor');
 const touchDeckPuck = byId<HTMLDivElement>('touchDeckPuck');
 const settingsOverlay = byId<HTMLDivElement>('settingsOverlay');
@@ -175,7 +171,6 @@ const btnMobSeed = byId<HTMLButtonElement>('btnMobSeed');
 const btnMobAuto = byId<HTMLButtonElement>('btnMobAuto');
 const btnMobPhosphor = byId<HTMLButtonElement>('btnMobPhosphor');
 const btnMobSfx = byId<HTMLButtonElement>('btnMobSfx');
-const btnMobTouchMode = byId<HTMLButtonElement>('btnMobTouchMode');
 const btnMobFullscreen = byId<HTMLButtonElement>('btnMobFullscreen');
 const btnMobClose = byId<HTMLButtonElement>('btnMobClose');
 const initialsOverlay = byId<HTMLDivElement>('initialsOverlay');
@@ -183,7 +178,7 @@ const initialsInput = byId<HTMLInputElement>('initialsInput');
 const initialsSave = byId<HTMLButtonElement>('initialsSave');
 
 interface PointerRecord { clientX: number; clientY: number; pointerType: string; }
-interface AnchorPointerOptions { skipRectRefresh?: boolean; waitForDrag?: boolean; }
+interface AnchorPointerOptions { skipRectRefresh?: boolean; }
 type WebkitDocument = Document & {
   webkitFullscreenEnabled?: boolean;
   webkitFullscreenElement?: Element | null;
@@ -229,17 +224,7 @@ function markRenderDirty(): void {
   renderDirty = true;
 }
 
-// Touch & UX preferences persisted locally
-let touchMode: TouchMode = 'relative'; // 'relative' (locked-anchor drag) | 'offset' (Sky Force offset-follow)
 let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
-try {
-  const savedMode = localStorage.getItem('terrapin_touch_mode');
-  if (savedMode === 'relative' || savedMode === 'offset') {
-    touchMode = savedMode;
-  }
-} catch {
-  // ignore storage errors
-}
 
 const webkitDoc = document as WebkitDocument;
 const fullscreenSupported = Boolean(
@@ -249,9 +234,6 @@ const fullscreenSupported = Boolean(
 if (fullscreenSupported) {
   btnFullscreen.classList.remove('hidden-cap');
   btnMobFullscreen.classList.remove('hidden-cap');
-}
-if (hasSeenTouch) {
-  btnTouchMode.classList.remove('hidden-cap');
 }
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
@@ -294,20 +276,6 @@ function applyPhosphorChrome() {
   const labelHtml = `<span class="dot" aria-hidden="true"></span>${p.label}`;
   btnPhosphor.innerHTML = labelHtml;
   btnMobPhosphor.innerHTML = labelHtml;
-  markRenderDirty();
-}
-
-function updateTouchPrefsChrome() {
-  const isOffset = touchMode === 'offset';
-  const modeHtml = `<span class="dot" aria-hidden="true"></span>STEER: ${isOffset ? 'OFFSET' : 'REL'}`;
-  btnTouchMode.innerHTML = modeHtml;
-  btnMobTouchMode.innerHTML = modeHtml;
-  if (touchDeckHint) {
-    touchDeckHint.textContent = isOffset ? 'STEER PAD' : 'DRAG TO STEER';
-  }
-  if (hasSeenTouch) {
-    btnTouchMode.classList.remove('hidden-cap');
-  }
   markRenderDirty();
 }
 
@@ -846,9 +814,6 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   grabTurtleY = sim.turtle.y;
   pointerTargetX = sim.turtle.x;
   pointerTargetY = sim.turtle.y;
-  offsetArmed = false;
-  offsetEaseX = 0;
-  offsetEaseY = 0;
   renderer.resetVisualState();
   syncRenderSnapshot();
   shakeTimer = 0;
@@ -1044,16 +1009,13 @@ function consumeSimEvents(): void {
 // =========================================================================
 const keys = { left: false, right: false, up: false, down: false };
 
-// Unified full-surface touch/pointer steering:
-// - 'relative' (default): grabbing anywhere locks the spatial offset between cursor/thumb
-//   and turtle (grabTurtle + (currPointer - grabPointer)). The locked target never decays or
-//   discards fast drag travel (zero regrabs); the turtle pursues it at the pointer slew limits
-//   (320 cols/s X, 220 rows/s Y) subject to environmental current/drift, and only playfield-edge
-//   clamping slides the anchor so reversing away from a wall responds on pixel 1.
-// - 'offset' (optional, Sky Force model): when touching on the canvas, the turtle pursues
-//   directly above the fingertip (with bottom-edge lift taper and safe touchdown ease
-//   so tapping to start never dashes into a wall); touching the bottom thumb deck or side
-//   rails automatically uses locked relative drag so full vertical range always works.
+// Unified full-surface locked-anchor relative touch/pointer steering:
+// Grabbing anywhere locks the spatial offset between cursor/thumb and turtle
+// (grabTurtle + (currPointer - grabPointer)). The locked target never decays or discards fast
+// drag travel (zero regrabs); the turtle pursues it at the pointer slew limits (320 cols/s X,
+// 220 rows/s Y) subject to environmental current/drift (which shifts the anchor so gusts always
+// require active counter-steering), and playfield-edge clamping slides the anchor so reversing
+// away from a wall responds on pixel 1.
 // Multi-touch relay: planting a second thumb and lifting the first transfers steering cleanly.
 const activePointers = new Map<number, PointerRecord>();
 let activePointerId: number | null = null;
@@ -1061,9 +1023,6 @@ let pointerActive = false;
 let pendingReleaseFlush = false;
 let hasUnsteppedPointerMove = false;
 let lastPointerType = 'mouse';
-let activeGestureMode: TouchMode = 'relative'; // effective mode for the current gesture
-let lastRawClientX = 0;
-let lastRawClientY = 0;
 let grabPointerX = 0;
 let grabPointerY = 0;
 let grabTurtleX = COLS / 2;
@@ -1071,13 +1030,6 @@ let grabTurtleY = PLAY_ROWS - 6.5;
 let pointerTargetX = COLS / 2;
 let pointerTargetY = PLAY_ROWS - 6.5;
 let pointerGain = 1.0;
-
-// Offset-follow safety & smooth arrival state
-let offsetArmed = false;
-let offsetEaseX = 0;
-let offsetEaseY = 0;
-let offsetDownClientX = 0;
-let offsetDownClientY = 0;
 
 // Visual touch feedback state (purely cosmetic, flushed once per rAF in render())
 let touchAnchorClientX = 0;
@@ -1158,35 +1110,6 @@ function getCanvasBounds(): DOMRect {
     : canvas.getBoundingClientRect();
 }
 
-function clientToGrid(clientX: number, clientY: number): { cx: number; cy: number } {
-  const rect = canvasRect && canvasRect.width > 0 ? canvasRect : getCanvasBounds();
-  return {
-    cx: ((clientX - rect.left) / Math.max(1, rect.width)) * COLS,
-    cy: ((clientY - rect.top) / Math.max(1, rect.height)) * ROWS - PLAY_TOP,
-  };
-}
-
-function isPointInsideCanvas(clientX: number, clientY: number): boolean {
-  const rect = canvasRect && canvasRect.width > 0 ? canvasRect : getCanvasBounds();
-  return clientX >= rect.left && clientX <= rect.right &&
-         clientY >= rect.top && clientY <= rect.bottom;
-}
-
-function computeOffsetTarget(clientX: number, clientY: number): { tx: number; ty: number } {
-  const { cx, cy } = clientToGrid(clientX, clientY);
-  const { minX, maxX, minY, maxY } = getPlayBounds();
-  // Base vertical lift ~58-74px above fingertip, smoothly tapered in the bottom 25% of canvas
-  // so bottom rows remain reachable even in landscape or on compact phones without a deck.
-  const baseLiftPx = Math.max(54, Math.min(76, canvasCssH * 0.145));
-  const baseLiftRows = Math.max(3.2, Math.min(5.2, baseLiftPx / Math.max(1, cellH)));
-  const bottomFrac = Math.max(0, Math.min(1, (cy - PLAY_ROWS * 0.72) / (PLAY_ROWS * 0.28)));
-  const liftRows = baseLiftRows * (1 - bottomFrac * 0.58);
-  return {
-    tx: Math.max(minX, Math.min(maxX, cx)),
-    ty: Math.max(minY, Math.min(maxY, cy - liftRows)),
-  };
-}
-
 // Zero-reflow deck puck renderer: reads ONLY cached touchDeckRect, called once per rAF inside render()
 function flushDeckPuckVisual(): void {
   const dr = touchDeckRect;
@@ -1247,8 +1170,6 @@ function anchorRelativePointer(
   pointerGain = getEffectivePointerGain(lastPointerType);
   pendingReleaseFlush = false;
   hasUnsteppedPointerMove = false;
-  lastRawClientX = clientX;
-  lastRawClientY = clientY;
   grabPointerX = clientX;
   grabPointerY = clientY;
   grabTurtleX = sim.turtle.x;
@@ -1257,34 +1178,11 @@ function anchorRelativePointer(
   touchAnchorClientY = clientY;
   touchCurrClientX = clientX;
   touchCurrClientY = clientY;
-
-  // Offset follow applies ONLY when touching inside the playable canvas; touching the
-  // thumb deck or landscape rails always steers relatively for full vertical range.
-  const wantsOffset = lastPointerType === 'touch' && touchMode === 'offset' && isPointInsideCanvas(clientX, clientY);
-  activeGestureMode = wantsOffset ? 'offset' : 'relative';
-
-  if (wantsOffset) {
-    const { tx, ty } = computeOffsetTarget(clientX, clientY);
-    offsetEaseX = sim.turtle.x - tx;
-    offsetEaseY = sim.turtle.y - ty;
-    offsetDownClientX = clientX;
-    offsetDownClientY = clientY;
-    // On start/resume taps, wait for deliberate drag (>= 4px) before pulling toward finger
-    // so edge-tapping to start never dashes the turtle into a cavern wall.
-    offsetArmed = !opts.waitForDrag;
-    pointerTargetX = sim.turtle.x;
-    pointerTargetY = sim.turtle.y;
-  } else {
-    offsetArmed = false;
-    offsetEaseX = 0;
-    offsetEaseY = 0;
-    pointerTargetX = sim.turtle.x;
-    pointerTargetY = sim.turtle.y;
-  }
+  pointerTargetX = sim.turtle.x;
+  pointerTargetY = sim.turtle.y;
 
   if (lastPointerType === 'touch') {
     hasSeenTouch = true;
-    btnTouchMode.classList.remove('hidden-cap');
     touchVisualAlpha = 1.0;
   }
   updateDeckPuckVisual(true);
@@ -1329,51 +1227,15 @@ function reanchorActivePointerToTurtle(): void {
 }
 
 function updateRelativePointer(clientX: number, clientY: number): void {
-  const isTouch = lastPointerType === 'touch';
-  lastRawClientX = clientX;
-  lastRawClientY = clientY;
   touchCurrClientX = clientX;
   touchCurrClientY = clientY;
   hasUnsteppedPointerMove = true;
+  syncLockedRelativeTarget();
 
-  const { minX, maxX, minY, maxY } = getPlayBounds();
-
-  if (isTouch && activeGestureMode === 'offset') {
-    if (!offsetArmed) {
-      if (Math.hypot(clientX - offsetDownClientX, clientY - offsetDownClientY) >= 4) {
-        offsetArmed = true;
-        const { tx, ty } = computeOffsetTarget(clientX, clientY);
-        offsetEaseX = sim.turtle.x - tx;
-        offsetEaseY = sim.turtle.y - ty;
-      }
-    }
-    if (offsetArmed) {
-      const { tx, ty } = computeOffsetTarget(clientX, clientY);
-      pointerTargetX = Math.max(minX, Math.min(maxX, tx + offsetEaseX));
-      pointerTargetY = Math.max(minY, Math.min(maxY, ty + offsetEaseY));
-    }
-  } else {
-    syncLockedRelativeTarget();
-  }
-
-  if (isTouch) {
+  if (lastPointerType === 'touch') {
     touchVisualAlpha = 1.0;
   }
   updateDeckPuckVisual(true);
-}
-
-function advanceOffsetEase(dt: number): void {
-  if (!pointerActive || lastPointerType !== 'touch' || activeGestureMode !== 'offset' || !offsetArmed) return;
-  // Smooth ~180ms arrival ease from touchdown offset to fingertip+lift
-  const decay = Math.exp(-16 * dt);
-  offsetEaseX *= decay;
-  offsetEaseY *= decay;
-  if (Math.abs(offsetEaseX) < 0.02) offsetEaseX = 0;
-  if (Math.abs(offsetEaseY) < 0.02) offsetEaseY = 0;
-  const { minX, maxX, minY, maxY } = getPlayBounds();
-  const { tx, ty } = computeOffsetTarget(lastRawClientX, lastRawClientY);
-  pointerTargetX = Math.max(minX, Math.min(maxX, tx + offsetEaseX));
-  pointerTargetY = Math.max(minY, Math.min(maxY, ty + offsetEaseY));
 }
 
 function reconcilePendingPointerAfterStep(): void {
@@ -1384,7 +1246,6 @@ function reconcilePendingPointerAfterStep(): void {
     pendingReleaseFlush = false;
     pointerActive = false;
     activePointerId = null;
-    offsetArmed = false;
     updateDeckPuckVisual(false);
   }
 }
@@ -1399,9 +1260,6 @@ function clearAllInputs(): void {
   pointerActive = false;
   pendingReleaseFlush = false;
   hasUnsteppedPointerMove = false;
-  offsetArmed = false;
-  offsetEaseX = 0;
-  offsetEaseY = 0;
   updateDeckPuckVisual(false);
 }
 
@@ -1419,15 +1277,14 @@ function getCurrentInput(): SimInput {
   if (autoPlayEnabled && solver && (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
     return solver.decide(sim);
   }
-  const isOffsetGesture = pointerActive && lastPointerType === 'touch' && activeGestureMode === 'offset';
-  if (pointerActive && !isOffsetGesture) {
+  if (pointerActive) {
     syncLockedRelativeTarget();
   }
   simInputScratch.left = keys.left;
   simInputScratch.right = keys.right;
   simInputScratch.up = keys.up;
   simInputScratch.down = keys.down;
-  simInputScratch.pointerActive = isOffsetGesture ? offsetArmed : pointerActive;
+  simInputScratch.pointerActive = pointerActive;
   simInputScratch.pointerTargetX = pointerTargetX;
   simInputScratch.pointerTargetY = pointerTargetY;
   return simInputScratch;
@@ -1660,12 +1517,9 @@ const frameStateScratch: RenderFrameState = {
   leaderboardGlobal,
   hasSeenTouch,
   layoutMode,
-  touchMode,
   touchVisualAlpha,
   lastPointerType,
-  activeGestureMode,
   pointerActive,
-  offsetArmed,
   pointerTargetX,
   pointerTargetY,
   touchAnchorClientX,
@@ -1714,12 +1568,9 @@ function render(alpha = 1): void {
   frameStateScratch.leaderboardGlobal = leaderboardGlobal;
   frameStateScratch.hasSeenTouch = hasSeenTouch;
   frameStateScratch.layoutMode = layoutMode;
-  frameStateScratch.touchMode = touchMode;
   frameStateScratch.touchVisualAlpha = touchVisualAlpha;
   frameStateScratch.lastPointerType = lastPointerType;
-  frameStateScratch.activeGestureMode = activeGestureMode;
   frameStateScratch.pointerActive = pointerActive;
-  frameStateScratch.offsetArmed = offsetArmed;
   frameStateScratch.pointerTargetX = pointerTargetX;
   frameStateScratch.pointerTargetY = pointerTargetY;
   frameStateScratch.touchAnchorClientX = touchAnchorClientX;
@@ -1950,18 +1801,6 @@ function toggleSfx() {
   btnMobSfx.setAttribute('aria-pressed', String(on));
 }
 
-function toggleTouchMode() {
-  touchMode = touchMode === 'relative' ? 'offset' : 'relative';
-  try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
-  pendingReleaseFlush = false;
-  hasUnsteppedPointerMove = false;
-  offsetArmed = false;
-  offsetEaseX = 0;
-  offsetEaseY = 0;
-  updateTouchPrefsChrome();
-  if (pointerActive) reanchorActivePointerToTurtle();
-}
-
 async function toggleFullscreen(): Promise<void> {
   if (!fullscreenSupported) return;
   try {
@@ -2043,6 +1882,20 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   ));
 }
 
+// Prevent iOS Safari magnifying loupe (double-tap + hold), long-press callout, text selection,
+// and double-tap zoom on the playfield / touch deck. Pointer events still fire normally on iOS WebKit.
+cabinetWrap.addEventListener('touchstart', (e) => {
+  if (pendingHighScore || settingsOpen || isInteractiveTarget(e.target)) return;
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+cabinetWrap.addEventListener('touchmove', (e) => {
+  if (pendingHighScore || settingsOpen || isInteractiveTarget(e.target)) return;
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+cabinetWrap.addEventListener('selectstart', (e) => {
+  if (!isInteractiveTarget(e.target)) e.preventDefault();
+});
+
 cabinetWrap.addEventListener('pointerdown', (e) => {
   if (pendingHighScore || settingsOpen || isInteractiveTarget(e.target)) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -2051,7 +1904,6 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
 
   if (e.pointerType === 'touch') {
     hasSeenTouch = true;
-    btnTouchMode.classList.remove('hidden-cap');
   }
 
   const hitBtn = hitTestVictoryButton(e.clientX, e.clientY);
@@ -2083,7 +1935,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     startOrRestart();
     activePointerId = e.pointerId;
     pointerActive = true;
-    anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { waitForDrag: true });
+    anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
     try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
     return;
   }
@@ -2092,7 +1944,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     startOrRestart();
     activePointerId = e.pointerId;
     pointerActive = true;
-    anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { waitForDrag: true });
+    anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
     try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
     return;
   }
@@ -2104,7 +1956,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
   if (!pointerActive || activePointerId === null || pendingReleaseFlush) {
     activePointerId = e.pointerId;
     pointerActive = true;
-    anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { waitForDrag: false });
+    anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
   }
   try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
 });
@@ -2156,7 +2008,7 @@ const endPointer = (e: PointerEvent): void => {
     if (nextId !== null && nextRec) {
       activePointerId = nextId;
       pointerActive = true;
-      anchorRelativePointer(nextRec.clientX, nextRec.clientY, nextRec.pointerType, { skipRectRefresh: true, waitForDrag: true });
+      anchorRelativePointer(nextRec.clientX, nextRec.clientY, nextRec.pointerType, { skipRectRefresh: true });
     }
     return;
   }
@@ -2167,7 +2019,6 @@ const endPointer = (e: PointerEvent): void => {
     activePointerId = null;
     pendingReleaseFlush = false;
     hasUnsteppedPointerMove = false;
-    offsetArmed = false;
     updateDeckPuckVisual(false);
     return;
   }
@@ -2178,7 +2029,7 @@ const endPointer = (e: PointerEvent): void => {
     updateRelativePointer(e.clientX, e.clientY);
   }
 
-  if (activeGestureMode !== 'offset' && hasUnsteppedPointerMove) {
+  if (hasUnsteppedPointerMove) {
     pendingReleaseFlush = true;
     activePointerId = null;
     updateDeckPuckVisual(false);
@@ -2187,7 +2038,6 @@ const endPointer = (e: PointerEvent): void => {
     activePointerId = null;
     pendingReleaseFlush = false;
     hasUnsteppedPointerMove = false;
-    offsetArmed = false;
     updateDeckPuckVisual(false);
   }
 };
@@ -2221,7 +2071,6 @@ btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
 btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
 btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
 btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
-btnTouchMode.addEventListener('click', () => { toggleTouchMode(); btnTouchMode.blur(); });
 btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
 
 // Mobile quick bar + Settings drawer
@@ -2248,7 +2097,6 @@ btnMobSeed.addEventListener('click', () => { cycleSeed(); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
-btnMobTouchMode.addEventListener('click', () => { toggleTouchMode(); });
 btnMobFullscreen.addEventListener('click', () => { toggleFullscreen(); });
 btnMobClose.addEventListener('click', () => { closeSettings(); });
 
@@ -2404,12 +2252,11 @@ function frame(ts: number): void {
   let steps = 0;
   while (accumulator >= FIXED_DT - 1e-6 && steps < 6) {
     syncRenderSnapshot();
-    advanceOffsetEase(FIXED_DT);
     const input = getCurrentInput();
     sim.step(FIXED_DT, input);
     // Carry environmental wind/current drift into the locked relative pointer anchor so gusts
     // genuinely push the turtle through the player's grip and require active counter-steering.
-    if (pointerActive && activeGestureMode !== 'offset' && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
+    if (pointerActive && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
       grabTurtleX += sim.lastDriftX;
       grabTurtleY += sim.lastDriftY;
       syncLockedRelativeTarget();
@@ -2494,13 +2341,10 @@ window.__TERRAPIN__ = {
     missileKills: sim.missileKills,
     pointerActive,
     activePointerCount: activePointers.size,
-    touchMode,
-    activeGestureMode,
     pointerGain,
     grabOffsetDx: Number((pointerTargetX - sim.turtle.x).toFixed(3)),
     grabOffsetDy: Number((pointerTargetY - sim.turtle.y).toFixed(3)),
     pendingReleaseFlush,
-    offsetArmed,
     pointerTargetX: Number(pointerTargetX.toFixed(2)),
     pointerTargetY: Number(pointerTargetY.toFixed(2)),
     pointerMoveEventCount,
@@ -2529,7 +2373,6 @@ window.__TERRAPIN__ = {
 chromeReady = true;
 applyPhosphorChrome();
 updateSeedChrome();
-updateTouchPrefsChrome();
 syncPauseChrome();
 initBgDust();
 initSkyBackdrop();

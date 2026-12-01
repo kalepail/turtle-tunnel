@@ -16,7 +16,7 @@ import {
   type SceneDrawSink,
   type TunnelRowGlyphTarget,
 } from './scene-draw.ts';
-import type { HighScoreEntry, LayoutMode, PhosphorPalette, TouchMode, TunnelRow } from './types.ts';
+import type { HighScoreEntry, LayoutMode, PhosphorPalette, TunnelRow } from './types.ts';
 
 export { wallChar, seekerGlyph };
 
@@ -128,12 +128,9 @@ export interface RenderFrameState {
   leaderboardGlobal: boolean;
   hasSeenTouch: boolean;
   layoutMode: LayoutMode;
-  touchMode: TouchMode;
   touchVisualAlpha: number;
   lastPointerType: string;
-  activeGestureMode: TouchMode;
   pointerActive: boolean;
-  offsetArmed: boolean;
   pointerTargetX: number;
   pointerTargetY: number;
   touchAnchorClientX: number;

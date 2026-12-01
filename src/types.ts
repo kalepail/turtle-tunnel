@@ -7,7 +7,6 @@ export type GameState =
   | 'FREE_SKY';
 
 export type LayoutMode = 'desktop' | 'tablet' | 'portrait' | 'landscape';
-export type TouchMode = 'relative' | 'offset';
 
 export interface SimInput {
   left?: boolean;
