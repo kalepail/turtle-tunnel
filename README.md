@@ -11,8 +11,8 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
   - `?autoplay=1` — watch the verified legal-input solver (`HumanAutopilot`) fly live (never submits to leaderboard)
   - `?renderer=2d|webgl` — force the Canvas2D glyph-atlas fallback (`2d`) or WebGL2 instanced GPU renderer (`webgl`, default)
   - `?perf=1` — enable the live performance HUD (`backend`, FPS, delivered `frameDtMs`, CPU `renderMs`, particle count)
-  - `?start=1680` — jump to a specific altitude/zone to preview biomes (e.g. `1260` Clockwork, `1680` Magma Seekers, `2520` Bio Abyss, `10080` Solar Corona)
-  - `?preview=summit` — jump near `10,500m` to preview the cavern breach into Free Sky & Deep Space
+  - `?start=1680` — jump to a specific altitude/zone to preview biomes (e.g. `1260` Clockwork, `1680` Magma Seekers, `2520` Bio Abyss, `3360` Solar Corona)
+  - `?preview=summit` — jump near `3,780m` to preview the cavern breach into Free Sky & Deep Space
 
 ## Architecture
 
@@ -20,7 +20,7 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
 | --- | --- |
 | `index.html` | Minimal Vite HTML entry with CRT cabinet markup, SEO/OG metadata, and module entry (`/src/main.ts`). |
 | `src/types.ts` | Shared TypeScript domain contracts (`Obstacle` discriminated union, `Projectile`, `SimInput`, `SimEvent`, palettes, leaderboard, and seed manifest types). |
-| `src/game-core.ts` | Pure deterministic simulation (`TerrapinSim`, Mulberry32 PRNG, fixed `1/60s` step, V3 faster scroll curve up to `37.8 rows/s`, 8-biome × 3-loop escalation + Solar Corona finale up to `10,500m`, `FREE_SKY` transition, paired pincher spikes, burst wall turrets, brisk sweeping lasers, faster matador seekers, environmental currents, V3 snap-reversal keyboard & direct 1:1 swept-collision/pickup pointer physics, and kinematic safety invariants). Shared by browser and Node. |
+| `src/game-core.ts` | Pure deterministic simulation (`TerrapinSim`, Mulberry32 PRNG, fixed `1/60s` step, V3 scroll curve up to `30.1 rows/s`, single-pass 9-cavern escalation through Solar Corona up to `3,780m`, `FREE_SKY` transition, paired pincher spikes, burst wall turrets, brisk sweeping lasers, faster matador seekers, environmental currents, V3 snap-reversal keyboard & direct 1:1 swept-collision/pickup pointer physics, and kinematic safety invariants). Shared by browser and Node. |
 | `src/solver.ts` | Legal-input receding-horizon beam-search solver (`SkilledSolver`), smooth continuous-curve pointer autopilot (`HumanAutopilot`), and baseline bots (`CenterBot`, `GreedyShortBot`) for difficulty auditing. |
 | `src/scene-draw.ts` | Shared scene draw layer emitting backend-agnostic ASCII glyph, backdrop, HUD, overlay, and vector-line draw calls consumed by both the WebGL2 and Canvas2D backends. |
 | `src/webgl-renderer.ts` | Primary WebGL2 instanced GPU renderer (instanced glyph batching, vector line pass, and GPU CRT scanline/curvature post-pass). |
@@ -45,16 +45,16 @@ npm run dev           # Local Vite dev server with HMR
 npm run typecheck     # Strict TypeScript check across app, scripts, and Pages Functions
 npm run build         # Minified production bundle in dist/ + raw / gzip / brotli asset report
 npm run preview       # Preview the production dist/ build locally
-npm run verify        # Verify all 14 seeds in public/seeds.json to full Summit Clear (10,500m)
+npm run verify        # Verify all 14 seeds in public/seeds.json to full Summit Clear (3,780m)
 npm run verify:deep   # Also fuzz-test 25 random seeds end-to-end
 ```
 
 Every published seed must pass automated Summit Clear and challenge gates:
 
-1. **Strict Summit Clear:** `SkilledSolver` reaches `FREE_SKY` (`10,500m`, 3 full 8-biome loops + Solar Corona) using legal keyboard inputs only, with zero power-ups, and encounters all hazard types.
-2. **Power-Up Summit Clear:** Reaches `FREE_SKY` (`10,500m`) with power-ups active.
-3. **Pointer-Path Summit Clear:** `HumanAutopilot` reaches `FREE_SKY` (`10,500m`) via continuous pointer steering (core subset by default, or all seeds via `--pointer`).
-4. **Human cadence:** Survives through `6,300m` (Loops 1–2 across all 8 biomes) at 15 Hz decision rate.
+1. **Strict Summit Clear:** `SkilledSolver` reaches `FREE_SKY` (`3,780m`, all 9 caverns through Solar Corona) using legal keyboard inputs only, with zero power-ups, and encounters all hazard types.
+2. **Power-Up Summit Clear:** Reaches `FREE_SKY` (`3,780m`) with power-ups active.
+3. **Pointer-Path Summit Clear:** `HumanAutopilot` reaches `FREE_SKY` (`3,780m`) via continuous pointer steering (core subset by default, or all seeds via `--pointer`).
+4. **Human cadence:** Survives through `3,780m` (all 9 caverns) at 15 Hz decision rate.
 5. **Determinism:** Identical `(tick, score, distance, x, y)` across repeated runs.
 6. **Challenge floor:** `CenterBot` and `GreedyShortBot` must crash early, and lethal pressure must stay `>= 15%`.
 

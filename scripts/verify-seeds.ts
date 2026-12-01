@@ -4,7 +4,7 @@
 //
 // Proves every published seed is:
 //   1. Deterministically reproducible (exact fixed-step simulation)
-//   2. Definitely winnable from 0m all the way to SUMMIT / FREE_SKY (10,500m)
+//   2. Definitely winnable from 0m all the way to SUMMIT / FREE_SKY (3,780m)
 //      using legal keyboard controls only, ZERO power-ups required
 //   3. Challenging & properly paced across all escalating loops
 //      ("not too easy" audit via baseline bots + pressure telemetry)
@@ -186,7 +186,8 @@ function runAgent(
         const lethal = wouldStraightLineCrash(sim, 30);
         pressureSamples++;
         if (lethal) lethalSamples++;
-        const lp = loopPressure[Math.min(3, Math.max(0, sim.loopCount - 1))];
+        const phaseIdx = sim.zoneIdx >= 8 ? 3 : sim.zoneIdx >= 5 ? 2 : sim.zoneIdx >= 2 ? 1 : 0;
+        const lp = loopPressure[phaseIdx];
         lp.samples++;
         if (lethal) lp.lethal++;
       }
@@ -374,7 +375,7 @@ function main(): void {
     'OBS/100m'.padEnd(10) +
     'PRESS'.padEnd(8) +
     'BAIT/K'.padEnd(8) +
-    'L1/L2/L3/FIN',
+    'Z1-2/3-5/6-8/FIN',
   );
   console.log('-'.repeat(132));
 
