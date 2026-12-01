@@ -40,19 +40,33 @@ final class TerrapinUITests: XCTestCase {
         XCTAssertTrue(initial.contains("state=ATTRACT"), "Expected ATTRACT, got: \(initial)")
         XCTAssertTrue(initial.contains("sfx=OFF"), "Audio must start OFF by default, got: \(initial)")
 
-        // Toggle SFX via outer bezel button and confirm state flips
+        // 1. On tablet/wide layouts, toggle SFX ON via outer bezel button first
+        var sfxIsNowOn = false
         let sfxBtn = app.buttons["btnSfx"]
-        if sfxBtn.waitForExistence(timeout: 2) {
+        if sfxBtn.waitForExistence(timeout: 2) && sfxBtn.isHittable {
             sfxBtn.tap()
             sleep(1)
             let afterOn = probeText(app)
             XCTAssertTrue(afterOn.contains("sfx=ON"), "Expected sfx=ON after bezel tap, got: \(afterOn)")
+            sfxIsNowOn = true
         }
 
-        // Tap-to-start + continuous drag right on the stage (verifies Fable P0-2 fix!)
-        let startCoord = stage.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.45))
-        let rightCoord = stage.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.45))
-        startCoord.press(forDuration: 0.15, thenDragTo: rightCoord)
+        // 2. Toggle SFX by tapping the pure-ASCII `[ ] SFX` / `[X] SFX` row directly on the CRT canvas
+        let crt = app.otherElements["crtCanvas"]
+        XCTAssertTrue(crt.waitForExistence(timeout: 2), "Expected crtCanvas to exist")
+        let asciiSfxCoord = crt.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 20.0 / 36.0))
+        asciiSfxCoord.tap()
+        sleep(1)
+        let afterAscii = probeText(app)
+        let expectedSfx = sfxIsNowOn ? "sfx=OFF" : "sfx=ON"
+        XCTAssertTrue(afterAscii.contains("state=ATTRACT"), "Tapping ASCII SFX row must keep ATTRACT, got: \(afterAscii)")
+        XCTAssertTrue(afterAscii.contains(expectedSfx), "Expected \(expectedSfx) after ASCII CRT SFX tap, got: \(afterAscii)")
+
+        // 3. Tap-to-start + unbroken drag right on the Touch Deck / lower stage (verifies Fable P0-2 fix!)
+        let dragSurface = app.otherElements["touchDeck"].exists ? app.otherElements["touchDeck"] : stage
+        let startCoord = dragSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.50))
+        let rightCoord = dragSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.50))
+        startCoord.press(forDuration: 0.12, thenDragTo: rightCoord)
         sleep(1)
 
         let afterDrag = probeText(app)
@@ -61,6 +75,10 @@ final class TerrapinUITests: XCTestCase {
             stateVal == "PLAYING" || stateVal == "CRASHING" || stateVal == "GAMEOVER",
             "Expected game to enter flight on tap-drag, got: \(afterDrag)"
         )
+        if stateVal == "PLAYING", let xVal = Double(parseField(afterDrag, key: "x") ?? "0") {
+            // Spawn center is 29.0; dragging right across the Touch Deck should steer turtle right of center
+            XCTAssertGreaterThan(xVal, 31.0, "First unbroken drag should steer turtle right of spawn center (29.0), got: \(afterDrag)")
+        }
         print("[UITest] After tap-drag probe: \(afterDrag)")
     }
 
