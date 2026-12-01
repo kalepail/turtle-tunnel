@@ -599,7 +599,7 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
       sink,
       cellW,
       cellH,
-      isTouchUi ? '>>> TAP ANYWHERE TO FLY_ <<<' : '>>> PRESS SPACE OR CLICK TO FLY_ <<<',
+      isTouchUi ? '>>> TAP ANYWHERE TO FLY <<<' : '>>> PRESS SPACE OR CLICK TO FLY <<<',
       COLS / 2,
       by + 13.5,
       p.hudBright,
