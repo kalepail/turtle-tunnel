@@ -1,6 +1,7 @@
 import AVFoundation
 import Darwin
 import Foundation
+import os
 
 // =============================================================================
 // LOCK-FREE REAL-TIME 8-BIT PROCEDURAL SFX SYNTHESIZER (SynthDSP)
@@ -364,17 +365,14 @@ struct SynthDSPState {
     /// Returns false only if ring buffer is completely full.
     @discardableResult
     mutating func enqueue(_ command: VoiceCommand) -> Bool {
-        let w = writeIndex
-        let r = readIndex
-        Darwin.OSMemoryBarrier()
+        let w = tt_atomic_load_u32_relaxed(&writeIndex)
+        let r = tt_atomic_load_u32_acquire(&readIndex)
         let nextW = w &+ 1
         if (w &- r) >= UInt32(Self.ringCapacity) {
             return false
         }
         ringBuffer[Int(w & Self.ringMask)] = command
-        Darwin.OSMemoryBarrier()
-        writeIndex = nextW
-        Darwin.OSMemoryBarrier()
+        tt_atomic_store_u32_release(&writeIndex, nextW)
         return true
     }
 
@@ -404,30 +402,30 @@ struct SynthDSPState {
     }
 
     mutating func drainCommands() {
-        var r = readIndex
-        let w = writeIndex
-        Darwin.OSMemoryBarrier()
+        var r = tt_atomic_load_u32_relaxed(&readIndex)
+        let w = tt_atomic_load_u32_acquire(&writeIndex)
         while r != w {
             let cmd = ringBuffer[Int(r & Self.ringMask)]
             r = r &+ 1
             handleCommand(cmd)
         }
-        Darwin.OSMemoryBarrier()
-        readIndex = r
+        tt_atomic_store_u32_release(&readIndex, r)
     }
 
     mutating func handleCommand(_ cmd: VoiceCommand) {
         switch cmd.kind {
         case .setMasterGain:
-            let target = min(2.0, max(0.0, Double(cmd.volume)))
-            let rampSec = max(0.0, Double(cmd.delay))
+            let rawVol = Double(cmd.volume)
+            let rawDelay = Double(cmd.delay)
+            let target = rawVol.isFinite ? min(2.0, max(0.0, rawVol)) : 0.0
+            let rampSec = rawDelay.isFinite ? min(10.0, max(0.0, rawDelay)) : 0.0
             if rampSec <= 0.0005 {
                 masterGain = target
                 masterGainTarget = target
                 masterGainStep = 0.0
                 masterGainRampSamples = 0
             } else {
-                let steps = max(1, Int32((rampSec * sampleRate).rounded()))
+                let steps = max(1, Int32(min(Double(Int32.max - 1), (rampSec * sampleRate).rounded())))
                 masterGainTarget = target
                 masterGainStep = (target - masterGain) / Double(steps)
                 masterGainRampSamples = steps
@@ -482,10 +480,14 @@ struct SynthDSPState {
     }
 
     mutating func initializeVoice(at index: Int, command: VoiceCommand) {
-        let durSec = max(0.004, Double(command.duration))
-        let durSamples = max(1, Int32((durSec * sampleRate).rounded()))
-        let delaySamples = max(0, Int32((max(0.0, Double(command.delay)) * sampleRate).rounded()))
-        let vol = min(1.5, max(0.0001, Double(command.volume)))
+        let rawDur = Double(command.duration)
+        let rawDel = Double(command.delay)
+        let rawVol = Double(command.volume)
+        let durSec = rawDur.isFinite ? min(10.0, max(0.004, rawDur)) : 0.05
+        let delaySec = rawDel.isFinite ? min(10.0, max(0.0, rawDel)) : 0.0
+        let durSamples = max(1, Int32(min(Double(Int32.max - 1), (durSec * sampleRate).rounded())))
+        let delaySamples = max(0, Int32(min(Double(Int32.max - 1), (delaySec * sampleRate).rounded())))
+        let vol = rawVol.isFinite ? min(1.5, max(0.0001, rawVol)) : 0.1
 
         voiceAgeCounter &+= 1
         var slot = SynthVoiceSlot()
@@ -699,9 +701,9 @@ public final class SynthDSP: @unchecked Sendable {
     public static let crtLowpassHz: Double = SynthDSPState.crtLowpassHz
 
     private let statePtr: UnsafeMutablePointer<SynthDSPState>
-    /// Producer-only lock so multiple non-RT threads (e.g. main thread + interruption observer)
-    /// safely share the SPSC producer side. NEVER acquired on the audio render thread!
-    private var producerLock = os_unfair_lock()
+    /// Producer-only lock so multiple non-RT threads safely share the SPSC producer side.
+    /// NEVER acquired on the audio render thread!
+    private let producerLock = OSAllocatedUnfairLock()
 
     public let sampleRate: Double
 
@@ -724,10 +726,9 @@ public final class SynthDSP: @unchecked Sendable {
     /// Enqueues a `VoiceCommand` into the lock-free SPSC ring buffer.
     @discardableResult
     public func enqueue(_ command: VoiceCommand) -> Bool {
-        os_unfair_lock_lock(&producerLock)
-        let ok = statePtr.pointee.enqueue(command)
-        os_unfair_lock_unlock(&producerLock)
-        return ok
+        producerLock.withLock {
+            statePtr.pointee.enqueue(command)
+        }
     }
 
     public func setMasterGain(_ target: Float, rampSeconds: Float = 0.015) {
@@ -740,14 +741,12 @@ public final class SynthDSP: @unchecked Sendable {
 
     /// Lock-free telemetry snapshot of currently active SFX voices.
     public var activeVoiceCount: Int {
-        Darwin.OSMemoryBarrier()
-        return Int(statePtr.pointee.activeVoiceCount)
+        Int(tt_atomic_load_i32_relaxed(&statePtr.pointee.activeVoiceCount))
     }
 
     /// Lock-free telemetry snapshot of current master limiter gain reduction in dB (<= 0).
     public var limiterReductionDb: Float {
-        Darwin.OSMemoryBarrier()
-        return statePtr.pointee.limiter.lastReductionDb
+        statePtr.pointee.limiter.lastReductionDb
     }
 
     /// Creates a real-time-safe `AVAudioSourceNodeRenderBlock`.

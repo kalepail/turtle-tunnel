@@ -55,8 +55,8 @@ public final class GamepadController {
 
     private func bind(_ controller: GCController) {
         guard let gp = controller.extendedGamepad else { return }
-        let updateAxes: () -> Void = { [weak self] in
-            guard let self else { return }
+        let updateAxes: () -> Void = { [weak self, weak gp] in
+            guard let self, let gp else { return }
             let dx = gp.leftThumbstick.xAxis.value
             let dy = gp.leftThumbstick.yAxis.value
             let dpad = gp.dpad

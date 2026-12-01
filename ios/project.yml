@@ -27,6 +27,8 @@ targets:
       - path: Sources/Core
       - path: Sources/Render
       - path: Sources/Audio
+        excludes:
+          - SynthAtomics.h
       - path: Sources/Services
       - path: Sources/App
         excludes:
@@ -43,11 +45,35 @@ targets:
         buildPhase: resources
     info:
       path: Sources/App/Info.plist
+      properties:
+        CFBundleDisplayName: Terrapin Tunnel
+        CADisableMinimumFrameDuration: true
+        CADisableMinimumFrameDurationOnPhone: true
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIStatusBarHidden: true
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIUserInterfaceStyle: Dark
+        UIViewControllerBasedStatusBarAppearance: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tinyanvil.terrapintunnel
         PRODUCT_NAME: TerrapinTunnel
         INFOPLIST_FILE: Sources/App/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Audio/SynthAtomics.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         MTL_FAST_MATH: YES

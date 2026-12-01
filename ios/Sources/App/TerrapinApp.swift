@@ -2,6 +2,8 @@ import SwiftUI
 
 // =============================================================================
 // TERRAPIN TUNNEL — NATIVE iOS / iPadOS APP ENTRY
+// Defers system edge gestures during active flight so bottom Touch Deck drags
+// never summon iPad Dock / Home indicator.
 // =============================================================================
 
 struct CabinetContainerRepresentable: UIViewControllerRepresentable {
@@ -21,6 +23,11 @@ struct RootGameView: View {
     private var accentColor: Color {
         let a = coordinator.chrome.palette.accent
         return Color(red: Double(a.r), green: Double(a.g), blue: Double(a.b))
+    }
+
+    private var isActiveFlight: Bool {
+        let st = coordinator.chrome.gameState
+        return (st == .playing || st == .freeSky) && !coordinator.chrome.settingsOpen && !coordinator.chrome.pendingHighScore
     }
 
     var body: some View {
@@ -61,6 +68,8 @@ struct RootGameView: View {
             }
         }
         .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: isActiveFlight ? .all : [])
         .preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in
             switch phase {

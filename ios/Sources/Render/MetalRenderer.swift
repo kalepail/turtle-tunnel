@@ -262,13 +262,17 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
     }
 
     /// Renders a full frame into an MTKView drawable.
+    /// Waits on the triple-buffer semaphore BEFORE acquiring `view.currentDrawable` so
+    /// we never starve the CAMetalLayer drawable pool while a GPU frame is still retiring.
     @MainActor
     @discardableResult
     public func render(frame f: RenderFrameState, in view: MTKView) -> SceneRenderResult {
+        frameSemaphore.wait()
         guard let drawable = view.currentDrawable else {
+            frameSemaphore.signal()
             return SceneRenderResult(interpA: f.alpha, visualBankDir: sceneState.visualBankDir)
         }
-        return renderToTexture(
+        return renderToTextureAcquired(
             frame: f,
             targetTexture: drawable.texture,
             presentDrawable: drawable,
@@ -283,7 +287,8 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
         targetTexture: MTLTexture,
         waitUntilCompleted: Bool = false
     ) -> SceneRenderResult {
-        renderToTexture(
+        frameSemaphore.wait()
+        return renderToTextureAcquired(
             frame: f,
             targetTexture: targetTexture,
             presentDrawable: nil,
@@ -291,20 +296,14 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
         )
     }
 
-    private func renderToTexture(
+    private var cachedAtlasMetrics: GlyphAtlasMetal.Metrics = GlyphAtlasMetal.Metrics()
+
+    private func renderToTextureAcquired(
         frame f: RenderFrameState,
         targetTexture: MTLTexture,
         presentDrawable: MTLDrawable?,
         waitUntilCompleted: Bool
     ) -> SceneRenderResult {
-        let bufW = targetTexture.width
-        let bufH = targetTexture.height
-        guard bufW > 0 && bufH > 0 else {
-            return SceneRenderResult(interpA: f.alpha, visualBankDir: sceneState.visualBankDir)
-        }
-
-        // Wait for an available triple-buffer slot
-        frameSemaphore.wait()
         var committed = false
         defer {
             if !committed {
@@ -312,10 +311,18 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
             }
         }
 
+        let bufW = targetTexture.width
+        let bufH = targetTexture.height
+        guard bufW > 0 && bufH > 0 else {
+            return SceneRenderResult(interpA: f.alpha, visualBankDir: sceneState.visualBankDir)
+        }
+
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             return SceneRenderResult(interpA: f.alpha, visualBankDir: sceneState.visualBankDir)
         }
+        #if DEBUG
         cmdBuf.label = "TerrapinFrame_\(inFlightIndex)"
+        #endif
 
         let slot = inFlightIndex
         inFlightIndex = (inFlightIndex + 1) % Self.maxInFlightFrames
@@ -328,6 +335,7 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
             fontSize: f.glyphFontSize,
             glowScale: f.glowScale
         )
+        cachedAtlasMetrics = atlas.metrics
         if f.crtEffectsOn {
             syncSceneTexture(width: bufW, height: bufH)
         }
@@ -407,15 +415,16 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
         sceneTexH = height
     }
 
-    private func growInstanceBuffer() {
+    @discardableResult
+    private func growInstanceBuffer() -> Bool {
         let slot = currentFrameSlot
         let newCapacity = max(activeInstanceCapacity * 2, instanceCount + 256)
         let newBytes = newCapacity * MemoryLayout<GlyphInstance>.stride
         guard let newBuf = device.makeBuffer(length: newBytes, options: .storageModeShared) else {
-            // Fallback: flush current batch if device is critically out of memory
+            // Critically out of memory: flush current batch and refuse OOB write
             overflowFlushes += 1
             flushGlyphBatch()
-            return
+            return false
         }
         newBuf.label = "TerrapinInstances_\(slot)_\(newCapacity)"
         if let oldPtr = activeInstancePtr, instanceCount > 0 {
@@ -426,9 +435,11 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
         activeInstanceCapacity = newCapacity
         activeInstancePtr = newBuf.contents().bindMemory(to: GlyphInstance.self, capacity: newCapacity)
         overflowFlushes += 1
+        return true
     }
 
-    private func growLineBuffer(neededVerts: Int) {
+    @discardableResult
+    private func growLineBuffer(neededVerts: Int) -> Bool {
         let slot = currentFrameSlot
         let newCapacity = max(activeLineCapacity * 2, lineVertCount + neededVerts + 256)
         let newBytes = newCapacity * MemoryLayout<LineVertex>.stride
@@ -436,7 +447,7 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
             overflowFlushes += 1
             if instanceCount > instanceCursor { flushGlyphBatch() }
             flushLineBatch()
-            return
+            return false
         }
         newBuf.label = "TerrapinLines_\(slot)_\(newCapacity)"
         if let oldPtr = activeLinePtr, lineVertCount > 0 {
@@ -447,6 +458,7 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
         activeLineCapacity = newCapacity
         activeLinePtr = newBuf.contents().bindMemory(to: LineVertex.self, capacity: newCapacity)
         overflowFlushes += 1
+        return true
     }
 
     // MARK: - Batch Flushing
@@ -515,7 +527,7 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
     private func pushRect(x: Float, y: Float, w: Float, h: Float, color: RgbaColor, alphaScale: Float) {
         if clipEmpty { return }
         if instanceCount >= activeInstanceCapacity {
-            growInstanceBuffer()
+            guard growInstanceBuffer(), instanceCount < activeInstanceCapacity else { return }
         }
         guard let ptr = activeInstancePtr else { return }
         ptr[instanceCount] = GlyphInstance(
@@ -530,11 +542,11 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
     private func pushGlyph(ascii: UInt8, centerX: Float, centerY: Float, color: RgbaColor, glow: Float) {
         if clipEmpty || ascii <= 32 || ascii > 126 { return }
         if instanceCount >= activeInstanceCapacity {
-            growInstanceBuffer()
+            guard growInstanceBuffer(), instanceCount < activeInstanceCapacity else { return }
         }
         guard let ptr = activeInstancePtr else { return }
         let glowNorm: Float = glow > 0 ? min(1.0, glow / 15.0) : 0.0
-        let m = atlas.metrics
+        let m = cachedAtlasMetrics
         let rect: SIMD4<Float>
         if glowNorm > 0.001 {
             rect = SIMD4<Float>(centerX - m.glyphHalfW, centerY - m.glyphHalfH, m.glyphDrawW, m.glyphDrawH)
@@ -566,7 +578,7 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
         if len < 1e-4 { return }
 
         if lineVertCount + 6 > activeLineCapacity {
-            growLineBuffer(neededVerts: 6)
+            guard growLineBuffer(neededVerts: 6), lineVertCount + 6 <= activeLineCapacity else { return }
         }
         guard let ptr = activeLinePtr else { return }
 

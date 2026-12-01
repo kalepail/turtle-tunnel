@@ -19,6 +19,20 @@ final class TouchStageView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// Route every non-UIControl touch directly to TouchStageView (which has
+    /// isMultipleTouchEnabled = true) so multi-touch two-thumb relay works across
+    /// 100% of the CRT glass, Touch Deck, housing, and side rails!
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        var cur: UIView? = hit
+        while let v = cur {
+            if v is UIControl { return hit }
+            if v === self { break }
+            cur = v.superview
+        }
+        return self
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         coordinator?.handleTouchesBegan(touches, in: self)
     }
@@ -40,6 +54,7 @@ final class CabinetButton: UIButton {
     private let dotView = UIView()
     private var accentColor: UIColor = UIColor(red: 0.30, green: 1.0, blue: 0.53, alpha: 1.0)
     private var isLedOn: Bool = true
+    private var lastTitle: String = ""
 
     init(title: String, identifier: String) {
         super.init(frame: .zero)
@@ -57,6 +72,7 @@ final class CabinetButton: UIButton {
         setTitleColor(UIColor(red: 0.78, green: 0.83, blue: 0.87, alpha: 1.0), for: .normal)
         setTitleColor(.white, for: .highlighted)
         setTitle(title, for: .normal)
+        lastTitle = title
 
         dotView.translatesAutoresizingMaskIntoConstraints = false
         dotView.layer.cornerRadius = 3.5
@@ -75,7 +91,10 @@ final class CabinetButton: UIButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func update(title: String, isOn: Bool, accent: UIColor) {
-        setTitle(title, for: .normal)
+        if title != lastTitle {
+            setTitle(title, for: .normal)
+            lastTitle = title
+        }
         isLedOn = isOn
         accentColor = accent
         applyLed()
@@ -94,6 +113,8 @@ public final class CabinetViewController: UIViewController {
     private let coordinator: GameCoordinator
     private var cancellables: Set<AnyCancellable> = []
     private var isInActiveFlight: Bool = false
+    private var lastDrawableSize: CGSize = .zero
+    private var lastDeckPuckVisible: Bool = false
 
     private let stageView = TouchStageView()
     private let housingView = UIView()
@@ -122,7 +143,7 @@ public final class CabinetViewController: UIViewController {
     private let btnPause = CabinetButton(title: "PAUSE", identifier: "btnPause")
     private let btnPerf = CabinetButton(title: "PERF", identifier: "btnPerf")
 
-    // Hidden accessibility probe label for automated iPad UI/performance tests
+    // Accessibility probe label for automated iPad UI/performance tests
     private let stateProbeLabel = UILabel()
 
     public init(coordinator: GameCoordinator) {
@@ -192,7 +213,7 @@ public final class CabinetViewController: UIViewController {
                 if coordinator.chrome.autoPlayEnabled { coordinator.toggleAutoPlay() }
                 handled = true
             case .keyboardSpacebar, .keyboardReturnOrEnter:
-                coordinator.startOrRestart(); handled = true
+                coordinator.startOrRestart(fromTouch: false); handled = true
             case .keyboardP, .keyboardEscape:
                 coordinator.togglePause(); handled = true
             case .keyboardN:
@@ -242,11 +263,12 @@ public final class CabinetViewController: UIViewController {
         housingView.layer.shadowOpacity = 0.85
         housingView.layer.shadowRadius = 24
         housingView.layer.shadowOffset = CGSize(width: 0, height: 12)
+        housingView.isMultipleTouchEnabled = true
         housingView.isUserInteractionEnabled = true
         stageView.addSubview(housingView)
 
-        // Top bezel bar
         topBarView.backgroundColor = .clear
+        topBarView.isMultipleTouchEnabled = true
         housingView.addSubview(topBarView)
 
         brandBadge.text = "TT-84"
@@ -280,7 +302,6 @@ public final class CabinetViewController: UIViewController {
         sysBtn.addTarget(self, action: #selector(handleOpenSettings), for: .touchUpInside)
         topBarView.addSubview(sysBtn)
 
-        // Recessed CRT Well + Metal Screen
         wellView.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, alpha: 1.0)
         wellView.layer.cornerRadius = 14
         wellView.layer.borderWidth = 1.5
@@ -289,7 +310,7 @@ public final class CabinetViewController: UIViewController {
         housingView.addSubview(wellView)
 
         crtScreenView.backgroundColor = UIColor(red: 4.0 / 255.0, green: 7.0 / 255.0, blue: 6.0 / 255.0, alpha: 1.0)
-        crtScreenView.layer.cornerRadius = 10
+        crtScreenView.layer.cornerRadius = 8
         crtScreenView.clipsToBounds = true
         crtScreenView.isUserInteractionEnabled = false
         wellView.addSubview(crtScreenView)
@@ -298,7 +319,6 @@ public final class CabinetViewController: UIViewController {
         mtkView.accessibilityIdentifier = "crtCanvas"
         crtScreenView.addSubview(mtkView)
 
-        // Unobstructed Portrait Touch Steering Deck
         touchDeckView.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, alpha: 0.92)
         touchDeckView.layer.cornerRadius = 12
         touchDeckView.layer.borderWidth = 1
@@ -326,7 +346,6 @@ public final class CabinetViewController: UIViewController {
         deckPuckView.alpha = 0
         touchDeckView.addSubview(deckPuckView)
 
-        // Wide / Tablet hardware bezel toolbar
         controlsBar.axis = .horizontal
         controlsBar.alignment = .center
         controlsBar.distribution = .fillProportionally
@@ -341,7 +360,6 @@ public final class CabinetViewController: UIViewController {
         btnPerf.addTarget(self, action: #selector(handlePerf), for: .touchUpInside)
         [btnSeed, btnAuto, btnPhosphor, btnSfx, btnPause, btnPerf].forEach { controlsBar.addArrangedSubview($0) }
 
-        // Accessibility telemetry probe (invisible 1x1, readable by XCUITest on real iPad!)
         stateProbeLabel.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         stateProbeLabel.alpha = 0.01
         stateProbeLabel.isUserInteractionEnabled = false
@@ -367,6 +385,33 @@ public final class CabinetViewController: UIViewController {
                 self.isInActiveFlight = active
                 self.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
             }
+        }
+
+        coordinator.onDeckPuckUpdate = { [weak self] visible, anchor, puck in
+            guard let self else { return }
+            if visible {
+                self.deckAnchorView.center = anchor
+                self.deckPuckView.center = puck
+                if !self.lastDeckPuckVisible {
+                    self.deckAnchorView.alpha = 0.45
+                    self.deckPuckView.alpha = 0.85
+                    self.lastDeckPuckVisible = true
+                }
+            } else if self.lastDeckPuckVisible {
+                self.deckAnchorView.alpha = 0
+                self.deckPuckView.alpha = 0
+                self.lastDeckPuckVisible = false
+            }
+        }
+
+        coordinator.onProbeUpdate = { [weak self] summary in
+            guard let self else { return }
+            self.stateProbeLabel.accessibilityLabel = summary
+            self.stateProbeLabel.text = summary
+        }
+
+        coordinator.onInitialsDismissed = { [weak self] in
+            self?.becomeFirstResponder()
         }
 
         coordinator.$chrome
@@ -406,20 +451,7 @@ public final class CabinetViewController: UIViewController {
 
         quickPauseBtn.setTitle(s.gameState == .paused ? ">" : "||", for: .normal)
         quickPauseBtn.setTitleColor(s.gameState == .paused ? accent : UIColor(red: 0.78, green: 0.83, blue: 0.87, alpha: 1.0), for: .normal)
-
         touchDeckHint.alpha = (s.gameState == .playing) ? 0.22 : 0.52
-        if s.deckPuckVisible {
-            deckAnchorView.center = s.deckAnchorPoint
-            deckPuckView.center = s.deckPuckPoint
-            deckAnchorView.alpha = 0.45
-            deckPuckView.alpha = 0.85
-        } else {
-            deckAnchorView.alpha = 0
-            deckPuckView.alpha = 0
-        }
-
-        stateProbeLabel.accessibilityLabel = s.debugSummary
-        stateProbeLabel.text = s.debugSummary
     }
 
     // MARK: - Adaptive Layout (Phone Portrait, Short Landscape, iPad Portrait & Landscape)
@@ -469,7 +501,6 @@ public final class CabinetViewController: UIViewController {
             availW = max(180, availW - railW * 2 - 12)
             targetRatio = 0.605
         } else {
-            // Tablet / iPad: check if portrait iPad has generous space below CRT for an unobstructed Thumb Deck too
             let topAndBot = topBarH + controlsBarH + 14
             availH = max(220, availH - topAndBot)
             targetRatio = 0.605
@@ -496,7 +527,7 @@ public final class CabinetViewController: UIViewController {
         if mode == .landscape {
             let housingW = vw
             let housingH = vh
-            housingView.frame = CGRect(x: Double(padLeft), y: Double(padTop), width: housingW, height: housingH)
+            housingView.frame = CGRect(x: floor(Double(padLeft)), y: floor(Double(padTop)), width: floor(housingW), height: floor(housingH))
             let railW = (housingW - wellW - housingPadX * 2 - 12) * 0.5
             topBarView.frame = CGRect(x: housingPadX, y: housingPadY, width: max(78, railW), height: housingH - housingPadY * 2)
             brandBadge.frame = CGRect(x: (topBarView.bounds.width - 54) * 0.5, y: 4, width: 54, height: 22)
@@ -510,8 +541,8 @@ public final class CabinetViewController: UIViewController {
             sysBtn.frame = CGRect(x: (topBarView.bounds.width - btnW) * 0.5, y: topBarView.bounds.height - 46, width: btnW, height: 42)
 
             wellView.frame = CGRect(
-                x: (housingW - wellW) * 0.5,
-                y: (housingH - wellH) * 0.5,
+                x: floor((housingW - wellW) * 0.5),
+                y: floor((housingH - wellH) * 0.5),
                 width: wellW,
                 height: wellH
             )
@@ -532,11 +563,11 @@ public final class CabinetViewController: UIViewController {
             } else {
                 totalH = min(vh, housingPadY * 2 + topBarH + wellH + (showDeck ? deckH + 8 : 0) + controlsBarH + 14)
             }
-            let hx = Double(padLeft) + (vw - contentW) * 0.5
-            let hy = (mode == .portrait) ? Double(padTop) : Double(padTop) + (vh - totalH) * 0.5
-            housingView.frame = CGRect(x: hx, y: hy, width: contentW, height: totalH)
+            let hx = floor(Double(padLeft) + (vw - contentW) * 0.5)
+            let hy = floor((mode == .portrait) ? Double(padTop) : Double(padTop) + (vh - totalH) * 0.5)
+            housingView.frame = CGRect(x: hx, y: hy, width: floor(contentW), height: floor(totalH))
 
-            let innerW = contentW - housingPadX * 2
+            let innerW = Double(housingView.bounds.width) - housingPadX * 2
             topBarView.frame = CGRect(x: housingPadX, y: housingPadY, width: innerW, height: topBarH)
             brandBadge.frame = CGRect(x: 2, y: (topBarH - 22) * 0.5, width: 52, height: 22)
             brandTitle.frame = CGRect(x: 62, y: 0, width: 180, height: topBarH)
@@ -558,9 +589,9 @@ public final class CabinetViewController: UIViewController {
                 seedLabel.textAlignment = .right
             }
 
-            let wellY = housingPadY + topBarH + 4
+            let wellY = floor(housingPadY + topBarH + 4)
             wellView.frame = CGRect(
-                x: (contentW - wellW) * 0.5,
+                x: floor((Double(housingView.bounds.width) - wellW) * 0.5),
                 y: wellY,
                 width: wellW,
                 height: wellH
@@ -571,11 +602,11 @@ public final class CabinetViewController: UIViewController {
                 touchDeckView.isHidden = false
                 let deckW = (mode == .portrait) ? innerW : wellW
                 let actualDeckH = (mode == .portrait)
-                    ? max(54, totalH - nextY - housingPadY)
+                    ? max(54, Double(housingView.bounds.height) - nextY - housingPadY)
                     : deckH
-                touchDeckView.frame = CGRect(x: (contentW - deckW) * 0.5, y: nextY, width: deckW, height: actualDeckH)
+                touchDeckView.frame = CGRect(x: floor((Double(housingView.bounds.width) - deckW) * 0.5), y: floor(nextY), width: floor(deckW), height: floor(actualDeckH))
                 touchDeckHint.frame = touchDeckView.bounds
-                nextY += actualDeckH + 8
+                nextY += floor(actualDeckH) + 8
             } else {
                 touchDeckView.isHidden = true
             }
@@ -583,19 +614,26 @@ public final class CabinetViewController: UIViewController {
             if mode == .tablet {
                 controlsBar.isHidden = false
                 let barW = min(innerW, max(wellW, 500))
-                controlsBar.frame = CGRect(x: (contentW - barW) * 0.5, y: nextY, width: barW, height: controlsBarH)
+                controlsBar.frame = CGRect(x: floor((Double(housingView.bounds.width) - barW) * 0.5), y: floor(nextY), width: floor(barW), height: controlsBarH)
             } else {
                 controlsBar.isHidden = true
             }
         }
 
+        housingView.layer.shadowPath = UIBezierPath(roundedRect: housingView.bounds, cornerRadius: housingView.layer.cornerRadius).cgPath
         crtScreenView.frame = CGRect(x: wellPad, y: wellPad, width: cssW, height: cssH)
         mtkView.frame = crtScreenView.bounds
 
         let scale = Double(view.window?.screen.scale ?? UIScreen.main.scale)
         let cappedDpr: Double = (cssW <= 480) ? min(scale, 2.5) : ((cssW * cssH > 1_800_000) ? min(scale, 1.5) : min(scale, 2.0))
-        mtkView.contentScaleFactor = CGFloat(cappedDpr)
-        mtkView.drawableSize = CGSize(width: round(cssW * cappedDpr), height: round(cssH * cappedDpr))
+        let targetDrawableSize = CGSize(width: round(cssW * cappedDpr), height: round(cssH * cappedDpr))
+        if mtkView.contentScaleFactor != CGFloat(cappedDpr) {
+            mtkView.contentScaleFactor = CGFloat(cappedDpr)
+        }
+        if targetDrawableSize != lastDrawableSize {
+            lastDrawableSize = targetDrawableSize
+            mtkView.drawableSize = targetDrawableSize
+        }
 
         let canvasInStage = crtScreenView.convert(crtScreenView.bounds, to: stageView)
         let deckInStage = touchDeckView.isHidden ? .zero : touchDeckView.convert(touchDeckView.bounds, to: stageView)

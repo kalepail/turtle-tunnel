@@ -3,10 +3,20 @@ import MetalKit
 import UIKit
 
 // =============================================================================
-// TERRAPIN TUNNEL — NATIVE GAME COORDINATOR
-// Owns TerrapinSim, HumanAutopilot, MetalRenderer, AudioEngine, HapticsEngine,
-// LeaderboardService, PerfTelemetry, GamepadController, unified coalesced
-// multi-touch locked-anchor relative steering, and the 1/60s fixed-step loop.
+// TERRAPIN TUNNEL — NATIVE GAME COORDINATOR (Fable + Astra Audited)
+//
+// Key smoothness & parity guarantees:
+//   - Driven by CADisplayLink (targetTimestamp deltas + CAFrameRateRange 60..120Hz,
+//     dropping cleanly to 15Hz when truly idle in PAUSED/GAMEOVER).
+//   - Exact web accumulator phase (starts/resets at FIXED_DT, steps while
+//     accumulator > FIXED_DT + 1e-6, neighbor-bounded snapFrameDt) -> ZERO extra
+//     tick of touch-to-photon latency.
+//   - Zero per-frame CoW copies: all FX collections live exclusively on frameState
+//     and are mutated in place; hot properties mirrored outside @Published chrome.
+//   - Direct zero-Combine deck puck & debug probe callbacks flushed once per frame.
+//   - Full touch parity: tap-to-start-and-drag works seamlessly, ordered two-thumb
+//     relay preserves sub-tick pending target, pixel-1 wall edge reversal, wind
+//     drift carry into anchor, 450ms gameover guard, .crashing input ignore.
 // =============================================================================
 
 public struct CabinetChromeState: Equatable {
@@ -23,10 +33,6 @@ public struct CabinetChromeState: Equatable {
     public var lastInitials: String = "AAA"
     public var layoutMode: LayoutMode = .tablet
     public var touchDeckVisible: Bool = false
-    public var deckPuckVisible: Bool = false
-    public var deckAnchorPoint: CGPoint = .zero
-    public var deckPuckPoint: CGPoint = .zero
-    public var debugSummary: String = ""
 
     public var palette: PhosphorPalette {
         Palettes.modes[phosphorIdx % Palettes.modes.count]
@@ -55,8 +61,20 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     public let perf: PerfTelemetry
     public let gamepad: GamepadController
     public private(set) var renderer: MetalRenderer?
+    private weak var boundMetalView: MTKView?
+    nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private var displayLinkIdleMode: Bool = false
 
     public let frameState: RenderFrameState
+
+    // Hot-path plain stored mirrors (zero @Published chrome struct copies per frame)
+    private var activePalette: PhosphorPalette = Palettes.rgb
+    private var activeSeedValue: String = "TERRAPIN-01"
+    private var isAutoPlay: Bool = false
+    private var isSfxOn: Bool = false
+    private var isSettingsOpen: Bool = false
+    private var isPendingHighScore: Bool = false
+    private let uiTestingMode: Bool
 
     // Keyboard directional inputs
     public var keyLeft = false
@@ -77,17 +95,25 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     public var canvasFrameInStage: CGRect = .zero
     public var touchDeckFrameInStage: CGRect = .zero
 
-    // Callback so CabinetViewController updates edge gesture deferral / layout
+    // Direct zero-Combine callbacks (flushed once per frame, never per coalesced touch)
     public var onActiveFlightChanged: ((Bool) -> Void)?
+    public var onDeckPuckUpdate: ((_ visible: Bool, _ anchor: CGPoint, _ puck: CGPoint) -> Void)?
+    public var onProbeUpdate: ((String) -> Void)?
+    public var onInitialsDismissed: (() -> Void)?
 
-    // Fixed-timestep loop state
-    private var lastFrameTs: CFTimeInterval = 0
-    private var accumulator: Double = 0
-    private var lastIdleRenderTs: CFTimeInterval = 0
+    // Fixed-timestep loop state (matches src/main.ts phase: accumulator starts at FIXED_DT)
+    private var lastDisplayTargetTs: CFTimeInterval = 0
+    private var accumulator: Double = SimConst.fixedDt
     private var renderDirty: Bool = true
     private var lastRenderedState: GameState = .attract
     private var probePublishCounter: Int = 0
     private var isBackgrounded: Bool = false
+
+    // Canonical display refresh periods for neighbor-bounded dt snapping (matches src/main.ts)
+    private static let refreshPeriods: [Double] = [
+        1.0 / 60.0, 1.0 / 75.0, 1.0 / 85.0, 1.0 / 90.0, 1.0 / 100.0,
+        1.0 / 120.0, 1.0 / 144.0, 1.0 / 160.0, 1.0 / 165.0, 1.0 / 180.0, 1.0 / 240.0,
+    ]
 
     // Run / modal / high-score state
     private var verifiedSeeds: [String]
@@ -102,8 +128,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     private var pausedBySettings: Bool = false
     private var gameOverEnteredAt: CFTimeInterval = 0
 
-    // Unified locked-anchor relative multi-touch state
+    // Unified locked-anchor relative multi-touch state (ordered for deterministic relay)
     private var activeTouches: [ObjectIdentifier: TouchRecord] = [:]
+    private var activeTouchOrder: [ObjectIdentifier] = []
     private var primaryTouchId: ObjectIdentifier? = nil
     private var pointerActive: Bool = false
     private var pendingReleaseFlush: Bool = false
@@ -119,16 +146,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     private var touchAnchorStage = CGPoint.zero
     private var touchCurrStage = CGPoint.zero
     private var touchVisualAlpha: Double = 0
+    private var deckPuckShouldShow: Bool = false
 
-    // Visual FX (strictly decoupled from simulation RNG)
+    // Visual FX scalars (collections live directly on frameState to avoid CoW copies!)
     private let maxParticles: Int = 96
     private var particleEvictCursor: Int = 0
-    private var particles: [Particle] = []
-    private var floatTexts: [FloatText] = []
-    private var bgDust: [BgDust] = []
-    private var skyClouds: [SkyCloud] = []
-    private var spaceStars: [SpaceStar] = []
-    private var spaceLandmarks: [SpaceLandmark] = []
     private var shakeTimer: Double = 0
     private var shakeAmp: Double = 0
     private var flashTimer: Double = 0
@@ -143,7 +165,25 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     private var prevTurtleY: Double = Double(SimConst.playRows) - 6.5
     private var prevTurtleBank: Double = 0
     private var prevTotalScroll: Double = 0
-    private var entityPrev: [UInt64: EntityPrevPos] = [:]
+
+    // Static ASCII particle char tables (zero per-event array allocations!)
+    private static let charsStar: [UInt8] = [42, 43, 46]
+    private static let charsGem: [UInt8] = [42, 60, 62, 46]
+    private static let charsRelic: [UInt8] = [36, 42, 43, 33]
+    private static let charsPowerup: [UInt8] = [42, 43, 33]
+    private static let charsPowerupEnd: [UInt8] = [46, 58, 45]
+    private static let charsSmash: [UInt8] = [35, 37, 42, 43]
+    private static let charsShield: [UInt8] = [40, 41, 42, 47, 92, 43]
+    private static let charsBounce: [UInt8] = [42, 46]
+    private static let charsLaunch: [UInt8] = [42, 58, 46]
+    private static let charsBait: [UInt8] = [35, 42, 43, 88, 46]
+    private static let charsKill: [UInt8] = [35, 37, 42, 88, 43]
+    private static let charsSummit: [UInt8] = [42, 43, 46, 126]
+    private static let charsCrashA: [UInt8] = [35, 64, 37, 42, 88, 43, 46]
+    private static let charsCrashB: [UInt8] = [91, 93, 35, 47, 92, 111]
+    private static let charsSkyTrail: [UInt8] = [46, 58, 39]
+    private static let charsTurboTrail: [UInt8] = [94, 42, 33, 35]
+    private static let charsNormTrail: [UInt8] = [58, 46, 94, 39]
 
     private static let cloudShapes: [[String]] = [
         ["   .--.   ", " .-(    ).", "(___.__)__)"],
@@ -162,11 +202,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         self.seedBank = SeedBank.shared
         self.verifiedSeeds = seedBank.seedIDs.isEmpty ? SeedBank.fallbackSeedIDs : seedBank.seedIDs
 
-        // Parse optional launch arguments for automated UI & performance tests
         let args = ProcessInfo.processInfo.arguments
         let launchAuto = args.contains("-autoplay")
         let launchPerf = args.contains("-perfHud")
         let launchPreviewSummit = args.contains("-previewSummit")
+        self.uiTestingMode = args.contains("-uiTesting") || launchPerf
         var launchSeed = verifiedSeeds[0]
         if let idx = args.firstIndex(of: "-seed"), idx + 1 < args.count {
             launchSeed = normalizeSeedLabel(args[idx + 1])
@@ -190,21 +230,24 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         super.init()
 
         self.seedIdx = verifiedSeeds.firstIndex(of: launchSeed) ?? 0
+        self.activeSeedValue = launchSeed
+        self.isAutoPlay = launchAuto
+        self.isSfxOn = audio.isEnabled()
         self.highScores = leaderboard.loadLocalHighScores()
         self.perf.overlayVisible = launchPerf
         self.runUsedAutoPlay = launchAuto
 
         chrome.activeSeed = launchSeed
         chrome.autoPlayEnabled = launchAuto
-        chrome.sfxEnabled = audio.isEnabled()
+        chrome.sfxEnabled = isSfxOn
         chrome.hapticsEnabled = haptics.isEnabled
         chrome.perfHudVisible = launchPerf
         chrome.lastInitials = leaderboard.loadLastInitials()
         chrome.gameState = sim.state
 
-        particles.reserveCapacity(maxParticles)
-        floatTexts.reserveCapacity(24)
-        entityPrev.reserveCapacity(128)
+        frameState.particles.reserveCapacity(maxParticles)
+        frameState.floatTexts.reserveCapacity(24)
+        frameState.entityPrev.reserveCapacity(128)
         initBgDust()
         initSkyBackdrop()
 
@@ -221,21 +264,47 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         refreshGlobalScoresAsync()
     }
 
+    deinit {
+        displayLink?.invalidate()
+    }
+
     public func attachMetalView(_ mtkView: MTKView) {
         guard let device = mtkView.device ?? MTLCreateSystemDefaultDevice() else { return }
         mtkView.device = device
         mtkView.colorPixelFormat = .bgra8Unorm
-        mtkView.framebufferOnly = false
+        mtkView.framebufferOnly = true
         mtkView.clearColor = MTLClearColor(red: 0.016, green: 0.027, blue: 0.024, alpha: 1.0)
-        mtkView.preferredFramesPerSecond = 120
-        mtkView.isPaused = false
+        // Drive draws explicitly from our CADisplayLink so we use vsync targetTimestamp deltas
+        // and can step down cleanly to 15 Hz during idle PAUSED/GAMEOVER states.
+        mtkView.isPaused = true
         mtkView.enableSetNeedsDisplay = false
         mtkView.delegate = self
+        boundMetalView = mtkView
 
         if renderer == nil {
             renderer = MetalRenderer(device: device, pixelFormat: mtkView.colorPixelFormat)
         }
+        startDisplayLinkIfNeeded()
         markRenderDirty()
+    }
+
+    private func startDisplayLinkIfNeeded() {
+        guard displayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        displayLinkIdleMode = false
+    }
+
+    private func setDisplayLinkIdle(_ idle: Bool) {
+        guard displayLinkIdleMode != idle, let link = displayLink else { return }
+        displayLinkIdleMode = idle
+        if idle {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 20, preferred: 15)
+        } else {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
     }
 
     public func updateViewportMetrics(
@@ -266,8 +335,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         if chrome.touchDeckVisible != touchDeckVisible { chrome.touchDeckVisible = touchDeckVisible }
 
         // Auto-pause cleanly if orientation / layout mode shifts mid-flight
-        if prevW > 0 && sim.state == .playing && !chrome.autoPlayEnabled &&
-            (layoutMode != prevLayout || abs(self.canvasCssW - prevW) >= 120) {
+        if prevW > 0 && sim.state == .playing && !isAutoPlay &&
+            (layoutMode != prevLayout || abs(self.canvasCssW - prevW) >= 100) {
             clearAllInputs()
             sim.state = .paused
             audio.setMusicMode(.paused)
@@ -285,15 +354,21 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         audio.setBackgrounded(hidden)
         if hidden {
             clearAllInputs()
-            if sim.state == .playing && !chrome.autoPlayEnabled {
+            if sim.state == .playing && !isAutoPlay {
                 sim.state = .paused
                 audio.setMusicMode(.paused)
                 syncFlightChrome()
+                // Draw one clean PAUSED frame for the app switcher before halting link
+                if let view = boundMetalView {
+                    renderCurrentFrame(in: view, alpha: 1.0)
+                }
             }
+            displayLink?.isPaused = true
             UIApplication.shared.isIdleTimerDisabled = false
         } else {
-            lastFrameTs = 0
-            accumulator = 0
+            lastDisplayTargetTs = 0
+            accumulator = SimConst.fixedDt
+            displayLink?.isPaused = false
             syncFlightChrome()
             markRenderDirty()
         }
@@ -301,16 +376,19 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     // MARK: - Controls & Actions
 
-    public func startOrRestart() {
-        guard !chrome.pendingHighScore, !chrome.settingsOpen else { return }
+    public func startOrRestart(fromTouch: Bool = false) {
+        guard !isPendingHighScore, !isSettingsOpen else { return }
         if sim.state == .freeSky && pendingVictoryPromptTimer > 0 {
             openHighScorePrompt()
+            return
+        }
+        if !fromTouch && sim.state == .gameOver && (CACurrentMediaTime() - gameOverEnteredAt < 0.45) {
             return
         }
         audio.startEngineIfNeeded()
         haptics.prepare()
         if sim.state == .attract || sim.state == .gameOver || sim.state == .freeSky {
-            resetGame(targetState: .playing, seed: chrome.activeSeed)
+            resetGame(targetState: .playing, seed: activeSeedValue, preserveTouches: fromTouch)
         } else if sim.state == .paused {
             sim.state = .playing
             audio.setMusicMode(.playing)
@@ -319,7 +397,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     public func togglePause() {
-        if chrome.settingsOpen {
+        if isSettingsOpen {
             closeSettings()
             return
         }
@@ -341,7 +419,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     public func openSettings() {
-        guard !chrome.settingsOpen else { return }
+        guard !isSettingsOpen else { return }
         haptics.play(.uiClick)
         clearAllInputs()
         if sim.state == .playing {
@@ -351,13 +429,15 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         } else {
             pausedBySettings = false
         }
+        isSettingsOpen = true
         chrome.settingsOpen = true
         syncFlightChrome()
     }
 
     public func closeSettings() {
-        guard chrome.settingsOpen else { return }
+        guard isSettingsOpen else { return }
         haptics.play(.uiClick)
+        isSettingsOpen = false
         chrome.settingsOpen = false
         if pausedBySettings && sim.state == .paused {
             sim.state = .playing
@@ -369,18 +449,19 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     public func cycleSeed() {
         haptics.play(.uiClick)
-        if sim.state == .freeSky && pendingVictoryPromptTimer > 0 && !chrome.pendingHighScore {
+        if sim.state == .freeSky && pendingVictoryPromptTimer > 0 && !isPendingHighScore {
             openHighScorePrompt()
             return
         }
         seedIdx = (seedIdx + 1) % verifiedSeeds.count
         let nextSeed = verifiedSeeds[seedIdx]
+        activeSeedValue = nextSeed
         chrome.activeSeed = nextSeed
         // Preserve open menu / paused overlay when cycling seeds (matches 737db85)
         let nextState: GameState
         if sim.state == .attract {
             nextState = .attract
-        } else if chrome.settingsOpen || sim.state == .paused {
+        } else if isSettingsOpen || sim.state == .paused {
             nextState = .paused
         } else {
             nextState = .playing
@@ -390,12 +471,13 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     public func toggleAutoPlay() {
         haptics.play(.uiClick)
-        chrome.autoPlayEnabled.toggle()
-        if chrome.autoPlayEnabled {
+        isAutoPlay.toggle()
+        chrome.autoPlayEnabled = isAutoPlay
+        if isAutoPlay {
             runUsedAutoPlay = true
             autopilot.reset()
-            if sim.state != .playing && !chrome.settingsOpen {
-                resetGame(targetState: .playing, seed: chrome.activeSeed)
+            if sim.state != .playing && !isSettingsOpen {
+                resetGame(targetState: .playing, seed: activeSeedValue)
             }
         }
         markRenderDirty()
@@ -403,13 +485,16 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     public func cyclePhosphor() {
         haptics.play(.uiClick)
-        chrome.phosphorIdx = (chrome.phosphorIdx + 1) % Palettes.modes.count
+        let nextIdx = (chrome.phosphorIdx + 1) % Palettes.modes.count
+        activePalette = Palettes.modes[nextIdx]
+        chrome.phosphorIdx = nextIdx
         markRenderDirty()
     }
 
     public func toggleSfx() {
         haptics.play(.uiClick)
         let on = audio.toggle()
+        isSfxOn = on
         chrome.sfxEnabled = on
         if on {
             audio.setMusicMode(musicModeForSimState(sim.state))
@@ -437,12 +522,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     public func saveHighScore(initials: String) {
-        guard chrome.pendingHighScore else { return }
+        guard isPendingHighScore else { return }
         let clean = String(initials.uppercased().unicodeScalars.filter {
             ($0.value >= 65 && $0.value <= 90) || ($0.value >= 48 && $0.value <= 57)
         }.prefix(3))
-        let padded = (clean + "AAA").prefix(3)
-        let finalName = String(padded)
+        let finalName = String((clean + "AAA").prefix(3))
         leaderboard.saveLastInitials(finalName)
         chrome.lastInitials = finalName
 
@@ -450,14 +534,16 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             name: finalName,
             score: Int(floor(sim.score)),
             depth: Int(floor(sim.distance)),
-            seed: chrome.activeSeed
+            seed: activeSeedValue
         )
         highScores.append(entry)
         highScores.sort { $0.score > $1.score }
         if highScores.count > 5 { highScores = Array(highScores.prefix(5)) }
         leaderboard.saveLocalHighScores(highScores)
 
+        isPendingHighScore = false
         chrome.pendingHighScore = false
+        onInitialsDismissed?()
         markRenderDirty()
 
         Task { [weak self] in
@@ -471,15 +557,29 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     public func cancelHighScorePrompt() {
+        isPendingHighScore = false
         chrome.pendingHighScore = false
+        onInitialsDismissed?()
         markRenderDirty()
     }
 
-    public func resetGame(targetState: GameState, seed: String) {
-        clearAllInputs()
-        particles.removeAll(keepingCapacity: true)
+    public func resetGame(targetState: GameState, seed: String, preserveTouches: Bool = false) {
+        if preserveTouches {
+            keyLeft = false
+            keyRight = false
+            keyUp = false
+            keyDown = false
+            gamepad.clearDirections()
+            pendingReleaseFlush = false
+            hasUnsteppedPointerMove = false
+        } else {
+            clearAllInputs()
+        }
+
+        frameState.particles.removeAll(keepingCapacity: true)
         particleEvictCursor = 0
-        floatTexts.removeAll(keepingCapacity: true)
+        frameState.floatTexts.removeAll(keepingCapacity: true)
+        frameState.entityPrev.removeAll(keepingCapacity: true)
         shakeTimer = 0
         shakeAmp = 0
         flashTimer = 0
@@ -489,21 +589,25 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         showVictoryPlaque = false
         hoveredVictoryBtn = nil
         runUsedPreview = false
-        runUsedAutoPlay = chrome.autoPlayEnabled
-        entityPrev.removeAll(keepingCapacity: true)
+        runUsedAutoPlay = isAutoPlay
+        accumulator = SimConst.fixedDt
 
         sim.reset(targetState: targetState, seedOverride: seed)
         autopilot.reset()
         renderer?.resetVisualState()
         syncRenderSnapshot()
 
+        if preserveTouches && !activeTouches.isEmpty {
+            reanchorActivePointerToTurtle()
+        }
+
         if targetState == .playing {
             audio.start()
             audio.setMusicMode(.playing)
-            let z0 = chrome.palette.zones[0]
+            let z0 = activePalette.zones[0]
             showBanner(
                 "ZONE 1: \(z0.name)",
-                sub: chrome.autoPlayEnabled ? "AUTOPILOT // \(seed)" : z0.hint
+                sub: isAutoPlay ? "AUTOPILOT // \(seed)" : z0.hint
             )
         } else {
             audio.setMusicMode(musicModeForSimState(targetState))
@@ -514,7 +618,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     // MARK: - Unified Coalesced Multi-Touch Relative Steering
 
     public func handleTouchesBegan(_ touches: Set<UITouch>, in stageView: UIView) {
-        guard !chrome.pendingHighScore, !chrome.settingsOpen else { return }
+        guard !isPendingHighScore, !isSettingsOpen else { return }
+        if sim.state == .crashing { return }
+
         audio.startEngineIfNeeded()
         haptics.prepare()
 
@@ -555,10 +661,10 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 haptics.play(.uiClick)
                 switch hit {
                 case .restart:
-                    if pendingVictoryPromptTimer > 0 && !chrome.pendingHighScore {
+                    if pendingVictoryPromptTimer > 0 && !isPendingHighScore {
                         openHighScorePrompt()
                     } else {
-                        resetGame(targetState: .playing, seed: chrome.activeSeed)
+                        resetGame(targetState: .playing, seed: activeSeedValue)
                     }
                 case .next:
                     cycleSeed()
@@ -575,39 +681,47 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
             let tid = ObjectIdentifier(touch)
             let isTouchType = (touch.type == .direct || touch.type == .pencil)
-            activeTouches[tid] = TouchRecord(pointInStage: pt, isTouch: isTouchType)
+            registerTouch(id: tid, record: TouchRecord(pointInStage: pt, isTouch: isTouchType))
 
             if sim.state == .gameOver {
-                // 450ms anti-accidental-restart guard
                 if CACurrentMediaTime() - gameOverEnteredAt < 0.45 {
-                    activeTouches.removeValue(forKey: tid)
+                    unregisterTouch(id: tid)
                     return
                 }
-                startOrRestart()
+                startOrRestart(fromTouch: true)
+                guard sim.state == .playing else {
+                    unregisterTouch(id: tid)
+                    return
+                }
                 primaryTouchId = tid
                 pointerActive = true
-                anchorRelativePointer(pt: pt, isTouch: isTouchType)
+                anchorRelativePointer(pt: pt, isTouch: isTouchType, preservePendingTarget: false)
                 return
             }
 
             if sim.state == .attract || sim.state == .paused {
-                startOrRestart()
+                startOrRestart(fromTouch: true)
+                guard sim.state == .playing else {
+                    unregisterTouch(id: tid)
+                    return
+                }
                 primaryTouchId = tid
                 pointerActive = true
-                anchorRelativePointer(pt: pt, isTouch: isTouchType)
+                anchorRelativePointer(pt: pt, isTouch: isTouchType, preservePendingTarget: false)
                 return
             }
 
-            if chrome.autoPlayEnabled {
+            if isAutoPlay {
                 toggleAutoPlay()
             }
 
             // Only claim primary if no active primary finger (protects against palm taps);
-            // secondary fingers stay tracked in activeTouches for seamless relay on lift!
+            // secondary fingers stay tracked in ordered activeTouches for seamless relay on lift!
             if !pointerActive || primaryTouchId == nil || pendingReleaseFlush {
+                let keepPending = pendingReleaseFlush && hasUnsteppedPointerMove
                 primaryTouchId = tid
                 pointerActive = true
-                anchorRelativePointer(pt: pt, isTouch: isTouchType)
+                anchorRelativePointer(pt: pt, isTouch: isTouchType, preservePendingTarget: keepPending)
             }
         }
     }
@@ -634,14 +748,23 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         for touch in touches {
             let tid = ObjectIdentifier(touch)
             let wasPrimary = (tid == primaryTouchId)
-            activeTouches.removeValue(forKey: tid)
+            unregisterTouch(id: tid)
             guard wasPrimary else { continue }
 
-            // Seamless two-thumb relay: transfer control to remaining finger with zeroed anchor
-            if let (nextId, nextRec) = activeTouches.first {
+            // Incorporate final lifted finger position before relay or release flush (web parity)
+            if !cancelled {
+                let finalPt = touch.location(in: stageView)
+                if finalPt.x.isFinite && finalPt.y.isFinite {
+                    updateRelativePointer(pt: finalPt)
+                }
+            }
+
+            // Seamless two-thumb relay: pick the most recently planted remaining finger
+            if let nextId = activeTouchOrder.last, let nextRec = activeTouches[nextId] {
+                let keepPending = !cancelled && hasUnsteppedPointerMove
                 primaryTouchId = nextId
                 pointerActive = true
-                anchorRelativePointer(pt: nextRec.pointInStage, isTouch: nextRec.isTouch)
+                anchorRelativePointer(pt: nextRec.pointInStage, isTouch: nextRec.isTouch, preservePendingTarget: keepPending)
                 continue
             }
 
@@ -650,26 +773,35 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 primaryTouchId = nil
                 pendingReleaseFlush = false
                 hasUnsteppedPointerMove = false
-                updateDeckPuck(show: false)
+                deckPuckShouldShow = false
                 continue
-            }
-
-            let finalPt = touch.location(in: stageView)
-            if finalPt.x.isFinite && finalPt.y.isFinite {
-                updateRelativePointer(pt: finalPt)
             }
 
             if hasUnsteppedPointerMove {
                 pendingReleaseFlush = true
                 primaryTouchId = nil
-                updateDeckPuck(show: false)
+                deckPuckShouldShow = false
             } else {
                 pointerActive = false
                 primaryTouchId = nil
                 pendingReleaseFlush = false
                 hasUnsteppedPointerMove = false
-                updateDeckPuck(show: false)
+                deckPuckShouldShow = false
             }
+        }
+    }
+
+    private func registerTouch(id: ObjectIdentifier, record: TouchRecord) {
+        if activeTouches[id] == nil {
+            activeTouchOrder.append(id)
+        }
+        activeTouches[id] = record
+    }
+
+    private func unregisterTouch(id: ObjectIdentifier) {
+        activeTouches.removeValue(forKey: id)
+        if let idx = activeTouchOrder.firstIndex(of: id) {
+            activeTouchOrder.remove(at: idx)
         }
     }
 
@@ -689,12 +821,12 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         pointerTargetX = baseX
         pointerTargetY = baseY
         if isTouch { touchVisualAlpha = 1.0 }
-        updateDeckPuck(show: true)
+        deckPuckShouldShow = true
     }
 
     private func reanchorActivePointerToTurtle() {
         guard pointerActive, let tid = primaryTouchId, let rec = activeTouches[tid] else { return }
-        anchorRelativePointer(pt: rec.pointInStage, isTouch: rec.isTouch)
+        anchorRelativePointer(pt: rec.pointInStage, isTouch: rec.isTouch, preservePendingTarget: false)
     }
 
     private func updateRelativePointer(pt: CGPoint) {
@@ -702,7 +834,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         hasUnsteppedPointerMove = true
         syncLockedRelativeTarget()
         if isTouchInput { touchVisualAlpha = 1.0 }
-        updateDeckPuck(show: true)
+        deckPuckShouldShow = true
     }
 
     private func syncLockedRelativeTarget() {
@@ -746,26 +878,24 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             pendingReleaseFlush = false
             pointerActive = false
             primaryTouchId = nil
-            updateDeckPuck(show: false)
+            deckPuckShouldShow = false
         }
     }
 
-    private func updateDeckPuck(show: Bool) {
+    private func flushDeckPuckOncePerFrame() {
         let dr = touchDeckFrameInStage
-        let inDeck = show && touchDeckVisible && isTouchInput && dr.width > 10 &&
+        let inDeck = deckPuckShouldShow && touchDeckVisible && isTouchInput && dr.width > 10 &&
             touchCurrStage.x >= dr.minX - 10 && touchCurrStage.x <= dr.maxX + 10 &&
             touchCurrStage.y >= dr.minY - 10 && touchCurrStage.y <= dr.maxY + 10
         if !inDeck {
-            if chrome.deckPuckVisible { chrome.deckPuckVisible = false }
+            onDeckPuckUpdate?(false, .zero, .zero)
             return
         }
         let ax = max(8, min(dr.width - 8, touchAnchorStage.x - dr.minX))
         let ay = max(8, min(dr.height - 8, touchAnchorStage.y - dr.minY))
         let px = max(12, min(dr.width - 12, touchCurrStage.x - dr.minX))
         let py = max(12, min(dr.height - 12, touchCurrStage.y - dr.minY))
-        chrome.deckAnchorPoint = CGPoint(x: ax, y: ay)
-        chrome.deckPuckPoint = CGPoint(x: px, y: py)
-        if !chrome.deckPuckVisible { chrome.deckPuckVisible = true }
+        onDeckPuckUpdate?(true, CGPoint(x: ax, y: ay), CGPoint(x: px, y: py))
     }
 
     public func clearAllInputs() {
@@ -775,44 +905,64 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         keyDown = false
         gamepad.clearDirections()
         activeTouches.removeAll(keepingCapacity: true)
+        activeTouchOrder.removeAll(keepingCapacity: true)
         primaryTouchId = nil
         pointerActive = false
         pendingReleaseFlush = false
         hasUnsteppedPointerMove = false
-        updateDeckPuck(show: false)
+        deckPuckShouldShow = false
+        onDeckPuckUpdate?(false, .zero, .zero)
     }
 
-    // MARK: - MTKViewDelegate (60/120 Hz Metal Render & Fixed 1/60s Sim Loop)
+    // MARK: - CADisplayLink & MTKViewDelegate (Exact V3 Fixed-Step Loop)
 
-    public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        markRenderDirty()
-    }
-
-    public func draw(in view: MTKView) {
-        guard !isBackgrounded, let renderer else { return }
-
-        let now = CACurrentMediaTime()
-        if lastFrameTs <= 0 {
-            lastFrameTs = now
+    private static func snapFrameDt(_ dt: Double) -> Double {
+        var bestIdx = -1
+        var bestDiff = Double.infinity
+        for i in 0..<refreshPeriods.count {
+            let d = abs(dt - refreshPeriods[i])
+            if d < bestDiff {
+                bestDiff = d
+                bestIdx = i
+            }
         }
-        let realDtSec = max(0, now - lastFrameTs)
-        lastFrameTs = now
+        guard bestIdx >= 0 else { return dt }
+        let p = refreshPeriods[bestIdx]
+        var sideGap = 0.004
+        if dt > p && bestIdx > 0 {
+            sideGap = refreshPeriods[bestIdx - 1] - p
+        } else if dt < p && bestIdx + 1 < refreshPeriods.count {
+            sideGap = p - refreshPeriods[bestIdx + 1]
+        }
+        let maxTol = min(0.00072, sideGap * 0.42)
+        return bestDiff <= maxTol ? p : dt
+    }
+
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+        guard !isBackgrounded, let view = boundMetalView else { return }
+
+        let targetTs = link.targetTimestamp
+        if lastDisplayTargetTs <= 0 {
+            lastDisplayTargetTs = targetTs - link.duration
+        }
+        let realDtSec = max(0, targetTs - lastDisplayTargetTs)
+        lastDisplayTargetTs = targetTs
 
         if realDtSec > 0 && realDtSec < 0.25 {
             perf.recordFrameDtMs(realDtSec * 1000.0)
         }
 
-        let clampedDt = min(0.1, realDtSec)
-        accumulator += clampedDt
+        let snappedDt = Self.snapFrameDt(min(0.1, realDtSec))
+        accumulator += snappedDt
 
-        // Fixed 1/60s simulation steps (cap 6 catch-up steps per frame)
+        // Exact web phase: accumulator starts at FIXED_DT and steps while > FIXED_DT + 1e-6,
+        // so at 60 Hz every single frame runs 1 step and displays alpha == 1.0 (0 extra tick latency!).
         var steps = 0
-        while accumulator >= SimConst.fixedDt - 1e-6 && steps < 6 {
+        while accumulator > SimConst.fixedDt + 1e-6 && steps < 6 {
             syncRenderSnapshot()
             let input = currentSimInput()
             sim.step(dt: SimConst.fixedDt, input: input)
 
-            // Carry wind/current drift into locked anchor so gusts require active counter-steering
             if pointerActive && (sim.lastDriftX != 0 || sim.lastDriftY != 0) {
                 grabTurtleX += sim.lastDriftX
                 grabTurtleY += sim.lastDriftY
@@ -825,19 +975,28 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             accumulator = max(0, accumulator - SimConst.fixedDt)
             steps += 1
         }
-        if steps >= 6 { accumulator = 0 }
+        if steps >= 6 { accumulator = SimConst.fixedDt }
 
-        // Idle ~15 Hz throttle while PAUSED / GAMEOVER unless dirty
-        let isIdleState = (sim.state == .paused || sim.state == .gameOver) && flashTimer <= 0 && shakeTimer <= 0
-        if isIdleState && !renderDirty && sim.state == lastRenderedState && (now - lastIdleRenderTs) < (1.0 / 15.0) {
-            return
-        }
+        // Keep full frame rate while crash debris, float texts, flash, shake, or touch reticle animate
+        let isTrulyIdle = (sim.state == .paused || sim.state == .gameOver) &&
+            flashTimer <= 0 &&
+            shakeTimer <= 0 &&
+            touchVisualAlpha <= 0.001 &&
+            frameState.particles.isEmpty &&
+            frameState.floatTexts.isEmpty
+
+        setDisplayLinkIdle(isTrulyIdle && !renderDirty && sim.state == lastRenderedState)
         renderDirty = false
-        lastIdleRenderTs = now
         lastRenderedState = sim.state
 
         let renderAlpha = max(0.0, min(1.0, accumulator / SimConst.fixedDt))
-        populateFrameState(alpha: renderAlpha)
+        renderCurrentFrame(in: view, alpha: renderAlpha)
+    }
+
+    private func renderCurrentFrame(in view: MTKView, alpha: Double) {
+        guard let renderer else { return }
+        flushDeckPuckOncePerFrame()
+        populateFrameState(alpha: alpha)
 
         let t0 = CACurrentMediaTime()
         _ = renderer.render(frame: frameState, in: view)
@@ -845,20 +1004,28 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         perf.recordRenderMs(cpuMs)
         perf.lastInstanceCount = renderer.getStats().lastFrameInstances
 
-        probePublishCounter += 1
-        if probePublishCounter >= 20 {
-            probePublishCounter = 0
-            let summary = "state=\(sim.state.rawValue) seed=\(chrome.activeSeed) dist=\(Int(sim.distance)) score=\(Int(sim.score)) x=\(String(format: "%.1f", sim.turtle.x)) y=\(String(format: "%.1f", sim.turtle.y)) sfx=\(chrome.sfxEnabled ? "ON" : "OFF") crt=\(chrome.palette.id) ai=\(chrome.autoPlayEnabled ? "ON" : "OFF") \(perf.formattedSummary())"
-            if chrome.debugSummary != summary {
-                chrome.debugSummary = summary
+        if uiTestingMode || perf.overlayVisible {
+            probePublishCounter += 1
+            if probePublishCounter >= 15 {
+                probePublishCounter = 0
+                let summary = "state=\(sim.state.rawValue) seed=\(activeSeedValue) dist=\(Int(sim.distance)) score=\(Int(sim.score)) x=\(String(format: "%.1f", sim.turtle.x)) y=\(String(format: "%.1f", sim.turtle.y)) sfx=\(isSfxOn ? "ON" : "OFF") crt=\(activePalette.id) ai=\(isAutoPlay ? "ON" : "OFF") \(perf.formattedSummary())"
+                onProbeUpdate?(summary)
             }
         }
     }
 
-    // MARK: - Simulation Helpers & Visual FX
+    public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        markRenderDirty()
+    }
+
+    public func draw(in view: MTKView) {
+        // Explicit draws driven by CADisplayLink
+    }
+
+    // MARK: - Simulation Helpers & Visual FX (Single-Owner Zero-CoW Mutations)
 
     private func currentSimInput() -> SimInput {
-        if chrome.autoPlayEnabled && (sim.state == .playing || sim.state == .freeSky) {
+        if isAutoPlay && (sim.state == .playing || sim.state == .freeSky) {
             return autopilot.decide(sim)
         }
         if pointerActive {
@@ -881,21 +1048,20 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         prevTurtleBank = sim.turtle.bank
         prevTotalScroll = Double(sim.generatedRows) + sim.scrollRowAccum
 
-        // Keep entityPrev clean without allocating new dictionaries
-        if entityPrev.count > 256 {
-            entityPrev.removeAll(keepingCapacity: true)
+        if frameState.entityPrev.count > 256 {
+            frameState.entityPrev.removeAll(keepingCapacity: true)
         }
         for c in sim.collectibles {
-            entityPrev[c.id] = EntityPrevPos(x: c.x, y: c.y, phase: 0)
+            frameState.entityPrev[c.id] = EntityPrevPos(x: c.x, y: c.y, phase: 0)
         }
         for ob in sim.obstacles {
-            entityPrev[ob.id] = EntityPrevPos(x: ob.x, y: ob.y, phase: ob.type == .sweepLaser ? ob.phase : 0)
+            frameState.entityPrev[ob.id] = EntityPrevPos(x: ob.x, y: ob.y, phase: ob.type == .sweepLaser ? ob.phase : 0)
         }
         for pr in sim.projectiles {
-            entityPrev[pr.id] = EntityPrevPos(x: pr.x, y: pr.y, phase: 0)
+            frameState.entityPrev[pr.id] = EntityPrevPos(x: pr.x, y: pr.y, phase: 0)
         }
         for cur in sim.currents {
-            entityPrev[cur.id] = EntityPrevPos(x: 0, y: cur.y, phase: 0)
+            frameState.entityPrev[cur.id] = EntityPrevPos(x: 0, y: cur.y, phase: 0)
         }
     }
 
@@ -903,7 +1069,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         let f = frameState
         f.sim = sim
         f.alpha = alpha
-        f.palette = chrome.palette
+        f.palette = activePalette
         f.canvasCssW = canvasCssW
         f.canvasCssH = canvasCssH
         f.cellW = cellW
@@ -922,12 +1088,12 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         f.bannerSub = bannerSub
         f.bannerTimer = bannerTimer
 
-        f.activeSeed = chrome.activeSeed
-        f.autoPlayEnabled = chrome.autoPlayEnabled
-        f.sfxEnabled = chrome.sfxEnabled
+        f.activeSeed = activeSeedValue
+        f.autoPlayEnabled = isAutoPlay
+        f.sfxEnabled = isSfxOn
         f.showVictoryPlaque = showVictoryPlaque
         f.hoveredVictoryBtn = hoveredVictoryBtn
-        f.pendingHighScore = chrome.pendingHighScore
+        f.pendingHighScore = isPendingHighScore
         f.highScores = highScores
         f.leaderboardGlobal = leaderboardGlobal
 
@@ -946,22 +1112,15 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         f.prevTurtleX = prevTurtleX
         f.prevTurtleY = prevTurtleY
         f.prevTurtleBank = prevTurtleBank
-        f.prevScrollRowAccum = prevTotalScroll
-        f.entityPrev = entityPrev
-
-        f.particles = particles
-        f.floatTexts = floatTexts
-        f.bgDust = bgDust
-        f.skyClouds = skyClouds
-        f.spaceStars = spaceStars
-        f.spaceLandmarks = spaceLandmarks
-        f.perfOverlay = perf.snapshot()
+        f.prevScrollRowAccum = sim.scrollRowAccum
+        f.prevTotalScroll = prevTotalScroll
+        f.perfOverlay = perf.currentOverlayData()
     }
 
     private func consumeSimEvents() {
         guard !sim.events.isEmpty else { return }
         let events = sim.drainEvents()
-        let p = chrome.palette
+        let p = activePalette
         for ev in events {
             let ex = ev.x ?? sim.turtle.x
             let ey = ev.y ?? sim.turtle.y
@@ -969,15 +1128,15 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             case "FLOAT":
                 addFloatText(x: ex, y: ey, text: ev.text ?? "", color: paletteColor(p, kind: ev.kind))
             case "STAR":
-                spawnParticles(x: ex, y: ey, count: 5, color: p.star, chars: [42, 43, 46], speed: 7)
+                spawnParticles(x: ex, y: ey, count: 5, color: p.star, chars: Self.charsStar, speed: 7)
                 audio.star(combo: ev.combo ?? 0)
                 haptics.play(.star(combo: ev.combo ?? 0))
             case "GEM":
-                spawnParticles(x: ex, y: ey, count: 9, color: p.gem, chars: [42, 60, 62, 46], speed: 10)
+                spawnParticles(x: ex, y: ey, count: 9, color: p.gem, chars: Self.charsGem, speed: 10)
                 audio.gem(combo: ev.combo ?? 0)
                 haptics.play(.gem)
             case "RELIC":
-                spawnParticles(x: ex, y: ey, count: 14, color: p.relic, chars: [36, 42, 43, 33], speed: 13)
+                spawnParticles(x: ex, y: ey, count: 14, color: p.relic, chars: Self.charsRelic, speed: 13)
                 triggerFlash(p.relic, dur: 0.12)
                 audio.relic()
                 haptics.play(.relic)
@@ -986,12 +1145,12 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 haptics.play(.powerup)
                 triggerFlash(p.accent, dur: 0.14)
                 triggerShake(amp: 2.5, dur: 0.14)
-                spawnParticles(x: ex, y: ey, count: 14, color: powerupColor(p, ev.powerup) ?? p.accent, chars: [42, 43, 33], speed: 12)
+                spawnParticles(x: ex, y: ey, count: 14, color: powerupColor(p, ev.powerup) ?? p.accent, chars: Self.charsPowerup, speed: 12)
             case "POWERUP_END":
                 audio.powerupEnd(kind: ev.powerup)
-                spawnParticles(x: ex, y: ey, count: 6, color: powerupColor(p, ev.powerup) ?? p.hudDim, chars: [46, 58, 45], speed: 6)
+                spawnParticles(x: ex, y: ey, count: 6, color: powerupColor(p, ev.powerup) ?? p.hudDim, chars: Self.charsPowerupEnd, speed: 6)
             case "SMASH":
-                spawnParticles(x: ex, y: ey, count: 16, color: p.turbo, chars: [35, 37, 42, 43], speed: 16)
+                spawnParticles(x: ex, y: ey, count: 16, color: p.turbo, chars: Self.charsSmash, speed: 16)
                 triggerShake(amp: 3.5, dur: 0.14)
                 audio.smash()
                 haptics.play(.smash)
@@ -1000,42 +1159,42 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 triggerFlash(p.shield, dur: 0.2)
                 audio.shieldBreak()
                 haptics.play(.shieldBreak)
-                spawnParticles(x: ex, y: ey, count: 24, color: p.shield, chars: [40, 41, 42, 47, 92, 43], speed: 16)
+                spawnParticles(x: ex, y: ey, count: 24, color: p.shield, chars: Self.charsShield, speed: 16)
                 addFloatText(x: ex, y: ey - 1.5, text: "SHIELD SAVED!", color: p.shield)
                 reanchorActivePointerToTurtle()
             case "WALL_BOUNCE":
-                spawnParticles(x: ex, y: ey, count: 4, color: p.turbo, chars: [42, 46], speed: 8)
+                spawnParticles(x: ex, y: ey, count: 4, color: p.turbo, chars: Self.charsBounce, speed: 8)
                 reanchorActivePointerToTurtle()
             case "NEAR_MISS":
                 audio.nearMiss()
                 haptics.play(.nearMiss)
             case "TURRET_FIRE":
                 audio.turretFire()
-                spawnParticles(x: ex, y: ey, count: 4, color: p.warning, chars: [42, 43, 46], speed: 8)
+                spawnParticles(x: ex, y: ey, count: 4, color: p.warning, chars: Self.charsStar, speed: 8)
             case "BOLT_IMPACT":
-                spawnParticles(x: ex, y: ey, count: 4, color: p.warning, chars: [42, 46], speed: 7)
+                spawnParticles(x: ex, y: ey, count: 4, color: p.warning, chars: Self.charsBounce, speed: 7)
             case "MISSILE_LOCK":
                 audio.missileLock()
                 haptics.play(.missileLock)
             case "MISSILE_LAUNCH":
                 audio.missileLaunch()
-                spawnParticles(x: ex, y: ey, count: 8, color: p.exhaust, chars: [42, 58, 46], speed: 9)
+                spawnParticles(x: ex, y: ey, count: 8, color: p.exhaust, chars: Self.charsLaunch, speed: 9)
             case "MISSILE_BAIT":
                 audio.missileBait()
                 haptics.play(.missileBait)
                 triggerShake(amp: 3.2, dur: 0.16)
                 let burstCol = (ev.kind == "LASER") ? p.gem : p.warning
-                spawnParticles(x: ex, y: ey, count: 18, color: burstCol, chars: [35, 42, 43, 88, 46], speed: 14)
+                spawnParticles(x: ex, y: ey, count: 18, color: burstCol, chars: Self.charsBait, speed: 14)
             case "MISSILE_KILL":
                 audio.missileKill()
                 haptics.play(.missileKill)
                 triggerShake(amp: 5.5, dur: 0.24)
                 triggerFlash(p.turbo, dur: 0.14)
-                spawnParticles(x: ex, y: ey, count: 26, color: p.turbo, chars: [35, 37, 42, 88, 43], speed: 18)
-                spawnParticles(x: ex, y: ey, count: 12, color: p.star, chars: [42, 43, 46], speed: 14)
+                spawnParticles(x: ex, y: ey, count: 26, color: p.turbo, chars: Self.charsKill, speed: 18)
+                spawnParticles(x: ex, y: ey, count: 12, color: p.star, chars: Self.charsStar, speed: 14)
             case "MISSILE_FIZZLE":
                 audio.missileFizzle()
-                spawnParticles(x: ex, y: ey, count: 6, color: p.hudDim, chars: [46, 58, 45], speed: 5)
+                spawnParticles(x: ex, y: ey, count: 6, color: p.hudDim, chars: Self.charsPowerupEnd, speed: 5)
             case "ZONE_UP":
                 let zIdx = ev.zoneIdx ?? 0
                 let zObj = p.zones[min(max(0, zIdx), p.zones.count - 1)]
@@ -1053,10 +1212,10 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 audio.setMusicMode(.space)
                 haptics.play(.summitClear)
                 triggerFlash(p.white, dur: 0.26)
-                spawnParticles(x: sim.turtle.x, y: sim.turtle.y, count: 26, color: p.star, chars: [42, 43, 46, 126], speed: 12)
+                spawnParticles(x: sim.turtle.x, y: sim.turtle.y, count: 26, color: p.star, chars: Self.charsSummit, speed: 12)
                 showVictoryPlaque = true
                 hoveredVictoryBtn = nil
-                if !runUsedAutoPlay && !chrome.autoPlayEnabled && !runUsedPreview {
+                if !runUsedAutoPlay && !isAutoPlay && !runUsedPreview {
                     let scoreVal = Int(ev.score ?? sim.score)
                     let minTop = highScores.count < 5 ? 0 : (highScores.last?.score ?? 0)
                     if scoreVal > minTop && scoreVal > 0 {
@@ -1072,15 +1231,15 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 audio.crash()
                 audio.setMusicMode(.gameover)
                 haptics.play(.crash)
-                spawnParticles(x: ex, y: ey, count: 44, color: p.hazard, chars: [35, 64, 37, 42, 88, 43, 46], speed: 18)
-                spawnParticles(x: ex, y: ey, count: 24, color: p.turtleShell, chars: [91, 93, 35, 47, 92, 111], speed: 14)
-                spawnParticles(x: ex, y: ey, count: 18, color: p.star, chars: [42, 43, 46], speed: 22)
+                spawnParticles(x: ex, y: ey, count: 44, color: p.hazard, chars: Self.charsCrashA, speed: 18)
+                spawnParticles(x: ex, y: ey, count: 24, color: p.turtleShell, chars: Self.charsCrashB, speed: 14)
+                spawnParticles(x: ex, y: ey, count: 18, color: p.star, chars: Self.charsStar, speed: 22)
             case "GAMEOVER":
                 clearAllInputs()
                 gameOverEnteredAt = CACurrentMediaTime()
                 audio.setMusicMode(.gameover)
                 syncFlightChrome()
-                if !runUsedAutoPlay && !chrome.autoPlayEnabled && !runUsedPreview {
+                if !runUsedAutoPlay && !isAutoPlay && !runUsedPreview {
                     let scoreVal = Int(ev.score ?? sim.score)
                     let minTop = highScores.count < 5 ? 0 : (highScores.last?.score ?? 0)
                     if scoreVal > minTop && scoreVal > 0 {
@@ -1106,34 +1265,34 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         }
         if sim.state == .paused { return }
 
-        if !particles.isEmpty {
+        if !frameState.particles.isEmpty {
             let dragX = pow(0.25, dt)
             let dragY = pow(0.35, dt)
-            var i = particles.count - 1
+            var i = frameState.particles.count - 1
             while i >= 0 {
-                particles[i].x += particles[i].vx * dt
-                particles[i].y += particles[i].vy * dt
-                particles[i].vx *= dragX
-                particles[i].vy *= dragY
-                particles[i].life -= dt
-                if particles[i].life <= 0 {
-                    let last = particles.count - 1
-                    if i != last { particles[i] = particles[last] }
-                    particles.removeLast()
+                frameState.particles[i].x += frameState.particles[i].vx * dt
+                frameState.particles[i].y += frameState.particles[i].vy * dt
+                frameState.particles[i].vx *= dragX
+                frameState.particles[i].vy *= dragY
+                frameState.particles[i].life -= dt
+                if frameState.particles[i].life <= 0 {
+                    let last = frameState.particles.count - 1
+                    if i != last { frameState.particles[i] = frameState.particles[last] }
+                    frameState.particles.removeLast()
                 }
                 i -= 1
             }
         }
 
-        if !floatTexts.isEmpty {
-            var i = floatTexts.count - 1
+        if !frameState.floatTexts.isEmpty {
+            var i = frameState.floatTexts.count - 1
             while i >= 0 {
-                floatTexts[i].y -= 4.2 * dt
-                floatTexts[i].life -= dt
-                if floatTexts[i].life <= 0 {
-                    let last = floatTexts.count - 1
-                    if i != last { floatTexts[i] = floatTexts[last] }
-                    floatTexts.removeLast()
+                frameState.floatTexts[i].y -= 4.2 * dt
+                frameState.floatTexts[i].life -= dt
+                if frameState.floatTexts[i].life <= 0 {
+                    let last = frameState.floatTexts.count - 1
+                    if i != last { frameState.floatTexts[i] = frameState.floatTexts[last] }
+                    frameState.floatTexts.removeLast()
                 }
                 i -= 1
             }
@@ -1142,45 +1301,44 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         if sim.state == .freeSky {
             if pendingVictoryPromptTimer > 0 {
                 pendingVictoryPromptTimer -= dt
-                if pendingVictoryPromptTimer <= 0 && !chrome.pendingHighScore {
+                if pendingVictoryPromptTimer <= 0 && !isPendingHighScore {
                     openHighScorePrompt()
                 }
             }
             let deltaRows = sim.getCurrentScrollSpeed(isAttract: false) * dt
-            for i in 0..<skyClouds.count {
-                skyClouds[i].y += deltaRows * skyClouds[i].speed
-                if skyClouds[i].y > Double(SimConst.playRows) + 4 {
-                    skyClouds[i].y = -4 - Double.random(in: 0..<5)
-                    skyClouds[i].x = 4 + Double.random(in: 0..<Double(SimConst.cols - 10))
+            for i in 0..<frameState.skyClouds.count {
+                frameState.skyClouds[i].y += deltaRows * frameState.skyClouds[i].speed
+                if frameState.skyClouds[i].y > Double(SimConst.playRows) + 4 {
+                    frameState.skyClouds[i].y = -4 - Double.random(in: 0..<5)
+                    frameState.skyClouds[i].x = 4 + Double.random(in: 0..<Double(SimConst.cols - 10))
                 }
             }
-            for i in 0..<spaceStars.count {
-                spaceStars[i].y += deltaRows * spaceStars[i].speed
-                spaceStars[i].phase += dt * 1.4
-                if spaceStars[i].y > Double(SimConst.playRows) + 1 {
-                    spaceStars[i].y = -1
-                    spaceStars[i].x = 1 + Double.random(in: 0..<Double(SimConst.cols - 2))
+            for i in 0..<frameState.spaceStars.count {
+                frameState.spaceStars[i].y += deltaRows * frameState.spaceStars[i].speed
+                frameState.spaceStars[i].phase += dt * 1.4
+                if frameState.spaceStars[i].y > Double(SimConst.playRows) + 1 {
+                    frameState.spaceStars[i].y = -1
+                    frameState.spaceStars[i].x = 1 + Double.random(in: 0..<Double(SimConst.cols - 2))
                 }
             }
-            for i in 0..<spaceLandmarks.count {
-                spaceLandmarks[i].y += deltaRows * spaceLandmarks[i].speed
-                if spaceLandmarks[i].y > Double(SimConst.playRows) + 6 {
-                    spaceLandmarks[i].y = -8 - Double.random(in: 0..<14)
-                    spaceLandmarks[i].x = 6 + Double.random(in: 0..<Double(SimConst.cols - 12))
+            for i in 0..<frameState.spaceLandmarks.count {
+                frameState.spaceLandmarks[i].y += deltaRows * frameState.spaceLandmarks[i].speed
+                if frameState.spaceLandmarks[i].y > Double(SimConst.playRows) + 6 {
+                    frameState.spaceLandmarks[i].y = -8 - Double.random(in: 0..<14)
+                    frameState.spaceLandmarks[i].x = 6 + Double.random(in: 0..<Double(SimConst.cols - 12))
                 }
             }
             audio.tickSpace(dt: dt)
             trailTimer += dt
             if trailTimer >= 0.095 {
                 trailTimer = 0
-                let chars: [UInt8] = [46, 58, 39]
                 pushParticle(Particle(
                     x: sim.turtle.x + Double.random(in: -0.5...0.5),
                     y: sim.turtle.y + 1.8,
                     vx: Double.random(in: -0.8...0.8),
                     vy: 3.5,
-                    ch: chars[Int.random(in: 0..<chars.count)],
-                    color: chrome.palette.hudDim,
+                    ch: Self.charsSkyTrail[Int.random(in: 0..<Self.charsSkyTrail.count)],
+                    color: activePalette.hudDim,
                     life: 0.35,
                     maxLife: 0.55
                 ))
@@ -1192,11 +1350,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             let speed = sim.getCurrentScrollSpeed(isAttract: sim.state == .attract)
             let deltaRows = speed * dt
             let playClipRows = Double(SimConst.playRows) + 0.40
-            for i in 0..<bgDust.count {
-                bgDust[i].y += deltaRows * bgDust[i].speed
-                if bgDust[i].y >= playClipRows {
-                    bgDust[i].y -= playClipRows
-                    bgDust[i].x = Double.random(in: 0..<Double(SimConst.cols))
+            for i in 0..<frameState.bgDust.count {
+                frameState.bgDust[i].y += deltaRows * frameState.bgDust[i].speed
+                if frameState.bgDust[i].y >= playClipRows {
+                    frameState.bgDust[i].y -= playClipRows
+                    frameState.bgDust[i].x = Double.random(in: 0..<Double(SimConst.cols))
                 }
             }
 
@@ -1210,15 +1368,13 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             let interval = isTurbo ? 0.02 : 0.055
             if trailTimer >= interval {
                 trailTimer = 0
-                let p = chrome.palette
-                let turboChars: [UInt8] = [94, 42, 33, 35]
-                let normChars: [UInt8] = [58, 46, 94, 39]
+                let p = activePalette
                 pushParticle(Particle(
                     x: sim.turtle.x + Double.random(in: -0.7...0.7),
                     y: sim.turtle.y + 1.8,
                     vx: Double.random(in: -1.8...1.8),
                     vy: speed * 0.45 + 4.0,
-                    ch: isTurbo ? turboChars[Int.random(in: 0..<4)] : normChars[Int.random(in: 0..<4)],
+                    ch: isTurbo ? Self.charsTurboTrail[Int.random(in: 0..<4)] : Self.charsNormTrail[Int.random(in: 0..<4)],
                     color: isTurbo ? (Double.random(in: 0..<1) < 0.4 ? p.exhaustHot : p.turbo) : (Double.random(in: 0..<1) < 0.35 ? p.exhaustHot : p.exhaust),
                     life: isTurbo ? 0.34 : 0.24,
                     maxLife: 0.35
@@ -1267,6 +1423,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     private func openHighScorePrompt() {
         pendingVictoryPromptTimer = 0
+        isPendingHighScore = true
         chrome.highScoreToSave = Int(floor(sim.score))
         chrome.pendingHighScore = true
         clearAllInputs()
@@ -1274,7 +1431,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     private func syncFlightChrome() {
-        let active = (sim.state == .playing || sim.state == .freeSky) && !isBackgrounded && !chrome.settingsOpen && !chrome.pendingHighScore
+        let active = (sim.state == .playing || sim.state == .freeSky) && !isBackgrounded && !isSettingsOpen && !isPendingHighScore
         UIApplication.shared.isIdleTimerDisabled = active
         if chrome.gameState != sim.state { chrome.gameState = sim.state }
         onActiveFlightChanged?(active)
@@ -1283,6 +1440,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     private func markRenderDirty() {
         renderDirty = true
+        setDisplayLinkIdle(false)
     }
 
     private func musicModeForSimState(_ s: GameState) -> MusicMode {
@@ -1296,14 +1454,14 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     private func bindGamepad() {
-        gamepad.onStartOrRestart = { [weak self] in self?.startOrRestart() }
+        gamepad.onStartOrRestart = { [weak self] in self?.startOrRestart(fromTouch: false) }
         gamepad.onTogglePause = { [weak self] in self?.togglePause() }
         gamepad.onCyclePhosphor = { [weak self] in self?.cyclePhosphor() }
         gamepad.onCycleSeed = { [weak self] in self?.cycleSeed() }
         gamepad.onToggleSfx = { [weak self] in self?.toggleSfx() }
         gamepad.onManualInput = { [weak self] in
             guard let self else { return }
-            if self.chrome.autoPlayEnabled { self.toggleAutoPlay() }
+            if self.isAutoPlay { self.toggleAutoPlay() }
         }
     }
 
@@ -1319,10 +1477,10 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     private func initBgDust() {
-        bgDust.removeAll(keepingCapacity: true)
+        frameState.bgDust.removeAll(keepingCapacity: true)
         let glyphs: [UInt8] = [46, 44, 58, 39, 96, 124]
         for _ in 0..<48 {
-            bgDust.append(BgDust(
+            frameState.bgDust.append(BgDust(
                 x: Double.random(in: 0..<Double(SimConst.cols)),
                 y: Double.random(in: 0..<Double(SimConst.playRows)),
                 speed: 0.25 + Double.random(in: 0..<0.35),
@@ -1332,7 +1490,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     private func initSkyBackdrop() {
-        skyClouds = (0..<11).map { i in
+        frameState.skyClouds = (0..<11).map { i in
             let far = (i % 2 == 0)
             return SkyCloud(
                 x: 4 + Double.random(in: 0..<Double(SimConst.cols - 10)),
@@ -1343,7 +1501,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             )
         }
         let starGlyphs: [UInt8] = [46, 46, 44, 39, 43]
-        spaceStars = (0..<36).map { i in
+        frameState.spaceStars = (0..<36).map { i in
             SpaceStar(
                 x: 1 + Double.random(in: 0..<Double(SimConst.cols - 2)),
                 y: Double.random(in: 0..<Double(SimConst.playRows)),
@@ -1352,7 +1510,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 ch: starGlyphs[i % starGlyphs.count]
             )
         }
-        spaceLandmarks = (0..<3).map { i in
+        frameState.spaceLandmarks = (0..<3).map { i in
             SpaceLandmark(
                 x: 8 + Double(i) * 18 + Double.random(in: -3...3),
                 y: -6 - Double(i) * 13,
@@ -1370,15 +1528,15 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     private func addFloatText(x: Double, y: Double, text: String, color: RgbaColor) {
-        floatTexts.append(FloatText(x: x, y: y, text: text, color: color, life: 1.0, maxLife: 1.0))
+        frameState.floatTexts.append(FloatText(x: x, y: y, text: text, color: color, life: 1.0, maxLife: 1.0))
     }
 
     private func pushParticle(_ pt: Particle) {
-        if particles.count >= maxParticles {
-            particles[particleEvictCursor] = pt
+        if frameState.particles.count >= maxParticles {
+            frameState.particles[particleEvictCursor] = pt
             particleEvictCursor = (particleEvictCursor + 1) % maxParticles
         } else {
-            particles.append(pt)
+            frameState.particles.append(pt)
         }
     }
 

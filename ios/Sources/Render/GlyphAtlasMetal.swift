@@ -119,20 +119,20 @@ public final class GlyphAtlasMetal {
             glowScale: safeGlowScale
         )
 
-        if texture == nil || texture?.width != newMetrics.atlasW || texture?.height != newMetrics.atlasH {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .rgba8Unorm,
-                width: newMetrics.atlasW,
-                height: newMetrics.atlasH,
-                mipmapped: false
-            )
-            desc.usage = [.shaderRead]
-            desc.storageMode = .shared
-            texture = device.makeTexture(descriptor: desc)
-            texture?.label = "TerrapinGlyphAtlas"
-        }
+        // Always allocate a fresh MTLTexture on rebake so up to 2 in-flight GPU frames
+        // still sampling the prior atlas texture never observe torn glyphs mid-read.
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: newMetrics.atlasW,
+            height: newMetrics.atlasH,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        let freshTexture = device.makeTexture(descriptor: desc)
+        freshTexture?.label = "TerrapinGlyphAtlas"
 
-        if let tex = texture {
+        if let tex = freshTexture {
             packed.withUnsafeBytes { rawBuf in
                 if let base = rawBuf.baseAddress {
                     tex.replace(
@@ -145,6 +145,7 @@ public final class GlyphAtlasMetal {
             }
         }
 
+        texture = freshTexture
         metrics = newMetrics
         configKey = key
         bakeCount += 1
