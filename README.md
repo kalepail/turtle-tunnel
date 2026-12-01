@@ -1,6 +1,8 @@
 # Terrapin Tunnel
 
-An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime dependencies** — live at [https://terrapin.tyler.link](https://terrapin.tyler.link). Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
+[![Terrapin Tunnel — ASCII CRT Arcade Flyer](public/og-card.png)](https://terrapin.tyler.link)
+
+An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime dependencies** — play live at [terrapin.tyler.link](https://terrapin.tyler.link). Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
 
 ## Controls
 
