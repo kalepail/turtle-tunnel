@@ -375,16 +375,16 @@ html, body {
   touch-action: none;
 }
 
-/* Transparent, borderless native click/tap hit-target over the ASCII [ ] SFX row on the attract modal */
+/* Transparent, borderless native click hit-target over the ASCII [ ] SFX row on the attract modal */
 .attract-sfx-btn {
   display: none;
   position: absolute;
   left: 50%;
-  top: calc(var(--crt-cell-h, 19px) * 19.5);
+  top: var(--crt-attract-sfx-y, calc(var(--crt-cell-h, 19px) * 20.5));
   transform: translate(-50%, -50%);
   z-index: 4;
-  width: clamp(140px, calc(var(--crt-cell-w, 12px) * 22), 280px);
-  height: clamp(32px, calc(var(--crt-cell-h, 19px) * 3.5), 48px);
+  width: calc(var(--crt-cell-w, 12px) * 16.5);
+  height: calc(var(--crt-cell-h, 19px) * 1.8);
   appearance: none;
   background: transparent;
   border: none;
@@ -394,6 +394,19 @@ html, body {
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+@media (pointer: coarse) {
+  .attract-sfx-btn {
+    width: clamp(148px, calc(var(--crt-cell-w, 12px) * 20), 260px);
+    height: clamp(30px, calc(var(--crt-cell-h, 19px) * 3.1), 44px);
+  }
+}
+
+.cabinet-wrap[data-layout="portrait"] .attract-sfx-btn,
+.cabinet-wrap[data-layout="landscape"] .attract-sfx-btn {
+  width: clamp(148px, calc(var(--crt-cell-w, 12px) * 20), 260px);
+  height: clamp(30px, calc(var(--crt-cell-h, 19px) * 3.1), 44px);
 }
 
 .attract-sfx-btn.visible {

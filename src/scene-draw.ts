@@ -35,6 +35,9 @@ const BOT_RULE_ROW = PLAY_BOT - 0.04;
 // so scrolling walls, entities, and tints run right up to the footer divider just like TOP_RULE.
 export const PLAY_CLIP_BOT = BOT_RULE_ROW + 0.40;
 export const PLAY_CLIP_ROWS = PLAY_CLIP_BOT - PLAY_TOP;
+// Single source of truth for the attract-screen [ ] SFX ASCII toggle row and its vertical glyph center
+export const ATTRACT_SFX_ROW = PLAY_TOP + 2.5 + 14.5;
+export const ATTRACT_SFX_CENTER_ROW = ATTRACT_SFX_ROW + 0.5;
 const TITLE_ART = [
   ' _____ _____ ____  ____   ___  ____  ___ _   _ ',
   '|_   _| ____|  _ \\|  _ \\ / _ \\|  _ \\|_ _| \\ | |',
@@ -629,7 +632,7 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
     : (f.hoveredAttractSfx ? '> [ ] SFX: OFF <' : '[ ] SFX: OFF');
   const sfxColor = f.hoveredAttractSfx ? p.white : (f.sfxEnabled ? p.hudBright : p.hud);
   const sfxGlow = f.hoveredAttractSfx ? 12 : (f.sfxEnabled ? 10 : 5);
-  drawStr(sink, cellW, cellH, sfxLabel, COLS / 2, by + 14.5, sfxColor, sfxGlow, true);
+  drawStr(sink, cellW, cellH, sfxLabel, COLS / 2, ATTRACT_SFX_ROW, sfxColor, sfxGlow, true);
 
   drawStr(sink, cellW, cellH, '* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 16.5, p.star, 6, true);
   drawStr(sink, cellW, cellH, '[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 17.7, p.shield, 6, true);

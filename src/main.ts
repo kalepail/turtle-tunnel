@@ -43,7 +43,7 @@ import {
   type VictoryAction,
 } from './renderer.ts';
 import { createWebGLRenderer } from './webgl-renderer.ts';
-import { PLAY_CLIP_ROWS } from './scene-draw.ts';
+import { ATTRACT_SFX_CENTER_ROW, PLAY_CLIP_ROWS } from './scene-draw.ts';
 import type {
   GameState,
   HighScoreEntry,
@@ -497,6 +497,7 @@ function resizeCanvas() {
   rootStyle.setProperty('--scan-alpha', String(scanAlpha));
   rootStyle.setProperty('--crt-cell-w', `${cellW.toFixed(2)}px`);
   rootStyle.setProperty('--crt-cell-h', `${cellH.toFixed(2)}px`);
+  rootStyle.setProperty('--crt-attract-sfx-y', `${(ATTRACT_SFX_CENTER_ROW * cellH).toFixed(2)}px`);
 
   if (chromeReady) updateSeedChrome();
   mobileFullscreen?.syncAfterResize();
@@ -2626,110 +2627,34 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-const FAST_TAP_SLOP_PX = 18;
-const SYNTHETIC_CLICK_GUARD_MS = 650;
-
-function bindFastTap(
-  el: HTMLButtonElement,
-  onActivate: (e: Event) => void,
-  opts?: { onPressChange?: (pressed: boolean) => void; stopPropagation?: boolean },
-): void {
-  let activeTouchId: number | null = null;
-  let suppressClickUntil = 0;
-
-  const setPressed = (pressed: boolean) => {
-    opts?.onPressChange?.(pressed);
-  };
-
-  el.addEventListener('pointerdown', (e) => {
-    if (opts?.stopPropagation) e.stopPropagation();
-    if (e.pointerType !== 'mouse') {
-      setPressed(true);
-    }
-  });
-
-  el.addEventListener('pointercancel', () => {
-    activeTouchId = null;
-    setPressed(false);
-  });
-
-  el.addEventListener('touchstart', (e) => {
-    if (opts?.stopPropagation) e.stopPropagation();
-    if (e.changedTouches.length > 0 && activeTouchId === null) {
-      activeTouchId = e.changedTouches[0].identifier;
-      setPressed(true);
-    }
-  }, { passive: true });
-
-  el.addEventListener('touchcancel', () => {
-    activeTouchId = null;
-    setPressed(false);
-  }, { passive: true });
-
-  el.addEventListener('touchend', (e) => {
-    if (opts?.stopPropagation) e.stopPropagation();
-    let matched: Touch | null = null;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (activeTouchId === null || t.identifier === activeTouchId) {
-        matched = t;
-        break;
-      }
-    }
-    if (!matched) return;
-    activeTouchId = null;
-    setPressed(false);
-
-    const rect = el.getBoundingClientRect();
-    const inside =
-      matched.clientX >= rect.left - FAST_TAP_SLOP_PX &&
-      matched.clientX <= rect.right + FAST_TAP_SLOP_PX &&
-      matched.clientY >= rect.top - FAST_TAP_SLOP_PX &&
-      matched.clientY <= rect.bottom + FAST_TAP_SLOP_PX;
-    if (!inside) return;
-
-    // Activate synchronously inside native touchend (a first-class WHATWG/WebKit
-    // activation event) to eliminate any 300-350ms mobile click delay while still
-    // unlocking AudioContext + <audio>. Deduplicate synthetic click (WebKit Bug #137069).
-    if (e.cancelable) e.preventDefault();
-    suppressClickUntil = performance.now() + SYNTHETIC_CLICK_GUARD_MS;
-    onActivate(e);
-  }, { passive: false });
-
-  el.addEventListener('click', (e) => {
-    if (opts?.stopPropagation) e.stopPropagation();
-    setPressed(false);
-    if (performance.now() < suppressClickUntil) {
-      e.preventDefault();
-      return;
-    }
-    onActivate(e);
-  });
-}
-
 // Desktop & Tablet hardware buttons
-bindFastTap(btnSeed, () => {
+btnSeed.addEventListener('click', () => {
   cycleSeed({ fromUserGesture: true });
   if (document.activeElement === btnSeed) btnSeed.blur();
 });
-bindFastTap(btnAuto, () => { toggleAutoPlay(); btnAuto.blur(); });
-bindFastTap(btnPhosphor, () => { cyclePhosphor(); btnPhosphor.blur(); });
-bindFastTap(btnSfx, () => { toggleSfx(); btnSfx.blur(); });
-bindFastTap(
-  btnAttractSfx,
-  () => {
-    toggleSfx();
-    btnAttractSfx.blur();
-  },
-  {
-    stopPropagation: true,
-    onPressChange: (pressed) => {
-      if (pressedAttractSfx === pressed) return;
-      pressedAttractSfx = pressed;
-      markRenderDirty();
-    },
-  },
-);
+btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
+btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
+btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
+btnAttractSfx.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  if (e.pointerType !== 'mouse') {
+    pressedAttractSfx = true;
+    markRenderDirty();
+  }
+});
+const clearAttractSfxPress = (): void => {
+  if (!pressedAttractSfx) return;
+  pressedAttractSfx = false;
+  markRenderDirty();
+};
+btnAttractSfx.addEventListener('pointerup', clearAttractSfxPress);
+btnAttractSfx.addEventListener('pointercancel', clearAttractSfxPress);
+btnAttractSfx.addEventListener('click', (e) => {
+  e.stopPropagation();
+  clearAttractSfxPress();
+  toggleSfx();
+  btnAttractSfx.blur();
+});
 btnAttractSfx.addEventListener('pointerenter', (e) => {
   if (e.pointerType !== 'mouse') return;
   hoveredAttractSfx = true;
@@ -2749,42 +2674,36 @@ btnAttractSfx.addEventListener('blur', () => {
   hoveredAttractSfx = false;
   markRenderDirty();
 });
-bindFastTap(btnPause, () => { togglePause(); btnPause.blur(); });
-bindFastTap(btnFullscreen, () => { toggleFullscreen(); btnFullscreen.blur(); });
+btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
+btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
 
 // Mobile quick bar + Settings drawer
-bindFastTap(
-  btnQuickPause,
-  () => {
-    if (!crtBootComplete) return;
-    AudioEngine.init();
-    if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
-      startOrRestart({ fromUserGesture: true });
-    } else {
-      togglePause();
-    }
-    if (document.activeElement === btnQuickPause) btnQuickPause.blur();
-  },
-  { stopPropagation: true },
-);
-bindFastTap(
-  btnSettings,
-  () => {
-    AudioEngine.init();
-    openSettings();
-    btnSettings.blur();
-  },
-  { stopPropagation: true },
-);
+btnQuickPause.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!crtBootComplete) return;
+  AudioEngine.init();
+  if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
+    startOrRestart({ fromUserGesture: true });
+  } else {
+    togglePause();
+  }
+  if (document.activeElement === btnQuickPause) btnQuickPause.blur();
+});
+btnSettings.addEventListener('click', (e) => {
+  e.stopPropagation();
+  AudioEngine.init();
+  openSettings();
+  btnSettings.blur();
+});
 settingsOverlay.addEventListener('click', (e) => {
   if (e.target === settingsOverlay) closeSettings();
 });
-bindFastTap(btnMobSeed, () => { cycleSeed({ fromUserGesture: true }); });
-bindFastTap(btnMobAuto, () => { toggleAutoPlay(); });
-bindFastTap(btnMobPhosphor, () => { cyclePhosphor(); });
-bindFastTap(btnMobSfx, () => { toggleSfx(); });
-bindFastTap(btnMobInstall, () => { void mobileFullscreen?.handleInstallAction(); });
-bindFastTap(btnMobClose, () => { closeSettings(); });
+btnMobSeed.addEventListener('click', () => { cycleSeed({ fromUserGesture: true }); });
+btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
+btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
+btnMobSfx.addEventListener('click', () => { toggleSfx(); });
+btnMobInstall.addEventListener('click', () => { void mobileFullscreen?.handleInstallAction(); });
+btnMobClose.addEventListener('click', () => { closeSettings(); });
 
 // =========================================================================
 // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR + DT-SNAPPING + INTERPOLATION)
