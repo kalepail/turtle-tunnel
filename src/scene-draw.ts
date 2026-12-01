@@ -616,7 +616,14 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
     );
   }
 
-  // Row by + 14.5 is reserved for the real DOM [ ] SFX checkbox (#btnAttractSfx)
+  // Pure ASCII checkbox rendered directly on the CRT character grid (a transparent,
+  // borderless <button id="btnAttractSfx"> hit-target overlays this row for native iOS click unlock)
+  const sfxLabel = f.sfxEnabled
+    ? (f.hoveredAttractSfx ? '> [X] SFX: ON <' : '[X] SFX: ON')
+    : (f.hoveredAttractSfx ? '> [ ] SFX: OFF <' : '[ ] SFX: OFF');
+  const sfxColor = f.hoveredAttractSfx ? p.white : (f.sfxEnabled ? p.hudBright : p.hud);
+  const sfxGlow = f.hoveredAttractSfx ? 12 : (f.sfxEnabled ? 10 : 5);
+  drawStr(sink, cellW, cellH, sfxLabel, COLS / 2, by + 14.5, sfxColor, sfxGlow, true);
 
   drawStr(sink, cellW, cellH, '* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 16.5, p.star, 6, true);
   drawStr(sink, cellW, cellH, '[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 17.7, p.shield, 6, true);

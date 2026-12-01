@@ -123,6 +123,8 @@ export interface RenderFrameState {
   autoPlayEnabled: boolean;
   showVictoryPlaque: boolean;
   hoveredVictoryBtn: VictoryAction | null;
+  sfxEnabled: boolean;
+  hoveredAttractSfx: boolean;
   pendingHighScore: boolean;
   highScores: HighScoreEntry[];
   leaderboardGlobal: boolean;

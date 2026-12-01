@@ -465,7 +465,8 @@ function resizeCanvas() {
   const scanAlpha = cellH < 12 ? 0.16 : 0.26;
   document.documentElement.style.setProperty('--scan-pitch', `${scanPitch}px`);
   document.documentElement.style.setProperty('--scan-alpha', String(scanAlpha));
-  document.documentElement.style.setProperty('--crt-glyph-px', `${glyphFontSize.toFixed(2)}px`);
+  document.documentElement.style.setProperty('--crt-cell-w', `${cellW.toFixed(2)}px`);
+  document.documentElement.style.setProperty('--crt-cell-h', `${cellH.toFixed(2)}px`);
 
   canvasRect = getCanvasBounds();
   touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
@@ -645,6 +646,7 @@ let runUsedPreview = false;
 let runUsedAutoPlay = autoPlayEnabled;
 let showVictoryPlaque = false;
 let hoveredVictoryBtn: VictoryAction | null = null;
+let hoveredAttractSfx = false;
 let trailTimer = 0;
 let particles: Particle[] = [];
 let floatTexts: FloatText[] = [];
@@ -1596,6 +1598,8 @@ const frameStateScratch: RenderFrameState = {
   autoPlayEnabled,
   showVictoryPlaque,
   hoveredVictoryBtn,
+  sfxEnabled: AudioEngine.isEnabled(),
+  hoveredAttractSfx,
   pendingHighScore,
   highScores,
   leaderboardGlobal,
@@ -1647,6 +1651,8 @@ function render(alpha = 1): void {
   frameStateScratch.autoPlayEnabled = autoPlayEnabled;
   frameStateScratch.showVictoryPlaque = showVictoryPlaque;
   frameStateScratch.hoveredVictoryBtn = hoveredVictoryBtn;
+  frameStateScratch.sfxEnabled = AudioEngine.isEnabled();
+  frameStateScratch.hoveredAttractSfx = hoveredAttractSfx;
   frameStateScratch.pendingHighScore = pendingHighScore;
   frameStateScratch.highScores = highScores;
   frameStateScratch.leaderboardGlobal = leaderboardGlobal;
@@ -1900,10 +1906,10 @@ function syncSfxChrome(): void {
   btnMobSfx.setAttribute('aria-pressed', String(on));
 
   const showAttractSfx = crtBootComplete && sim.state === STATES.ATTRACT && !settingsOpen && !pendingHighScore;
+  if (!showAttractSfx) hoveredAttractSfx = false;
   btnAttractSfx.classList.toggle('visible', showAttractSfx);
-  btnAttractSfx.classList.toggle('checked', on);
   btnAttractSfx.setAttribute('aria-checked', String(on));
-  btnAttractSfx.innerHTML = `<span class="sfx-box" aria-hidden="true">${on ? '[X]' : '[ ]'}</span><span class="sfx-label">SFX</span>`;
+  markRenderDirty();
 }
 
 function toggleSfx() {
@@ -2310,6 +2316,25 @@ btnAttractSfx.addEventListener('click', (e) => {
   e.stopPropagation();
   toggleSfx();
   btnAttractSfx.blur();
+});
+btnAttractSfx.addEventListener('pointerenter', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  hoveredAttractSfx = true;
+  markRenderDirty();
+});
+btnAttractSfx.addEventListener('pointerleave', () => {
+  if (!hoveredAttractSfx) return;
+  hoveredAttractSfx = false;
+  markRenderDirty();
+});
+btnAttractSfx.addEventListener('focus', () => {
+  hoveredAttractSfx = true;
+  markRenderDirty();
+});
+btnAttractSfx.addEventListener('blur', () => {
+  if (!hoveredAttractSfx) return;
+  hoveredAttractSfx = false;
+  markRenderDirty();
 });
 btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
 btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
