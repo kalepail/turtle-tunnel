@@ -148,5 +148,6 @@ final class TerrapinUITests: XCTestCase {
         XCTAssertGreaterThan(distLand, dist, "Autopilot should keep advancing smoothly after rotation")
 
         XCUIDevice.shared.orientation = .portrait
+        sleep(1)
     }
 }

@@ -462,8 +462,8 @@ public final class CabinetViewController: UIViewController {
         guard fullBounds.width > 100, fullBounds.height > 100 else { return }
 
         stageView.frame = fullBounds
-        let padTop = max(8, safe.top)
-        let padBottom = max(8, safe.bottom)
+        let padTop = max(14, safe.top)
+        let padBottom = max(10, safe.bottom)
         let padLeft = max(8, safe.left)
         let padRight = max(8, safe.right)
 
