@@ -707,10 +707,21 @@ async function main() {
     { name: 'icon-512-maskable.png', size: 512, svg: maskableSvg, opaqueBg: PALETTE.bgDeep },
   ];
 
+  const iosAppIconDir = path.join(ROOT, 'ios', 'Resources', 'Assets.xcassets', 'AppIcon.appiconset');
+  if (fs.existsSync(iosAppIconDir)) {
+    jobs.push({
+      name: 'AppIcon-1024.png',
+      outPath: path.join(iosAppIconDir, 'AppIcon-1024.png'),
+      size: 1024,
+      svg: fullBleedSvg,
+      opaqueBg: PALETTE.bgDeep,
+    });
+  }
+
   const pngs = await rasterizeWithChromium(jobs);
 
   for (const job of jobs) {
-    const outPath = path.join(PUBLIC_DIR, job.name);
+    const outPath = job.outPath ?? path.join(PUBLIC_DIR, job.name);
     fs.writeFileSync(outPath, pngs[job.name]);
     await optimizePngIfAvailable(outPath, Boolean(job.opaqueBg));
     const finalBytes = fs.readFileSync(outPath);
