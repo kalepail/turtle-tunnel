@@ -375,16 +375,16 @@ html, body {
   touch-action: none;
 }
 
-/* Transparent, borderless native click hit-target over the ASCII [ ] SFX row on the attract modal */
+/* Transparent, borderless native click/tap hit-target over the ASCII [ ] SFX row on the attract modal */
 .attract-sfx-btn {
   display: none;
   position: absolute;
   left: 50%;
-  top: 51.3%;
+  top: calc(var(--crt-cell-h, 19px) * 19.5);
   transform: translate(-50%, -50%);
   z-index: 4;
-  width: calc(var(--crt-cell-w, 12px) * 18);
-  height: max(36px, calc(var(--crt-cell-h, 19px) * 2.1));
+  width: clamp(140px, calc(var(--crt-cell-w, 12px) * 22), 280px);
+  height: clamp(32px, calc(var(--crt-cell-h, 19px) * 3.5), 48px);
   appearance: none;
   background: transparent;
   border: none;
@@ -400,8 +400,7 @@ html, body {
   display: block;
 }
 
-.crt-screen.crt-booting .attract-sfx-btn,
-.crt-screen.power-on .attract-sfx-btn {
+.crt-screen.crt-booting .attract-sfx-btn {
   display: none;
 }
 

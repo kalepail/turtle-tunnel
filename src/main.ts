@@ -660,6 +660,8 @@ function updateSeedChrome() {
   markRenderDirty();
 }
 
+let userCycledSeed = false;
+
 async function loadVerifiedSeeds() {
   if (!window.location.protocol.startsWith('http')) return;
   try {
@@ -671,7 +673,7 @@ async function loadVerifiedSeeds() {
       const existingIdx = verifiedSeeds.indexOf(activeSeed);
       if (existingIdx >= 0) {
         seedIdx = existingIdx;
-      } else if (!urlSeedRaw && sim.state === STATES.ATTRACT) {
+      } else if (!urlSeedRaw && !userCycledSeed && sim.state === STATES.ATTRACT) {
         const nextSeed = verifiedSeeds[0];
         seedIdx = 0;
         if (nextSeed !== activeSeed) {
@@ -775,6 +777,7 @@ let runUsedAutoPlay = autoPlayEnabled;
 let showVictoryPlaque = false;
 let hoveredVictoryBtn: VictoryAction | null = null;
 let hoveredAttractSfx = false;
+let pressedAttractSfx = false;
 let trailTimer = 0;
 let particles: Particle[] = [];
 let floatTexts: FloatText[] = [];
@@ -975,6 +978,7 @@ function closeInitialsModal(restoreLayout = true): void {
   if (restoreLayout) {
     scheduleImmediateResize();
   }
+  syncSfxChrome();
   markRenderDirty();
 }
 
@@ -1005,6 +1009,7 @@ function openHighScorePrompt(options?: { fromUserGesture?: boolean }): void {
     initialsInput.blur();
   }
   syncInitialsPromptText();
+  syncSfxChrome();
   markRenderDirty();
 }
 
@@ -1875,7 +1880,7 @@ function render(alpha = 1): void {
   frameStateScratch.showVictoryPlaque = showVictoryPlaque;
   frameStateScratch.hoveredVictoryBtn = hoveredVictoryBtn;
   frameStateScratch.sfxEnabled = AudioEngine.isEnabled();
-  frameStateScratch.hoveredAttractSfx = hoveredAttractSfx;
+  frameStateScratch.hoveredAttractSfx = hoveredAttractSfx || pressedAttractSfx;
   frameStateScratch.pendingHighScore = pendingHighScore;
   frameStateScratch.highScores = highScores;
   frameStateScratch.leaderboardGlobal = leaderboardGlobal;
@@ -2066,7 +2071,7 @@ function closeSettings() {
 }
 
 function startOrRestart(options?: { fromUserGesture?: boolean }) {
-  if (glContextLost || pendingHighScore || settingsOpen) return;
+  if (!crtBootComplete || glContextLost || pendingHighScore || settingsOpen) return;
   if (sim.state === STATES.GAMEOVER && performance.now() - gameOverEnteredAt < 450) return;
   if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0) {
     openHighScorePrompt(options);
@@ -2102,6 +2107,7 @@ function cycleSeed(options?: { fromUserGesture?: boolean }) {
     openHighScorePrompt(options);
     return;
   }
+  userCycledSeed = true;
   const currIdx = verifiedSeeds.indexOf(activeSeed);
   seedIdx = currIdx >= 0 ? (currIdx + 1) % verifiedSeeds.length : 0;
   activeSeed = verifiedSeeds[seedIdx];
@@ -2123,7 +2129,10 @@ function cycleSeed(options?: { fromUserGesture?: boolean }) {
   }
 }
 
+let autoPlayToggleGen = 0;
+
 function toggleAutoPlay() {
+  const gen = ++autoPlayToggleGen;
   autoPlayEnabled = !autoPlayEnabled;
   if (autoPlayEnabled) {
     AudioEngine.init();
@@ -2133,8 +2142,11 @@ function toggleAutoPlay() {
   updateSeedChrome();
   if (autoPlayEnabled) {
     void ensureSolver()
-      .then((s) => s.reset())
+      .then((s) => {
+        if (gen === autoPlayToggleGen && autoPlayEnabled) s.reset();
+      })
       .catch(() => {
+        if (gen !== autoPlayToggleGen || !autoPlayEnabled) return;
         autoPlayEnabled = false;
         updateSeedChrome();
       });
@@ -2168,7 +2180,10 @@ function syncSfxChrome(): void {
   btnMobSfx.setAttribute('aria-pressed', String(on));
 
   const showAttractSfx = crtBootComplete && sim.state === STATES.ATTRACT && !settingsOpen && !pendingHighScore;
-  if (!showAttractSfx) hoveredAttractSfx = false;
+  if (!showAttractSfx) {
+    hoveredAttractSfx = false;
+    pressedAttractSfx = false;
+  }
   btnAttractSfx.classList.toggle('visible', showAttractSfx);
   btnAttractSfx.setAttribute('aria-checked', String(on));
   markRenderDirty();
@@ -2285,7 +2300,7 @@ cabinetWrap.addEventListener('selectstart', (e) => {
 });
 
 cabinetWrap.addEventListener('pointerdown', (e) => {
-  if (pendingHighScore || settingsOpen) return;
+  if (!crtBootComplete || pendingHighScore || settingsOpen) return;
   if (isInteractiveTarget(e.target)) {
     if (e.pointerType === 'mouse' && mouseGrabbed) {
       releaseMouseGrab();
@@ -2611,19 +2626,110 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+const FAST_TAP_SLOP_PX = 18;
+const SYNTHETIC_CLICK_GUARD_MS = 650;
+
+function bindFastTap(
+  el: HTMLButtonElement,
+  onActivate: (e: Event) => void,
+  opts?: { onPressChange?: (pressed: boolean) => void; stopPropagation?: boolean },
+): void {
+  let activeTouchId: number | null = null;
+  let suppressClickUntil = 0;
+
+  const setPressed = (pressed: boolean) => {
+    opts?.onPressChange?.(pressed);
+  };
+
+  el.addEventListener('pointerdown', (e) => {
+    if (opts?.stopPropagation) e.stopPropagation();
+    if (e.pointerType !== 'mouse') {
+      setPressed(true);
+    }
+  });
+
+  el.addEventListener('pointercancel', () => {
+    activeTouchId = null;
+    setPressed(false);
+  });
+
+  el.addEventListener('touchstart', (e) => {
+    if (opts?.stopPropagation) e.stopPropagation();
+    if (e.changedTouches.length > 0 && activeTouchId === null) {
+      activeTouchId = e.changedTouches[0].identifier;
+      setPressed(true);
+    }
+  }, { passive: true });
+
+  el.addEventListener('touchcancel', () => {
+    activeTouchId = null;
+    setPressed(false);
+  }, { passive: true });
+
+  el.addEventListener('touchend', (e) => {
+    if (opts?.stopPropagation) e.stopPropagation();
+    let matched: Touch | null = null;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (activeTouchId === null || t.identifier === activeTouchId) {
+        matched = t;
+        break;
+      }
+    }
+    if (!matched) return;
+    activeTouchId = null;
+    setPressed(false);
+
+    const rect = el.getBoundingClientRect();
+    const inside =
+      matched.clientX >= rect.left - FAST_TAP_SLOP_PX &&
+      matched.clientX <= rect.right + FAST_TAP_SLOP_PX &&
+      matched.clientY >= rect.top - FAST_TAP_SLOP_PX &&
+      matched.clientY <= rect.bottom + FAST_TAP_SLOP_PX;
+    if (!inside) return;
+
+    // Activate synchronously inside native touchend (a first-class WHATWG/WebKit
+    // activation event) to eliminate any 300-350ms mobile click delay while still
+    // unlocking AudioContext + <audio>. Deduplicate synthetic click (WebKit Bug #137069).
+    if (e.cancelable) e.preventDefault();
+    suppressClickUntil = performance.now() + SYNTHETIC_CLICK_GUARD_MS;
+    onActivate(e);
+  }, { passive: false });
+
+  el.addEventListener('click', (e) => {
+    if (opts?.stopPropagation) e.stopPropagation();
+    setPressed(false);
+    if (performance.now() < suppressClickUntil) {
+      e.preventDefault();
+      return;
+    }
+    onActivate(e);
+  });
+}
+
 // Desktop & Tablet hardware buttons
-btnSeed.addEventListener('click', () => {
+bindFastTap(btnSeed, () => {
   cycleSeed({ fromUserGesture: true });
   if (document.activeElement === btnSeed) btnSeed.blur();
 });
-btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
-btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
-btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
-btnAttractSfx.addEventListener('click', (e) => {
-  e.stopPropagation();
-  toggleSfx();
-  btnAttractSfx.blur();
-});
+bindFastTap(btnAuto, () => { toggleAutoPlay(); btnAuto.blur(); });
+bindFastTap(btnPhosphor, () => { cyclePhosphor(); btnPhosphor.blur(); });
+bindFastTap(btnSfx, () => { toggleSfx(); btnSfx.blur(); });
+bindFastTap(
+  btnAttractSfx,
+  () => {
+    toggleSfx();
+    btnAttractSfx.blur();
+  },
+  {
+    stopPropagation: true,
+    onPressChange: (pressed) => {
+      if (pressedAttractSfx === pressed) return;
+      pressedAttractSfx = pressed;
+      markRenderDirty();
+    },
+  },
+);
 btnAttractSfx.addEventListener('pointerenter', (e) => {
   if (e.pointerType !== 'mouse') return;
   hoveredAttractSfx = true;
@@ -2643,35 +2749,42 @@ btnAttractSfx.addEventListener('blur', () => {
   hoveredAttractSfx = false;
   markRenderDirty();
 });
-btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
-btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
+bindFastTap(btnPause, () => { togglePause(); btnPause.blur(); });
+bindFastTap(btnFullscreen, () => { toggleFullscreen(); btnFullscreen.blur(); });
 
 // Mobile quick bar + Settings drawer
-btnQuickPause.addEventListener('click', (e) => {
-  e.stopPropagation();
-  AudioEngine.init();
-  if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
-    startOrRestart({ fromUserGesture: true });
-  } else {
-    togglePause();
-  }
-  if (document.activeElement === btnQuickPause) btnQuickPause.blur();
-});
-btnSettings.addEventListener('click', (e) => {
-  e.stopPropagation();
-  AudioEngine.init();
-  openSettings();
-  btnSettings.blur();
-});
+bindFastTap(
+  btnQuickPause,
+  () => {
+    if (!crtBootComplete) return;
+    AudioEngine.init();
+    if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
+      startOrRestart({ fromUserGesture: true });
+    } else {
+      togglePause();
+    }
+    if (document.activeElement === btnQuickPause) btnQuickPause.blur();
+  },
+  { stopPropagation: true },
+);
+bindFastTap(
+  btnSettings,
+  () => {
+    AudioEngine.init();
+    openSettings();
+    btnSettings.blur();
+  },
+  { stopPropagation: true },
+);
 settingsOverlay.addEventListener('click', (e) => {
   if (e.target === settingsOverlay) closeSettings();
 });
-btnMobSeed.addEventListener('click', () => { cycleSeed({ fromUserGesture: true }); });
-btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
-btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
-btnMobSfx.addEventListener('click', () => { toggleSfx(); });
-btnMobInstall.addEventListener('click', () => { void mobileFullscreen?.handleInstallAction(); });
-btnMobClose.addEventListener('click', () => { closeSettings(); });
+bindFastTap(btnMobSeed, () => { cycleSeed({ fromUserGesture: true }); });
+bindFastTap(btnMobAuto, () => { toggleAutoPlay(); });
+bindFastTap(btnMobPhosphor, () => { cyclePhosphor(); });
+bindFastTap(btnMobSfx, () => { toggleSfx(); });
+bindFastTap(btnMobInstall, () => { void mobileFullscreen?.handleInstallAction(); });
+bindFastTap(btnMobClose, () => { closeSettings(); });
 
 // =========================================================================
 // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR + DT-SNAPPING + INTERPOLATION)
@@ -3037,13 +3150,22 @@ function triggerCrtPowerOn(): void {
   // Force style flush so the beam animation starts cleanly from 0% on the first painted frame
   void crtScreen.offsetWidth;
   crtScreen.classList.add('power-on');
+  let cleanedUp = false;
+  let fallbackTimerId = 0;
   const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (fallbackTimerId) {
+      window.clearTimeout(fallbackTimerId);
+      fallbackTimerId = 0;
+    }
+    canvas.removeEventListener('animationend', cleanup);
     crtScreen.classList.remove('power-on');
     canvasRect = getCanvasBounds();
     rectsDirty = false;
   };
   canvas.addEventListener('animationend', cleanup, { once: true });
-  window.setTimeout(cleanup, 820);
+  fallbackTimerId = window.setTimeout(cleanup, 820);
 }
 
 void waitForBootAssets().finally(() => {
