@@ -175,6 +175,13 @@ public final class CabinetViewController: UIViewController {
         setupHierarchy()
         bindCoordinator()
         coordinator.attachMetalView(mtkView)
+        if #available(iOS 27.1, *) {
+            // Re-run layout when fold status/angle changes on iPhone Duo even when bounds stay unchanged
+            let hinge = UIHingeInteraction { [weak self] _, _ in
+                self?.view.setNeedsLayout()
+            }
+            view.addInteraction(hinge)
+        }
         becomeFirstResponder()
     }
 
@@ -504,17 +511,15 @@ public final class CabinetViewController: UIViewController {
                 .frame
         }
 
-        // Fallback occlusion inference on iOS 17–26 (or runtimes that don't emit .occlusion regions)
+        // Fallback occlusion inference on iOS 17–26 (or before regions populate on first pass).
+        // Treat top Notch / Dynamic Island as a full-width top band (matching iOS 27.2's real
+        // UIView.ReservedRegion.occlusion semantics) so buttons NEVER collide with expanded
+        // Live Activities (230-250pt) or wide legacy notches (iPhone 11/12/mini up to 246pt).
         if occlusions.isEmpty {
             let w = bounds.width
             let h = bounds.height
             if h >= w && safe.top >= 40 {
-                // Notch (safe.top ~44-50pt) vs Dynamic Island (safe.top ~54-62pt)
-                let isIsland = safe.top >= 54
-                let occW: CGFloat = isIsland ? 126 : 166
-                let occH: CGFloat = isIsland ? 37 : 34
-                let occY: CGFloat = isIsland ? 11 : 0
-                occlusions.append(CGRect(x: (w - occW) * 0.5, y: occY, width: occW, height: occH))
+                occlusions.append(CGRect(x: 0, y: 0, width: w, height: safe.top))
             } else if w > h {
                 if safe.left >= 40 {
                     occlusions.append(CGRect(x: 0, y: (h - 166) * 0.5, width: safe.left, height: 166))
@@ -543,16 +548,25 @@ public final class CabinetViewController: UIViewController {
         let safeBottom = Double(safe.bottom)
         let hairlineH: Double = 1.0 / Double(max(1.0, view.window?.screen.scale ?? UIScreen.main.scale))
 
-        // Active fold layout (iPhone Duo Tabletop / Book pose via UIView.ReservedRegion.Kind.division)
+        // Active fold layout (iPhone Duo Tabletop / Book pose via UIView.ReservedRegion.Kind.division).
+        // Only split when both panes have playable room (guards against partial Split View intersections).
         if let div = regions.activeDivision, div.width > 1, div.height > 1 {
-            layoutFoldedCabinet(W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
-            return
+            let isHoriz = div.width > div.height
+            let hasValidSplit = isHoriz
+                ? (Double(div.minY) >= 160 && (H - Double(div.maxY)) >= 120)
+                : (Double(div.minX) >= 170 && (W - Double(div.maxX)) >= 150)
+            if hasValidSplit {
+                layoutFoldedCabinet(W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
+                return
+            }
         }
 
         // Determine unified layout mode from FULL edge-to-edge bounds (never shrinking by iPhone Duo's
-        // 84pt empty side-bar safeAreaInset when status bar is hidden!)
+        // 84pt empty side-bar safeAreaInset when status bar is hidden!).
+        // Honor regular horizontalSizeClass so iPhone Duo flat inner portrait (669x951) keeps the full 6-button bezel.
         let isShortLandscape = (H < 635) && (W > H * 1.15)
-        let isCompactPortrait = (W < 680) && !isShortLandscape
+        let isRegularWidth = (traitCollection.horizontalSizeClass == .regular)
+        let isCompactPortrait = !isShortLandscape && (W < 640 || (!isRegularWidth && W < 680))
         let mode: LayoutMode = isShortLandscape ? .landscape : (isCompactPortrait ? .portrait : .tablet)
 
         var cssW: Double = 320
@@ -612,88 +626,60 @@ public final class CabinetViewController: UIViewController {
             touchDeckView.isHidden = true
             controlsBar.isHidden = true
         } else if mode == .portrait {
-            // Portrait Full-Bleed: phones (SE, Notch, Dynamic Island) + iPhone Duo Outer Portrait
-            let topBandOcclusions = regions.occlusions.filter { Double($0.minY) < 64 && Double($0.maxY) > 2 }
-            let centerOcc = topBandOcclusions.first { occ in
-                let midDiff = abs(Double(occ.midX) - W * 0.5)
-                let leftEar = Double(occ.minX)
-                let rightEar = W - Double(occ.maxX)
-                return midDiff < 30 && leftEar >= 84 && rightEar >= 84
+            // Portrait Full-Bleed: phones (SE, Notch, Dynamic Island) + iPhone Duo Outer Portrait.
+            // Split top-band occlusions into:
+            //   1) Full-width bands (occ.width >= 60% W: iOS 27.2 Notch/Dynamic Island/Live Activity/window bar)
+            //      -> push the slim 38pt controls row strictly below the band while topBarView bleeds from y=0.
+            //   2) Corner occlusions (occ.width < 60% W: e.g. iPhone Duo outer corner camera (382,0,84,82))
+            //      -> clear horizontally inside the bar and keep CRT below occ.maxY.
+            let topBandOcclusions = regions.occlusions.filter { Double($0.minY) < 96 && Double($0.maxY) > 2 }
+            var fullWidthTopMaxY = 0.0
+            var cornerOcclusions: [CGRect] = []
+            for occ in topBandOcclusions {
+                if Double(occ.width) >= W * 0.60 {
+                    fullWidthTopMaxY = max(fullWidthTopMaxY, Double(occ.maxY))
+                } else {
+                    cornerOcclusions.append(occ)
+                }
             }
 
-            let topBarH: Double
+            let rowH = 38.0
+            let topPad = max(fullWidthTopMaxY, safeTop > 0 ? safeTop : 4.0)
+            let cornerMaxY = cornerOcclusions.map { Double($0.maxY) }.max() ?? 0.0
+            let topBarH = max(topPad + rowH, cornerMaxY > 0 ? ceil(cornerMaxY) + 2.0 : 0.0)
+
+            topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
+            topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
+
+            var leftClear = 12.0
+            var rightClear = 12.0
+            for occ in cornerOcclusions {
+                if Double(occ.midX) < W * 0.5 {
+                    leftClear = max(leftClear, Double(occ.maxX) + 8)
+                } else {
+                    rightClear = max(rightClear, (W - Double(occ.minX)) + 8)
+                }
+            }
+            // Extra corner clearance on curved wide outer displays (e.g. iPhone Duo 59pt right corner)
+            if Double(safe.right) >= 40 && rightClear < 22 {
+                rightClear = 22
+            }
+
             quickPauseBtn.isHidden = false
             sysBtn.isHidden = false
-            // Non-overlapping horizontal hit slops so Pause and SYS never steal taps across their gap
             quickPauseBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -10, right: -2)
             sysBtn.hitSlop = UIEdgeInsets(top: -10, left: -2, bottom: -10, right: -10)
 
-            if let occ = centerOcc {
-                // Ear-Integrated Top Bar: rides directly beside Notch / Dynamic Island (0 dead top gap!)
-                topBarH = max(50, ceil(max(safeTop, Double(occ.maxY) + 4)))
-                topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
-                topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
-
-                let isDynamicIsland = Double(occ.minY) >= 6
-                // On 55-62pt Dynamic Island curved corners, nudge down + inward (edgeInset 20pt) so outer corners never clip
-                let earCenterY = isDynamicIsland
-                    ? min(topBarH - 16, max(28, Double(occ.midY) + 3))
-                    : (topBarH - 18)
-                let edgeInset = isDynamicIsland ? 20.0 : 14.0
-                let leftEarRight = Double(occ.minX) - 6
-                let rightEarLeft = Double(occ.maxX) + 6
-
-                // Left ear: compact TT-84 pill + power LED + short seed
-                let badgeW = min(42.0, max(36.0, leftEarRight - edgeInset - 40))
-                brandBadge.frame = CGRect(x: edgeInset, y: earCenterY - 11, width: badgeW, height: 22)
-                powerLed.frame = CGRect(x: brandBadge.frame.maxX + 5, y: earCenterY - 3.5, width: 7, height: 7)
-                let seedX = Double(powerLed.frame.maxX) + 4
-                seedLabel.frame = CGRect(x: seedX, y: earCenterY - 11, width: max(22, leftEarRight - seedX), height: 22)
-                seedLabel.textAlignment = .left
-
-                // Right ear: compact || and SYS pills (HitSlopButton gives 44pt+ vertical tap area)
-                let rightAvail = max(72, (W - edgeInset) - rightEarLeft)
-                let btnH = 28.0
-                let sysW = min(44.0, floor(rightAvail * 0.52))
-                let pauseW = min(36.0, floor(rightAvail - sysW - 4))
-                sysBtn.frame = CGRect(x: W - edgeInset - sysW, y: earCenterY - btnH * 0.5, width: sysW, height: btnH)
-                quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 4 - pauseW, y: earCenterY - btnH * 0.5, width: pauseW, height: btnH)
-            } else {
-                // Slim Full-Bleed Top Bar (iPhone SE, iPhone Duo Outer Portrait, narrow Split View)
-                let topPad = (safeTop > 0 && safeTop < 36) ? safeTop : 4.0
-                let rowH = 40.0
-                // Ensure the CRT starts strictly below any top-band hardware occlusion (e.g. Duo corner camera)
-                let topOccMaxY = topBandOcclusions.map { Double($0.maxY) }.max() ?? 0.0
-                topBarH = max(topPad + rowH, topOccMaxY > 0 ? ceil(topOccMaxY) + 4.0 : 0.0)
-                topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
-                topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
-
-                // Clear any non-centered top-corner occlusion (e.g., iPhone Duo outer corner camera)
-                var leftClear = 12.0
-                var rightClear = 12.0
-                for occ in topBandOcclusions {
-                    if Double(occ.midX) < W * 0.5 {
-                        leftClear = max(leftClear, Double(occ.maxX) + 8)
-                    } else {
-                        rightClear = max(rightClear, (W - Double(occ.minX)) + 8)
-                    }
-                }
-                // Extra corner clearance on curved wide outer displays (e.g., iPhone Duo 59pt right corner)
-                if Double(safe.right) >= 40 && rightClear < 22 {
-                    rightClear = 22
-                }
-
-                let cy = (topOccMaxY > 0)
-                    ? min(topBarH - 20.0, max(topPad + 18.0, topBarH * 0.5))
-                    : (topPad + rowH * 0.5)
-                brandBadge.frame = CGRect(x: leftClear, y: cy - 11, width: 48, height: 22)
-                powerLed.frame = CGRect(x: Double(brandBadge.frame.maxX) + 7, y: cy - 3.5, width: 7, height: 7)
-                sysBtn.frame = CGRect(x: W - rightClear - 48, y: cy - 17, width: 48, height: 34)
-                quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 6 - 44, y: cy - 17, width: 44, height: 34)
-                let seedX = Double(powerLed.frame.maxX) + 6
-                seedLabel.frame = CGRect(x: seedX, y: cy - 11, width: max(36, Double(quickPauseBtn.frame.minX) - seedX - 6), height: 22)
-                seedLabel.textAlignment = .left
-            }
+            let cy = (cornerMaxY > topPad + rowH)
+                ? min(topBarH - 20.0, max(topPad + 18.0, topBarH * 0.5))
+                : (topPad + rowH * 0.5)
+            brandBadge.frame = CGRect(x: leftClear, y: cy - 11, width: 48, height: 22)
+            powerLed.frame = CGRect(x: Double(brandBadge.frame.maxX) + 7, y: cy - 3.5, width: 7, height: 7)
+            sysBtn.frame = CGRect(x: W - rightClear - 48, y: cy - 16, width: 48, height: 32)
+            quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 6 - 44, y: cy - 16, width: 44, height: 32)
+            let seedX = Double(powerLed.frame.maxX) + 6
+            seedLabel.frame = CGRect(x: seedX, y: cy - 11, width: max(36, Double(quickPauseBtn.frame.minX) - seedX - 6), height: 22)
+            seedLabel.textAlignment = .left
 
             // Full-Bleed Edge-to-Edge CRT + Seamless Full-Bleed Touch Deck (0 dead black gaps!)
             let crtTopY = topBarH
@@ -754,22 +740,37 @@ public final class CabinetViewController: UIViewController {
             controlsBar.isHidden = true
         } else {
             // Wide / Tablet / iPhone Duo Inner Flat: Full-Bleed Edge-to-Edge Arcade Cabinet
-            let topPad = max(10, safeTop)
+            // Respect full-width top occlusions (e.g., iPadOS 26/27 Windowed Apps traffic-light bar (0,0,W,32))
+            // and corner occlusions (e.g., active inner camera) so controls never collide.
+            let tabletTopOccs = regions.occlusions.filter { Double($0.minY) < 84 && Double($0.maxY) > 2 }
+            var fullWidthTopMaxY = 0.0
+            var leftPad = 14.0
+            var rightPad = 14.0
+            for occ in tabletTopOccs {
+                if Double(occ.width) >= W * 0.60 {
+                    fullWidthTopMaxY = max(fullWidthTopMaxY, Double(occ.maxY))
+                } else if Double(occ.midX) < W * 0.5 {
+                    leftPad = max(leftPad, Double(occ.maxX) + 8)
+                } else {
+                    rightPad = max(rightPad, (W - Double(occ.minX)) + 8)
+                }
+            }
+            let topPad = max(10, max(safeTop, fullWidthTopMaxY))
             let topRowH = 38.0
             let topBarH = topPad + topRowH
             let botPad = max(10, safeBottom)
             let controlsBarH = 44.0
-            let sidePad = 14.0
 
             topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
             topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
 
             let cy = topPad + topRowH * 0.5
-            brandBadge.frame = CGRect(x: sidePad, y: cy - 11, width: 52, height: 22)
+            brandBadge.frame = CGRect(x: leftPad, y: cy - 11, width: 52, height: 22)
             brandTitle.frame = CGRect(x: Double(brandBadge.frame.maxX) + 10, y: topPad, width: 190, height: topRowH)
             quickPauseBtn.isHidden = true
             sysBtn.isHidden = false
-            sysBtn.frame = CGRect(x: W - sidePad - 54, y: cy - 16, width: 54, height: 32)
+            sysBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -10, right: -10)
+            sysBtn.frame = CGRect(x: W - rightPad - 54, y: cy - 16, width: 54, height: 32)
             powerLed.frame = CGRect(x: Double(sysBtn.frame.minX) - 16, y: cy - 3.5, width: 7, height: 7)
             let seedLeft = Double(brandTitle.frame.maxX) + 8
             seedLabel.frame = CGRect(x: seedLeft, y: topPad, width: max(80, Double(powerLed.frame.minX) - seedLeft - 8), height: topRowH)
@@ -817,7 +818,7 @@ public final class CabinetViewController: UIViewController {
             }
 
             controlsBar.isHidden = false
-            let barW = min(W - sidePad * 2, max(cssW, 560))
+            let barW = min(W - max(leftPad, rightPad) * 2, max(cssW, 560))
             controlsBar.frame = CGRect(x: floor((W - barW) * 0.5), y: controlsY, width: barW, height: controlsBarH)
         }
 
@@ -841,18 +842,24 @@ public final class CabinetViewController: UIViewController {
         if isHorizontalFold {
             // Tabletop / Clamshell: Upper pane = pure unobstructed CRT, Lower pane = Touch Deck + Hardware Console
             let topPaneH = max(160, Double(division.minY))
-            let topPad = max(14, safeTop)
             let topRowH = 34.0
-            let topBandOccs = occlusions.filter { Double($0.minY) < topPad + topRowH + 8 }
-            let topOccMaxY = topBandOccs.map { Double($0.maxY) }.max() ?? 0.0
-            let topBarH = max(topPad + topRowH, topOccMaxY > 0 ? ceil(topOccMaxY) + 4.0 : 0.0)
-            // 24pt side inset clears iPhone Duo Inner's 59pt symmetric top corners
+            let topBandOccs = occlusions.filter { Double($0.minY) < max(14, safeTop) + topRowH + 8 }
+            var fullWidthTopMaxY = 0.0
+            // 24pt side inset clears iPhone Duo Inner's 55pt symmetric top corners
             var leftPad = 24.0
             var rightPad = 24.0
+            var cornerMaxY = 0.0
             for occ in topBandOccs {
-                if Double(occ.midX) < W * 0.5 { leftPad = max(leftPad, Double(occ.maxX) + 8) }
-                else { rightPad = max(rightPad, (W - Double(occ.minX)) + 8) }
+                if Double(occ.width) >= W * 0.60 {
+                    fullWidthTopMaxY = max(fullWidthTopMaxY, Double(occ.maxY))
+                } else {
+                    cornerMaxY = max(cornerMaxY, Double(occ.maxY))
+                    if Double(occ.midX) < W * 0.5 { leftPad = max(leftPad, Double(occ.maxX) + 8) }
+                    else { rightPad = max(rightPad, (W - Double(occ.minX)) + 8) }
+                }
             }
+            let topPad = max(14, max(safeTop, fullWidthTopMaxY))
+            let topBarH = max(topPad + topRowH, cornerMaxY > 0 ? ceil(cornerMaxY) + 4.0 : 0.0)
 
             topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
             topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
@@ -894,9 +901,9 @@ public final class CabinetViewController: UIViewController {
             finishMetalLayout(cssW: cssW, cssH: cssH, mode: .tablet, showDeck: true, modalHostRect: modalRect)
         } else {
             // Book Pose (Vertical Fold): Left pane = full CRT, Right pane = Touch Deck + Controls
-            let leftPaneW = max(180, Double(division.minX))
+            let leftPaneW = Double(division.minX)
             let rightPaneX = Double(division.maxX)
-            let rightPaneW = max(160, W - rightPaneX)
+            let rightPaneW = max(150, W - rightPaneX)
 
             let topPad = max(14, safeTop)
             let rowH = 38.0

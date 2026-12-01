@@ -405,7 +405,9 @@ function resizeCanvas() {
   const wellPadX = sumPadBorder(crtWell, 'x');
   const wellPadY = sumPadBorder(crtWell, 'y');
   const screenPadX = sumPadBorder(crtScreen, 'x');
-  const screenPadY = sumPadBorder(crtScreen, 'y');
+  // In portrait mode, .crt-screen's conditional bottom safe-area padding depends on .touch-deck.visible;
+  // exclude it from chromeY so landscape->portrait rotation and Duo Outer PWA never hit a feedback loop.
+  const screenPadY = layoutMode === 'portrait' ? 0 : sumPadBorder(crtScreen, 'y');
   const edgeSlack = (layoutMode === 'portrait' || layoutMode === 'landscape') ? 0 : 2;
 
   const chromeX = wrapPadX + housingPadX + wellPadX + screenPadX + edgeSlack;

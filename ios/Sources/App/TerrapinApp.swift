@@ -32,18 +32,24 @@ struct RootGameView: View {
 
     @ViewBuilder
     private func hostModal<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let rect = coordinator.chrome.modalHostRect
-        if rect.width > 120 && rect.height > 120 {
+        // Single stable view identity across fold/unfold (never branch with if/else around content(),
+        // which would reset @State drafts like InitialsModalView!). Only ignore .container safe areas
+        // so the software keyboard still lifts the initials prompt cleanly in Tabletop/Book poses.
+        let modalContent = content()
+        GeometryReader { geo in
+            let rect = coordinator.chrome.modalHostRect
+            let isFolded = rect.width > 120 && rect.height > 120
+            let target = isFolded ? rect : CGRect(origin: .zero, size: geo.size)
             ZStack {
-                Color.black.opacity(0.45).ignoresSafeArea()
-                content()
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
+                Color.black.opacity(isFolded ? 0.45 : 0.0)
+                    .ignoresSafeArea(.container)
+                    .allowsHitTesting(isFolded)
+                modalContent
+                    .frame(width: target.width, height: target.height)
+                    .position(x: target.midX, y: target.midY)
             }
-            .ignoresSafeArea()
-        } else {
-            content()
         }
+        .ignoresSafeArea(.container)
     }
 
     var body: some View {

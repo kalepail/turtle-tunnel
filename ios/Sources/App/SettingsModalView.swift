@@ -30,7 +30,19 @@ struct SettingsModalView: View {
                 .ignoresSafeArea()
                 .onTapGesture { onClose() }
 
-            VStack(spacing: 10) {
+            ViewThatFits(in: .vertical) {
+                sheetCard
+                ScrollView(.vertical, showsIndicators: false) {
+                    sheetCard
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settingsOverlay")
+    }
+
+    private var sheetCard: some View {
+        VStack(spacing: 10) {
                 Text("+==============================+")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(accentColor.opacity(0.78))
@@ -89,9 +101,6 @@ struct SettingsModalView: View {
             .overlay(Rectangle().stroke(accentColor, lineWidth: 1))
             .shadow(color: accentColor.opacity(0.28), radius: 18)
             .padding(16)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("settingsOverlay")
     }
 
     @ViewBuilder

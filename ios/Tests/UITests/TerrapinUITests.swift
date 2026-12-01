@@ -55,7 +55,7 @@ final class TerrapinUITests: XCTestCase {
         // 2. Toggle SFX by tapping the pure-ASCII `[ ] SFX` / `[X] SFX` row directly on the CRT canvas
         let crt = app.otherElements["crtCanvas"]
         XCTAssertTrue(crt.waitForExistence(timeout: 2), "Expected crtCanvas to exist")
-        let asciiSfxCoord = crt.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 20.0 / 36.0))
+        let asciiSfxCoord = crt.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 20.5 / 38.0))
         asciiSfxCoord.tap()
         sleep(1)
         let afterAscii = probeText(app)
@@ -149,5 +149,21 @@ final class TerrapinUITests: XCTestCase {
 
         XCUIDevice.shared.orientation = .portrait
         sleep(1)
+
+        // Regression guard (Fable P1): after portrait -> landscape -> portrait on iOS 27.2+,
+        // full-width top occlusion bands must NEVER push SYS or quick-pause off-screen!
+        let appFrame = app.frame
+        let sysBtn = app.buttons["btnSettings"]
+        XCTAssertTrue(sysBtn.waitForExistence(timeout: 3), "SYS button must exist after rotate-and-back")
+        XCTAssertGreaterThanOrEqual(sysBtn.frame.minX, 0, "SYS button must stay on-screen after rotate-and-back, got \(sysBtn.frame)")
+        XCTAssertLessThanOrEqual(sysBtn.frame.maxX, appFrame.maxX, "SYS button must stay within screen width, got \(sysBtn.frame)")
+        XCTAssertTrue(sysBtn.isHittable, "SYS button must remain hittable after rotate-and-back")
+
+        let quickPause = app.buttons["btnQuickPause"]
+        if quickPause.exists {
+            XCTAssertGreaterThanOrEqual(quickPause.frame.minX, 0, "Pause button must stay on-screen after rotate-and-back, got \(quickPause.frame)")
+            XCTAssertLessThanOrEqual(quickPause.frame.maxX, appFrame.maxX, "Pause button must stay within screen width, got \(quickPause.frame)")
+            XCTAssertTrue(quickPause.isHittable, "Pause button must remain hittable after rotate-and-back")
+        }
     }
 }
