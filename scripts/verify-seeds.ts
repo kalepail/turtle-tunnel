@@ -112,8 +112,8 @@ function parseArgs(argv: string[]): CliOptions {
     else if (a === '--human-check') opts.humanCheck = true;
     else if (a === '--no-powerup-check') opts.powerupCheck = false;
     else if (a === '--powerup-check') opts.powerupCheck = true;
-    else if (a === '--pointer' || a === '--pointer-check') opts.pointerMode = 'all';
-    else if (a === '--no-pointer' || a === '--no-pointer-check') opts.pointerMode = 'off';
+    else if (a === '--pointer') opts.pointerMode = 'all';
+    else if (a === '--no-pointer') opts.pointerMode = 'off';
     else if (a === '--write-manifest') opts.writeManifest = true;
   }
   return opts;

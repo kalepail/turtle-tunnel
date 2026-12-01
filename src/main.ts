@@ -202,11 +202,6 @@ declare global {
     __TERRAPIN__?: {
       variant: 'v3';
       getState: () => Record<string, unknown>;
-      setSeed: (s: string) => void;
-      setTouchMode: (m: string) => void;
-      setTouchSens: (val: number | string) => void;
-      setAutoPlay: (on: boolean) => void;
-      jumpToSummit: (dist?: number) => void;
     };
   }
 }
@@ -602,7 +597,7 @@ let activeSeed = urlParams.get('seed')
   ? normalizeSeedLabel(urlParams.get('seed'))
   : verifiedSeeds[0];
 let autoPlayEnabled = urlParams.get('autoplay') === '1' || urlParams.get('autoplay') === 'true';
-let previewSummitMode = urlParams.get('preview') === 'summit' || urlParams.get('sky') === '1';
+let previewSummitMode = urlParams.get('preview') === 'summit';
 const startParamRaw = urlParams.get('start');
 const startDistanceParam = startParamRaw !== null && Number.isFinite(Number(startParamRaw))
   ? Math.max(0, Math.min(SUMMIT_ALTITUDE - 20, Number(startParamRaw)))
@@ -2640,49 +2635,6 @@ window.__TERRAPIN__ = {
     leaderboardGlobal,
     topScore: highScores[0] ? highScores[0].score : 0,
   }),
-  setSeed: (s: string) => resetGame(STATES.PLAYING, s),
-  setTouchMode: (m: string) => {
-    if (m === 'relative' || m === 'offset') {
-      touchMode = m;
-      try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
-      pendingReleaseFlush = false;
-      hasUnsteppedPointerMove = false;
-      offsetArmed = false;
-      updateTouchPrefsChrome();
-      if (pointerActive) reanchorActivePointerToTurtle();
-    }
-  },
-  setTouchSens: (val: number | string) => {
-    const idx = TOUCH_SENS_PRESETS.indexOf(Number(val));
-    if (idx >= 0) {
-      touchSensIdx = idx;
-      try { localStorage.setItem('terrapin_touch_sens_v3', String(touchSensIdx)); } catch (_) {}
-      pointerGain = getEffectivePointerGain(lastPointerType);
-      updateTouchPrefsChrome();
-    }
-  },
-  setAutoPlay: (on: boolean) => {
-    autoPlayEnabled = Boolean(on);
-    if (autoPlayEnabled) runUsedAutoPlay = true;
-    updateSeedChrome();
-    if (autoPlayEnabled) {
-      void ensureSolver()
-        .then((s) => s.reset())
-        .catch(() => {
-          autoPlayEnabled = false;
-          updateSeedChrome();
-        });
-    }
-    if (autoPlayEnabled && sim.state !== STATES.PLAYING && sim.state !== STATES.FREE_SKY) {
-      resetGame(STATES.PLAYING, activeSeed);
-    }
-  },
-  jumpToSummit: (dist?: number) => {
-    resetGame(STATES.PLAYING, activeSeed);
-    runUsedPreview = true;
-    sim.jumpNearSummit(dist);
-    syncRenderSnapshot();
-  },
 };
 
 chromeReady = true;
