@@ -2,35 +2,28 @@ export type MobileFullscreenMode = 'native-fs' | 'pwa-fullscreen' | 'pwa-standal
 
 export interface MobileFullscreenHooks {
   btnFullscreen: HTMLButtonElement;
-  btnMobFullscreen: HTMLButtonElement;
   btnMobInstall: HTMLButtonElement;
   a2hsTip: HTMLElement;
-  iosBarHint: HTMLElement;
-  iosBarDismiss: HTMLButtonElement;
-  iosBarSpacer: HTMLElement;
-  getLayoutMode: () => 'desktop' | 'tablet' | 'portrait' | 'landscape';
-  isGameIdle: () => boolean;
   onResizeNeeded: () => void;
 }
 
 export interface MobileFullscreenController {
-  readonly fullscreenSupported: boolean;
   readonly isIphone: boolean;
+  isFullscreenSupported(): boolean;
   isFullscreen(): boolean;
   isStandalone(): boolean;
   isPwaFullscreen(): boolean;
   getDisplayMode(): MobileFullscreenMode;
+  noteTouchInput(): void;
   toggleFullscreen(): Promise<void>;
   handleInstallAction(): Promise<void>;
   syncAfterResize(): void;
-  syncGameState(isIdle: boolean): void;
   scheduleOrientationSettle(): void;
   getTelemetry(): {
     displayMode: MobileFullscreenMode;
     fullscreenSupported: boolean;
     fullscreenActive: boolean;
     canInstallPrompt: boolean;
-    iosBarUnlocked: boolean;
   };
 }
 
@@ -44,6 +37,9 @@ type WebkitElement = HTMLElement & {
 };
 type MobileNavigator = Navigator & {
   standalone?: boolean;
+  userAgentData?: {
+    mobile?: boolean;
+  };
   keyboard?: {
     lock?: (keys: string[]) => Promise<void>;
     unlock?: () => void;
@@ -69,16 +65,34 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
   const webkitDoc = document as WebkitDocument;
   const webkitRoot = document.documentElement as WebkitElement;
   const mobileNavigator = navigator as MobileNavigator;
-  const isIphone = /iPhone|iPod/i.test(navigator.userAgent);
-  const fullscreenSupported = Boolean(document.fullscreenEnabled || webkitDoc.webkitFullscreenEnabled) && !isIphone;
+  const ua = navigator.userAgent || '';
+  const isIphone = /iPhone|iPod/i.test(ua);
+  const isIpad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  const isIos = isIphone || isIpad;
+  const isMobileOrTabletUa = /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle/i.test(ua);
+  const isUaMobile = Boolean(mobileNavigator.userAgentData?.mobile);
+  const coarsePointerQuery = window.matchMedia?.('(pointer: coarse), (any-pointer: coarse), (hover: none), (any-hover: none)') ?? null;
+  const browserFullscreenCapable = Boolean(document.fullscreenEnabled || webkitDoc.webkitFullscreenEnabled);
   const fullscreenDisplayMode = window.matchMedia('(display-mode: fullscreen)');
   const standaloneDisplayMode = window.matchMedia('(display-mode: standalone)');
   let lastWindowDisplayMode: Exclude<MobileFullscreenMode, 'native-fs'> = 'browser';
   let deferredInstallPrompt: InstallPromptEvent | null = null;
   let installPromptPending = false;
-  let iosBarDismissed = false;
-  let iosBarUnlocked = false;
+  let touchInputObserved = false;
   const orientationTimers: number[] = [];
+
+  // Disable browser Fullscreen API on any touch/mobile/tablet device (iPad, iPhone,
+  // Android, touch laptops/2-in-1s) where steering drags/swipes exit or disrupt fullscreen.
+  function hasTouchOrSwipeChrome(): boolean {
+    if (touchInputObserved || isIos || isMobileOrTabletUa || isUaMobile) return true;
+    if ((navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window) return true;
+    if (coarsePointerQuery?.matches) return true;
+    return false;
+  }
+
+  function isFullscreenSupported(): boolean {
+    return browserFullscreenCapable && !hasTouchOrSwipeChrome();
+  }
 
   function isFullscreen(): boolean {
     return Boolean(document.fullscreenElement || webkitDoc.webkitFullscreenElement);
@@ -106,11 +120,16 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
 
   function syncFullscreenControls(): void {
     const active = isFullscreen();
+    const supported = isFullscreenSupported();
     if (!active) lastWindowDisplayMode = getWindowDisplayMode();
     syncToggleButton(hooks.btnFullscreen, active ? 'EXIT FULL' : 'FULL', active);
-    syncToggleButton(hooks.btnMobFullscreen, active ? 'EXIT FULLSCREEN' : 'FULLSCREEN', active);
-    hooks.btnFullscreen.classList.toggle('hidden-cap', !fullscreenSupported);
-    hooks.btnMobFullscreen.classList.toggle('hidden-cap', !fullscreenSupported || isPwaFullscreen());
+    hooks.btnFullscreen.classList.toggle('hidden-cap', !active && !supported);
+  }
+
+  function noteTouchInput(): void {
+    if (touchInputObserved) return;
+    touchInputObserved = true;
+    syncFullscreenControls();
   }
 
   async function requestFullscreen(): Promise<void> {
@@ -130,8 +149,8 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
   }
 
   async function toggleFullscreen(): Promise<void> {
-    if (!fullscreenSupported) return;
     const exiting = isFullscreen();
+    if (!exiting && !isFullscreenSupported()) return;
     try {
       if (exiting) {
         const exit = document.fullscreenElement
@@ -154,11 +173,11 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
   function syncInstallControls(): void {
     const standalone = isStandalone();
     const showPrompt = !standalone && Boolean(deferredInstallPrompt);
-    const showTip = !standalone && !showPrompt && isIphone;
+    const showTip = !standalone && !showPrompt && isIos;
     if (!showTip) hooks.a2hsTip.classList.remove('active');
     hooks.btnMobInstall.classList.toggle('hidden-cap', !showPrompt && !showTip);
     if (showPrompt || showTip) {
-      setButtonLabel(hooks.btnMobInstall, showPrompt ? 'INSTALL APP' : 'FULLSCREEN (PWA)');
+      setButtonLabel(hooks.btnMobInstall, showPrompt ? 'INSTALL APP' : 'ADD TO HOME SCREEN');
       hooks.btnMobInstall.classList.toggle('off', showTip && !hooks.a2hsTip.classList.contains('active'));
     }
   }
@@ -177,41 +196,15 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
         if (deferredInstallPrompt === prompt) deferredInstallPrompt = null;
         syncInstallControls();
       }
-    } else if (isIphone) {
+    } else if (isIos) {
       hooks.a2hsTip.classList.toggle('active');
       syncInstallControls();
     }
   }
 
-  function setIosBarUnlocked(unlocked: boolean): void {
-    if (unlocked === iosBarUnlocked) return;
-    iosBarUnlocked = unlocked;
-    webkitRoot.classList.toggle('ios-bar-unlock', unlocked);
-    hooks.iosBarHint.classList.toggle('active', unlocked);
-    hooks.iosBarSpacer.classList.toggle('active', unlocked);
-    hooks.onResizeNeeded();
-  }
-
-  function syncIosBar(): void {
-    if (!isIphone || isStandalone() || hooks.getLayoutMode() !== 'landscape' || iosBarDismissed || !hooks.isGameIdle()) {
-      setIosBarUnlocked(false);
-      return;
-    }
-    const vv = window.visualViewport;
-    const screenShort = Math.min(window.screen.width || 0, window.screen.height || 0);
-    const barsExpanded = Boolean(vv && screenShort > 0 && (vv.height + vv.offsetTop) < (screenShort - 24));
-    setIosBarUnlocked(barsExpanded);
-  }
-
-  function syncGameState(isIdle: boolean): void {
-    if (isIdle) syncIosBar();
-    else setIosBarUnlocked(false);
-  }
-
   function syncAfterResize(): void {
     syncFullscreenControls();
     syncInstallControls();
-    syncIosBar();
   }
 
   function scheduleOrientationSettle(): void {
@@ -245,6 +238,7 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
 
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+  coarsePointerQuery?.addEventListener?.('change', syncFullscreenControls);
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     deferredInstallPrompt = event as InstallPromptEvent;
@@ -254,36 +248,26 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
     deferredInstallPrompt = null;
     syncAfterResize();
   });
-  if (isIphone && !isStandalone()) {
-    window.visualViewport?.addEventListener('resize', syncIosBar, { passive: true });
-    window.visualViewport?.addEventListener('scroll', syncIosBar, { passive: true });
-    window.addEventListener('scroll', syncIosBar, { passive: true });
-  }
-  hooks.iosBarDismiss.addEventListener('click', () => {
-    iosBarDismissed = true;
-    setIosBarUnlocked(false);
-  });
 
   syncAfterResize();
 
   return {
-    fullscreenSupported,
     isIphone,
+    isFullscreenSupported,
     isFullscreen,
     isStandalone,
     isPwaFullscreen,
     getDisplayMode,
+    noteTouchInput,
     toggleFullscreen,
     handleInstallAction,
     syncAfterResize,
-    syncGameState,
     scheduleOrientationSettle,
     getTelemetry: () => ({
       displayMode: getDisplayMode(),
-      fullscreenSupported,
+      fullscreenSupported: isFullscreenSupported(),
       fullscreenActive: isFullscreen(),
       canInstallPrompt: !isStandalone() && Boolean(deferredInstallPrompt),
-      iosBarUnlocked,
     }),
   };
 }

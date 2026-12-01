@@ -177,13 +177,9 @@ const btnMobSeed = byId<HTMLButtonElement>('btnMobSeed');
 const btnMobAuto = byId<HTMLButtonElement>('btnMobAuto');
 const btnMobPhosphor = byId<HTMLButtonElement>('btnMobPhosphor');
 const btnMobSfx = byId<HTMLButtonElement>('btnMobSfx');
-const btnMobFullscreen = byId<HTMLButtonElement>('btnMobFullscreen');
 const btnMobInstall = byId<HTMLButtonElement>('btnMobInstall');
 const a2hsTip = byId<HTMLDivElement>('a2hsTip');
 const btnMobClose = byId<HTMLButtonElement>('btnMobClose');
-const iosBarHint = byId<HTMLDivElement>('iosBarHint');
-const iosBarDismiss = byId<HTMLButtonElement>('iosBarDismiss');
-const iosBarSpacer = byId<HTMLDivElement>('iosBarSpacer');
 const initialsOverlay = byId<HTMLDivElement>('initialsOverlay');
 const initialsInput = byId<HTMLInputElement>('initialsInput');
 const initialsSave = byId<HTMLButtonElement>('initialsSave');
@@ -229,9 +225,6 @@ function markRenderDirty(): void {
 
 let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
 let mobileFullscreen: MobileFullscreenController | null = null;
-let iosBarTapPointerId: number | null = null;
-let iosBarTapStartX = 0;
-let iosBarTapStartY = 0;
 let pendingTouchLaunchPointerId: number | null = null;
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
@@ -505,21 +498,10 @@ function scheduleDebouncedResize() {
   }, RESIZE_DEBOUNCE_MS);
 }
 
-function isGameIdleForChrome(): boolean {
-  if (!chromeReady) return true;
-  return sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
-}
-
 mobileFullscreen = createMobileFullscreenController({
   btnFullscreen,
-  btnMobFullscreen,
   btnMobInstall,
   a2hsTip,
-  iosBarHint,
-  iosBarDismiss,
-  iosBarSpacer,
-  getLayoutMode: () => layoutMode,
-  isGameIdle: isGameIdleForChrome,
   onResizeNeeded: scheduleImmediateResize,
 });
 
@@ -798,7 +780,6 @@ function syncPauseChrome(): void {
   btnQuickPause.classList.toggle('active-state', paused);
   btnQuickPause.setAttribute('aria-pressed', String(paused));
   touchDeck.classList.toggle('flying', sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY);
-  mobileFullscreen?.syncGameState(isGameIdleForChrome());
   markRenderDirty();
 }
 
@@ -1963,7 +1944,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'b') toggleAutoPlay();
   else if (k === 'c') cyclePhosphor();
   else if (k === 'm') toggleSfx();
-  else if (k === 'f' && mobileFullscreen?.fullscreenSupported) toggleFullscreen();
+  else if (k === 'f' && (mobileFullscreen?.isFullscreenSupported() || mobileFullscreen?.isFullscreen())) toggleFullscreen();
 });
 
 window.addEventListener('keyup', (e) => {
@@ -1985,18 +1966,18 @@ document.addEventListener('gesturechange', (e) => { e.preventDefault(); }, { pas
 // Unified full-surface relative off-center touch / pointer steering with multi-touch relay
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target instanceof Element && target.closest(
-    'button, input, textarea, select, a, .settings-overlay, .initials-overlay, .ios-bar-hint'
+    'button, input, textarea, select, a, .settings-overlay, .initials-overlay'
   ));
 }
 
 // Prevent iOS Safari magnifying loupe (double-tap + hold), long-press callout, text selection,
 // and double-tap zoom on the playfield / touch deck. Pointer events still fire normally on iOS WebKit.
-// Skip preventDefault when iPhone landscape scroll-to-hide bar mode is active so Safari can scroll.
 cabinetWrap.addEventListener('touchstart', (e) => {
+  hasSeenTouch = true;
+  mobileFullscreen?.noteTouchInput();
   if (
     pendingHighScore ||
     settingsOpen ||
-    document.documentElement.classList.contains('ios-bar-unlock') ||
     isInteractiveTarget(e.target)
   ) return;
   if (e.cancelable) e.preventDefault();
@@ -2005,7 +1986,6 @@ cabinetWrap.addEventListener('touchmove', (e) => {
   if (
     pendingHighScore ||
     settingsOpen ||
-    document.documentElement.classList.contains('ios-bar-unlock') ||
     isInteractiveTarget(e.target)
   ) return;
   if (e.cancelable) e.preventDefault();
@@ -2023,17 +2003,11 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
-  if (e.pointerType === 'touch' && document.documentElement.classList.contains('ios-bar-unlock')) {
-    hasSeenTouch = true;
-    iosBarTapPointerId = e.pointerId;
-    iosBarTapStartX = e.clientX;
-    iosBarTapStartY = e.clientY;
-    return;
-  }
   e.preventDefault();
 
   if (e.pointerType === 'touch') {
     hasSeenTouch = true;
+    mobileFullscreen?.noteTouchInput();
     if (mouseGrabbed) releaseMouseGrab();
   }
 
@@ -2216,22 +2190,6 @@ const endPointer = (e: PointerEvent): void => {
     }
     return;
   }
-  if (iosBarTapPointerId !== null && e.pointerId === iosBarTapPointerId) {
-    iosBarTapPointerId = null;
-    const movedPx = Math.hypot(e.clientX - iosBarTapStartX, e.clientY - iosBarTapStartY);
-    if (
-      e.type === 'pointerup' &&
-      movedPx < 12 &&
-      !pendingHighScore &&
-      !settingsOpen &&
-      isGameIdleForChrome() &&
-      (sim.state !== STATES.GAMEOVER || performance.now() - gameOverEnteredAt >= 450)
-    ) {
-      AudioEngine.init();
-      startOrRestart();
-    }
-    return;
-  }
   if (e.pointerType === 'mouse') {
     if (e.type === 'pointercancel') {
       releaseMouseGrab();
@@ -2393,7 +2351,6 @@ btnMobSeed.addEventListener('click', () => { cycleSeed(); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
-btnMobFullscreen.addEventListener('click', () => { toggleFullscreen(); });
 btnMobInstall.addEventListener('click', () => { void mobileFullscreen?.handleInstallAction(); });
 btnMobClose.addEventListener('click', () => { closeSettings(); });
 
