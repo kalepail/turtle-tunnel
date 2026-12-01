@@ -910,8 +910,8 @@ export class SkilledSolver implements BotController {
   constructor(options: SkilledSolverOptions = {}) {
     this.decisionStride = options.decisionStride ?? 2; // 30 Hz decisions by default
     this.safetyPad = options.safetyPad ?? 0.22;        // subtle margin beyond raw hitbox
-    this.beamWidth = options.beamWidth ?? 11;
-    this.stages = options.stages ?? [6, 10, 14, 18, 22]; // 70 ticks = 1.17s nimble lookahead
+    this.beamWidth = options.beamWidth ?? 16;
+    this.stages = options.stages ?? [4, 8, 14, 18, 24]; // 68 ticks = 1.13s nimble lookahead
     this.preferredY = options.preferredY ?? 20.5;      // centered inside laser reachable band [16, 27.5]
     this.cachedInput = ACTIONS[0].input;
     this.lastAction = ACTIONS[0];

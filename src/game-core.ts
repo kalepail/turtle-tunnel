@@ -147,19 +147,21 @@ export function segmentEllipseDistSq(
   bx: number, by: number,
   rx: number, ry: number,
 ): number {
-  const dx = bx - ax;
-  const dy = by - ay;
+  // Project in normalized ellipse coordinates so closest-point minimizes exact
+  // ellipse distance without ~2% angled-beam forgiveness.
+  const pax = (px - ax) / rx;
+  const pay = (py - ay) / ry;
+  const dx = (bx - ax) / rx;
+  const dy = (by - ay) / ry;
   const lenSq = dx * dx + dy * dy;
   let u = 0;
   if (lenSq > 1e-6) {
-    u = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    u = (pax * dx + pay * dy) / lenSq;
     if (u < 0) u = 0;
     else if (u > 1) u = 1;
   }
-  const cx = ax + dx * u;
-  const cy = ay + dy * u;
-  const ex = (px - cx) / rx;
-  const ey = (py - cy) / ry;
+  const ex = pax - dx * u;
+  const ey = pay - dy * u;
   return ex * ex + ey * ey;
 }
 
@@ -281,7 +283,14 @@ export class TerrapinSim {
   combo!: number;
   comboTimer!: number;
   maxCombo!: number;
-  gemsCollected!: number;
+  gemsCollected!: number;        // Total treasure pickups (STAR + GEM + RELIC) for HUD/Game Over compat
+  starsCollected!: number;
+  crystalsCollected!: number;    // Real GEM pickups (distinct from aggregate gemsCollected)
+  relicsCollected!: number;
+  zone1Ticks!: number;
+  zone1BackTicks!: number;
+  zone1StarsSpawned!: number;
+  zone1StarsCollected!: number;
   nearMissCount!: number;
   missilesBaited!: number;
   missileKills!: number;
@@ -358,6 +367,13 @@ export class TerrapinSim {
     this.comboTimer = 0;
     this.maxCombo = 0;
     this.gemsCollected = 0;
+    this.starsCollected = 0;
+    this.crystalsCollected = 0;
+    this.relicsCollected = 0;
+    this.zone1Ticks = 0;
+    this.zone1BackTicks = 0;
+    this.zone1StarsSpawned = 0;
+    this.zone1StarsCollected = 0;
     this.nearMissCount = 0;
     this.missilesBaited = 0;
     this.missileKills = 0;
@@ -811,13 +827,17 @@ export class TerrapinSim {
       this.gemLineCol = Math.max(span.a + 1, Math.min(span.b - 1, this.gemLineCol));
       const nearObs = this.obstacles.some(ob => ob.y < 1.5 && Math.abs(ob.x - this.gemLineCol) < ob.w * 0.65 + 2.2);
       if (!nearObs) {
+        const itemType: CollectibleType = (this.gemLineRemaining === 1 && rng() < 0.45) ? 'GEM' : 'STAR';
         this.collectibles.push({
-          type: (this.gemLineRemaining === 1 && rng() < 0.45) ? 'GEM' : 'STAR',
+          type: itemType,
           x: this.gemLineCol,
           y: -1.5,
           vx: 0,
           pulse: rng() * 6,
         });
+        if (this.state === STATES.PLAYING && itemType === 'STAR' && loop === 1 && row.zone === 0) {
+          this.zone1StarsSpawned++;
+        }
       }
       this.gemLineRemaining--;
     } else if (rng() < 0.14) {
@@ -1107,9 +1127,13 @@ export class TerrapinSim {
           this.obstacles.push(spawned);
           this.rowsSinceObstacle = 0;
           if (spawned.type !== 'LASER' && spawned.type !== 'SWEEP_LASER') {
-            this.collectibles = this.collectibles.filter(c =>
-              !(c.y < 1.5 && Math.abs(c.x - spawned.x) < spawned.w * 0.65 + 2.2)
-            );
+            this.collectibles = this.collectibles.filter((c) => {
+              const overlap = c.y < 1.5 && Math.abs(c.x - spawned.x) < spawned.w * 0.65 + 2.2;
+              if (overlap && this.state === STATES.PLAYING && c.type === 'STAR' && loop === 1 && row.zone === 0) {
+                this.zone1StarsSpawned = Math.max(0, this.zone1StarsSpawned - 1);
+              }
+              return !overlap;
+            });
           }
         } else {
           // Wait 2 rows before trying again so density stays lively
@@ -1138,12 +1162,18 @@ export class TerrapinSim {
       this.gemsCollected++;
 
       if (item.type === 'STAR') {
+        this.starsCollected++;
+        if (this.loopCount === 1 && this.zoneIdx === 0) {
+          this.zone1StarsCollected++;
+        }
         const gained = this.awardPoints(25, item.x, item.y, 'star');
         this.emit({ type: 'STAR', x: item.x, y: item.y, gained, combo: this.combo });
       } else if (item.type === 'GEM') {
+        this.crystalsCollected++;
         const gained = this.awardPoints(100, item.x, item.y, 'gem');
         this.emit({ type: 'GEM', x: item.x, y: item.y, gained, combo: this.combo });
       } else {
+        this.relicsCollected++;
         const gained = this.awardPoints(300, item.x, item.y, 'relic', 'RELIC +');
         this.emit({ type: 'RELIC', x: item.x, y: item.y, gained, combo: this.combo });
       }
@@ -1535,11 +1565,29 @@ export class TerrapinSim {
       } else {
         t.bank = targetBank;
       }
+
+      if (this.loopCount === 1 && this.zoneIdx === 0) {
+        this.zone1Ticks++;
+        if (t.y - t._sweepPrevY > 0.01 && t.vy > 0.25) {
+          this.zone1BackTicks++;
+        }
+      }
     }
+
+    const timeScale = t.chronoTimer > 0 ? 0.56 : 1.0;
+    const swDx = t.pointerDriven ? (t.x - t._sweepPrevX) : 0;
+    const swDy = t.pointerDriven ? (t.y - t._sweepPrevY) : 0;
+    // Dynamic substep count for fast sweeps: guarantees <= 0.50 col X / <= 0.40 row Y
+    // sample spacing even at 320 cols/s, eliminating tunneling through collectibles, walls, lasers, or bolts.
+    const pointerSweepSteps = (Math.abs(swDx) > 0.50 || Math.abs(swDy) > 0.40)
+      ? Math.min(12, Math.ceil(Math.max(Math.abs(swDx) / 0.50, Math.abs(swDy) / 0.40)))
+      : 1;
 
     // Update & check collectibles
     for (let i = this.collectibles.length - 1; i >= 0; i--) {
       const c = this.collectibles[i];
+      const prevCx = c.x;
+      const prevCy = c.y;
       c.y += deltaRows;
       c.pulse += dt * 7;
 
@@ -1555,7 +1603,23 @@ export class TerrapinSim {
       }
 
       if (!isAttract) {
-        if (Math.abs(c.x - t.x) < 2.6 && Math.abs(c.y - t.y) < 1.85) {
+        let collected = false;
+        if (pointerSweepSteps === 1) {
+          collected = Math.abs(c.x - t.x) < 2.6 && Math.abs(c.y - t.y) < 1.85;
+        } else {
+          for (let si = 1; si <= pointerSweepSteps; si++) {
+            const frac = si / pointerSweepSteps;
+            const sx = t._sweepPrevX + swDx * frac;
+            const sy = t._sweepPrevY + swDy * frac;
+            const cx = prevCx + (c.x - prevCx) * frac;
+            const cy = prevCy + (c.y - prevCy) * frac;
+            if (Math.abs(cx - sx) < 2.6 && Math.abs(cy - sy) < 1.85) {
+              collected = true;
+              break;
+            }
+          }
+        }
+        if (collected) {
           this.collectItem(c);
           this.collectibles.splice(i, 1);
           continue;
@@ -1566,15 +1630,6 @@ export class TerrapinSim {
         this.collectibles.splice(i, 1);
       }
     }
-
-    const timeScale = t.chronoTimer > 0 ? 0.56 : 1.0;
-    const swDx = t.pointerDriven ? (t.x - t._sweepPrevX) : 0;
-    const swDy = t.pointerDriven ? (t.y - t._sweepPrevY) : 0;
-    // Dynamic substep count for fast sweeps: guarantees <= 0.50 col X / <= 0.40 row Y
-    // sample spacing even at 320 cols/s, eliminating tunneling through walls, lasers, or bolts.
-    const pointerSweepSteps = (Math.abs(swDx) > 0.50 || Math.abs(swDy) > 0.40)
-      ? Math.min(12, Math.ceil(Math.max(Math.abs(swDx) / 0.50, Math.abs(swDy) / 0.40)))
-      : 1;
 
     // Update & check obstacles
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
@@ -1702,7 +1757,7 @@ export class TerrapinSim {
 
             if (ob.type === 'LASER') {
               const sPhase = prevObPhase + (ob.phase - prevObPhase) * frac;
-              if (isLaserActive({ phase: sPhase }) && Math.abs(sy - obY) < 0.95 && sx > ob.left && sx < ob.right) {
+              if (isLaserActiveAt(sPhase, ob.period) && Math.abs(sy - obY) < 0.95 && sx > ob.left && sx < ob.right) {
                 hit = true;
                 break;
               }

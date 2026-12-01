@@ -12,6 +12,9 @@ interface ScoreEntry {
 
 const KV_KEY = 'top_scores_v2';
 const MAX_ENTRIES = 10;
+const MAX_SCORE = 5000000;
+const MAX_DEPTH = 10500;
+const MAX_ZERO_DEPTH_SCORE = 25000;
 
 const DEFAULT_SCORES: ScoreEntry[] = [
   { name: 'TER', score: 4200, depth: 820, seed: 'TERRAPIN-01' },
@@ -45,20 +48,27 @@ function sanitizeList(raw: unknown): ScoreEntry[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return DEFAULT_SCORES.map((s) => ({ ...s }));
   }
-  return raw
+  const cleaned = raw
     .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && typeof (e as Record<string, unknown>).score === 'number' && Number.isFinite((e as Record<string, unknown>).score)))
-    .map((e) => ({
-      name: String(e.name || 'AAA')
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
-        .slice(0, 3)
-        .padEnd(3, 'A'),
-      score: Math.max(0, Math.min(9999999, Math.floor(Number(e.score)))),
-      depth: Math.max(0, Math.min(999999, Math.floor(Number(e.depth) || 0))),
-      seed: cleanSeed(e.seed),
-    }))
+    .map((e): ScoreEntry => {
+      const entry: ScoreEntry = {
+        name: String(e.name || 'AAA')
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')
+          .slice(0, 3)
+          .padEnd(3, 'A'),
+        score: Math.max(0, Math.min(MAX_SCORE, Math.floor(Number(e.score)))),
+        depth: Math.max(0, Math.min(MAX_DEPTH, Math.floor(Number(e.depth) || 0))),
+        seed: cleanSeed(e.seed),
+      };
+      if (typeof e.ts === 'number' && Number.isFinite(e.ts) && e.ts > 0) {
+        entry.ts = Math.floor(e.ts);
+      }
+      return entry;
+    })
     .sort((a, b) => b.score - a.score || b.depth - a.depth)
     .slice(0, MAX_ENTRIES);
+  return cleaned.length > 0 ? cleaned : DEFAULT_SCORES.map((s) => ({ ...s }));
 }
 
 export const onRequestOptions: PagesFunction<Env> = async () => {
@@ -91,15 +101,22 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
   const name = (rawName || 'AAA').slice(0, 3).padEnd(3, 'A');
-  const score = Math.floor(Number(body?.score));
-  const depth = Math.floor(Number(body?.depth) || 0);
+  const rawScore = Number(body?.score);
+  const rawDepth = body?.depth === undefined || body?.depth === null || body?.depth === ''
+    ? 0
+    : Number(body.depth);
+  const score = Math.floor(rawScore);
+  const depth = Math.floor(rawDepth);
   const seed = cleanSeed(body?.seed);
 
-  if (!Number.isFinite(score) || score < 1 || score > 9999999) {
+  if (!Number.isFinite(rawScore) || score < 1 || score > MAX_SCORE) {
     return json({ error: 'invalid_score' }, 400);
   }
-  if (!Number.isFinite(depth) || depth < 0 || depth > 999999) {
+  if (!Number.isFinite(rawDepth) || depth < 0 || depth > MAX_DEPTH) {
     return json({ error: 'invalid_depth' }, 400);
+  }
+  if (depth === 0 && score > MAX_ZERO_DEPTH_SCORE) {
+    return json({ error: 'implausible_score' }, 400);
   }
 
   try {
