@@ -197,6 +197,7 @@ public final class RenderFrameState {
     public var activeSeed: String = "TERRAPIN-01"
     public var autoPlayEnabled: Bool = false
     public var sfxEnabled: Bool = false
+    public var hoveredAttractSfx: Bool = false
     public var showVictoryPlaque: Bool = false
     public var hoveredVictoryBtn: VictoryAction? = nil
     public var pendingHighScore: Bool = false
@@ -220,6 +221,9 @@ public final class RenderFrameState {
     public var prevTurtleY: Double = 24
     public var prevTurtleBank: Double = 0
     public var prevScrollRowAccum: Double = 0
+    /// Optional monotonic total scroll (`Double(sim.generatedRows) + sim.scrollRowAccum`) from previous step.
+    /// When negative (default), SceneDraw falls back cleanly to `prevScrollRowAccum`.
+    public var prevTotalScroll: Double = -1.0
     public var entityPrev: [UInt64: EntityPrevPos] = [:]
 
     public var particles: [Particle] = []
@@ -235,9 +239,12 @@ public final class RenderFrameState {
     }
 }
 
-public protocol SceneDrawSink: AnyObject {
+public protocol TunnelRowGlyphTarget: AnyObject {
     func setAlpha(_ alpha: Float)
     func drawGlyphPx(ascii: UInt8, centerX: Float, centerY: Float, color: RgbaColor, glow: Float)
+}
+
+public protocol SceneDrawSink: TunnelRowGlyphTarget {
     func beginFrame(_ f: RenderFrameState, sx: Float, sy: Float)
     func beginPlayfieldClip(_ f: RenderFrameState, sx: Float, sy: Float)
     func endPlayfieldClip()
@@ -249,4 +256,78 @@ public protocol SceneDrawSink: AnyObject {
     func drawDashedLine(x0: Float, y0: Float, x1: Float, y1: Float, dashPx: Float, gapPx: Float, color: RgbaColor, alpha: Float, lineWidth: Float)
     func drawCircle(cx: Float, cy: Float, radius: Float, segments: Int, color: RgbaColor, alpha: Float, lineWidth: Float)
     func flushLines()
+}
+
+public struct SceneRenderResult: Equatable, Sendable {
+    public var interpA: Double
+    public var visualBankDir: Int
+
+    public init(interpA: Double = 1.0, visualBankDir: Int = 0) {
+        self.interpA = interpA
+        self.visualBankDir = visualBankDir
+    }
+}
+
+public struct RendererStats: Equatable, Sendable {
+    public var backend: String
+    public var maxInstancesUsed: Int
+    public var maxLineVertsUsed: Int
+    public var batchFlushes: Int
+    public var overflowFlushes: Int
+    public var lastFrameInstances: Int
+    public var lastFrameLineVerts: Int
+    public var lastFrameBatchFlushes: Int
+    public var instanceCapacity: Int
+    public var lineVertCapacity: Int
+
+    public init(
+        backend: String = "metal",
+        maxInstancesUsed: Int = 0,
+        maxLineVertsUsed: Int = 0,
+        batchFlushes: Int = 0,
+        overflowFlushes: Int = 0,
+        lastFrameInstances: Int = 0,
+        lastFrameLineVerts: Int = 0,
+        lastFrameBatchFlushes: Int = 0,
+        instanceCapacity: Int = 0,
+        lineVertCapacity: Int = 0
+    ) {
+        self.backend = backend
+        self.maxInstancesUsed = maxInstancesUsed
+        self.maxLineVertsUsed = maxLineVertsUsed
+        self.batchFlushes = batchFlushes
+        self.overflowFlushes = overflowFlushes
+        self.lastFrameInstances = lastFrameInstances
+        self.lastFrameLineVerts = lastFrameLineVerts
+        self.lastFrameBatchFlushes = lastFrameBatchFlushes
+        self.instanceCapacity = instanceCapacity
+        self.lineVertCapacity = lineVertCapacity
+    }
+}
+
+public protocol CrtRenderer: AnyObject {
+    func hitTestVictoryButton(
+        sim: TerrapinSim,
+        showVictoryPlaque: Bool,
+        hasSeenTouch: Bool,
+        localX: Double,
+        localY: Double,
+        canvasW: Double,
+        canvasH: Double
+    ) -> VictoryAction?
+
+    func hitTestAttractSfx(
+        sim: TerrapinSim,
+        hasSeenTouch: Bool,
+        layoutMode: LayoutMode,
+        localX: Double,
+        localY: Double,
+        canvasW: Double,
+        canvasH: Double
+    ) -> Bool
+
+    func resetVisualState()
+    func getVisualBankDir() -> Int
+    func getStats() -> RendererStats
+    func destroy()
 }
