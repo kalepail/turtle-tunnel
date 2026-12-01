@@ -134,7 +134,7 @@ try {
     }
 
     const summary = st
-      ? `backend=${st.renderer} state=${st.state} dist=${st.distance}m frameDt.p95=${st.frameDtMs?.p95}ms slow20=${st.frameDtMs?.slow20} render.p95=${st.renderMs?.p95}ms instMax=${st.rendererStats?.maxInstancesUsed ?? '-'} flushes=${st.rendererStats?.batchFlushes ?? '-'} watchdog=${st.perfWatchdogStage}`
+      ? `backend=${st.renderer} state=${st.state} dist=${st.distance}m frameDt.p95=${st.frameDtMs?.p95}ms slow20=${st.frameDtMs?.slow20} render.p95=${st.renderMs?.p95}ms instMax=${st.rendererStats?.maxInstancesUsed ?? '-'} flushes=${st.rendererStats?.batchFlushes ?? '-'}`
       : 'no state';
 
     if (issues.length > 0) {

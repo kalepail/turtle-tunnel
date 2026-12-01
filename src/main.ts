@@ -145,8 +145,8 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
     });
     canvas.addEventListener('webglcontextrestored', () => {
       glContextLost = false;
-      accumulator = 0;
-      lastTs = performance.now();
+      accumulator = FIXED_DT;
+      lastTs = 0;
       renderer.destroy?.();
       const rebuilt = createWebGLRenderer(canvas, activeGl);
       if (rebuilt) {
@@ -221,10 +221,6 @@ let touchDeckVisible = false;
 let canvasRect: DOMRect | null = null;
 let touchDeckRect: DOMRect | null = null;
 let rectsDirty = false;
-let perfWatchdogStage: 0 | 1 = 0;
-let perfWatchdogTripped = false;
-let watchdogDprStepped = false;
-let watchdogDprCap = Infinity;
 
 const IDLE_RENDER_INTERVAL_MS = 1000 / 15; // ~15 Hz render throttle while PAUSED / GAMEOVER
 let renderDirty = true;
@@ -454,15 +450,13 @@ function resizeCanvas() {
   // Smart DPR cap: extra sharp on small phones (<= 2.5x), balanced on 4K (<= 1.5x) for locked 60fps
   const rawDpr = window.devicePixelRatio || 1;
   lastRawDpr = rawDpr;
-  let nextDpr: number;
   if (cssW <= 480) {
-    nextDpr = Math.min(rawDpr, 2.5);
+    dpr = Math.min(rawDpr, 2.5);
   } else if (cssW * cssH > 1_800_000) {
-    nextDpr = Math.min(rawDpr, 1.5);
+    dpr = Math.min(rawDpr, 1.5);
   } else {
-    nextDpr = Math.min(rawDpr, 2);
+    dpr = Math.min(rawDpr, 2);
   }
-  dpr = Math.min(nextDpr, watchdogDprCap);
 
   const targetBufW = Math.max(1, Math.round(cssW * dpr));
   const targetBufH = Math.max(1, Math.round(cssH * dpr));
@@ -692,56 +686,20 @@ async function loadVerifiedSeeds() {
 
 let highScores: HighScoreEntry[] = loadLocalHighScores();
 let leaderboardGlobal = false;
-const sessionSubmissions: HighScoreEntry[] = [];
 let leaderboardSeq = 0;
-let leaderboardInFlight = false;
 let lastLeaderboardFetchAt = 0;
-let lastSavedScoresJson = '';
-const LEADERBOARD_FETCH_COOLDOWN_MS = 30_000;
-
-function mergeHighScores(incoming: HighScoreEntry[], extras: HighScoreEntry[]): HighScoreEntry[] {
-  const seen = new Set<string>();
-  const combined: HighScoreEntry[] = [];
-  const add = (entry: HighScoreEntry) => {
-    const key = `${entry.name}|${entry.score}|${entry.depth}|${entry.seed}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    combined.push(entry);
-  };
-  for (const e of incoming) add(e);
-  for (const e of extras) add(e);
-  combined.sort((a, b) => b.score - a.score);
-  return combined.slice(0, 5);
-}
-
-function persistScoresIfChanged(list: HighScoreEntry[]): void {
-  const json = JSON.stringify(list);
-  if (json === lastSavedScoresJson) return;
-  lastSavedScoresJson = json;
-  saveLocalHighScores(list);
-}
 
 async function fetchGlobalScores(force = false): Promise<void> {
   const now = performance.now();
-  if (leaderboardInFlight) return;
-  if (!force && lastLeaderboardFetchAt > 0 && (now - lastLeaderboardFetchAt) < LEADERBOARD_FETCH_COOLDOWN_MS) {
-    return;
-  }
-  leaderboardInFlight = true;
+  if (!force && lastLeaderboardFetchAt > 0 && (now - lastLeaderboardFetchAt) < 30_000) return;
   const reqSeq = ++leaderboardSeq;
-  try {
-    const result = await fetchGlobalScoresApi();
-    if (!result || reqSeq !== leaderboardSeq) return;
-    lastLeaderboardFetchAt = performance.now();
-    // Never let a non-global fallback response wipe a player's local high scores
-    if (!result.global) return;
-    highScores = mergeHighScores(result.scores, sessionSubmissions);
-    leaderboardGlobal = true;
-    persistScoresIfChanged(highScores);
-    markRenderDirty();
-  } finally {
-    leaderboardInFlight = false;
-  }
+  const result = await fetchGlobalScoresApi();
+  if (!result || reqSeq !== leaderboardSeq || !result.global) return;
+  lastLeaderboardFetchAt = performance.now();
+  highScores = result.scores;
+  leaderboardGlobal = true;
+  saveLocalHighScores(highScores);
+  markRenderDirty();
 }
 
 async function postGlobalScore(entry: HighScoreEntry): Promise<void> {
@@ -749,9 +707,9 @@ async function postGlobalScore(entry: HighScoreEntry): Promise<void> {
   const result = await postGlobalScoreApi(entry);
   if (!result || reqSeq !== leaderboardSeq || !result.global) return;
   lastLeaderboardFetchAt = performance.now();
-  highScores = mergeHighScores(result.scores, sessionSubmissions);
+  highScores = result.scores;
   leaderboardGlobal = true;
-  persistScoresIfChanged(highScores);
+  saveLocalHighScores(highScores);
   markRenderDirty();
 }
 
@@ -1035,6 +993,7 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   pointerTargetY = sim.turtle.y;
   renderer.resetVisualState();
   syncRenderSnapshot();
+  accumulator = FIXED_DT;
   shakeTimer = 0;
   shakeAmp = 0;
   flashTimer = 0;
@@ -1931,10 +1890,9 @@ function submitInitials() {
     seed: sim.seedLabel,
   };
 
-  sessionSubmissions.push(entry);
   leaderboardSeq++;
-  highScores = mergeHighScores(highScores, [entry]);
-  persistScoresIfChanged(highScores);
+  highScores = [...highScores, entry].sort((a, b) => b.score - a.score).slice(0, 5);
+  saveLocalHighScores(highScores);
 
   closeInitialsModal();
 
@@ -2032,7 +1990,6 @@ function resumePausedFlight(): void {
   if (glContextLost || sim.state !== STATES.PAUSED) return;
   const isFreshStart = sim.tick === 0;
   sim.state = STATES.PLAYING;
-  resetWatchdogWindow();
   syncPauseChrome();
   syncWakeLock(true);
   if (isFreshStart) {
@@ -2612,7 +2569,6 @@ document.addEventListener('visibilitychange', () => {
       syncPauseChrome();
     }
   } else {
-    resetWatchdogWindow();
     markRenderDirty();
     if (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY) {
       syncWakeLock(true);
@@ -2701,8 +2657,8 @@ btnMobClose.addEventListener('click', () => { closeSettings(); });
 // =========================================================================
 // FIXED-TIMESTEP MAIN LOOP (1/60s ACCUMULATOR + DT-SNAPPING + INTERPOLATION)
 // =========================================================================
-let lastTs = performance.now();
-let accumulator = 0;
+let lastTs = 0;
+let accumulator = FIXED_DT;
 
 // Snap only 60 Hz (16/17ms) and 120 Hz (8/9ms) — exact divisors of FIXED_DT whose 1ms Safari
 // quantization straddles the true period symmetrically with 0.00% clock drift. All other refresh
@@ -2743,70 +2699,6 @@ function getFrameDtStats(): { avg: number; p95: number; max: number; slow20: num
   };
 }
 
-// Runtime frame-pacing watchdog (monitors active PLAYING frames only; ignores > 100ms pauses)
-const WATCHDOG_WARMUP = 90;
-const WATCHDOG_WINDOW = 120;
-const WATCHDOG_SLOW_MS = 24;
-const WATCHDOG_SLOW_RATIO = 0.45;
-const WATCHDOG_MAX_SAMPLE_MS = 100;
-
-const watchdogRing = new Float64Array(WATCHDOG_WINDOW);
-let watchdogRingIdx = 0;
-let watchdogRingCount = 0;
-let watchdogPlayingFrames = 0;
-let watchdogValidating = false;
-
-function resetWatchdogWindow(): void {
-  watchdogRingIdx = 0;
-  watchdogRingCount = 0;
-}
-
-function recordPerfWatchdogSample(realDtMs: number, now: number): void {
-  if (realDtMs <= 0 || realDtMs > WATCHDOG_MAX_SAMPLE_MS) return;
-
-  watchdogRing[watchdogRingIdx] = realDtMs;
-  watchdogRingIdx = (watchdogRingIdx + 1) % WATCHDOG_WINDOW;
-  if (watchdogRingCount < WATCHDOG_WINDOW) watchdogRingCount++;
-  watchdogPlayingFrames++;
-
-  // Validate a previous DPR step-down over one full window: if frame times stayed > 24ms at DPR 1.0
-  // (e.g. iOS Low Power Mode / 30 Hz OS cap), DPR was not the bottleneck — restore sharp Retina DPR
-  // and keep watchdogDprStepped latched so it never re-trips.
-  if (watchdogValidating && watchdogRingCount >= WATCHDOG_WINDOW) {
-    watchdogValidating = false;
-    let slow24 = 0;
-    for (let i = 0; i < WATCHDOG_WINDOW; i++) {
-      if (watchdogRing[i] > WATCHDOG_SLOW_MS) slow24++;
-    }
-    if ((slow24 / WATCHDOG_WINDOW) > WATCHDOG_SLOW_RATIO) {
-      watchdogDprCap = Infinity;
-      perfWatchdogTripped = false;
-      perfWatchdogStage = 0;
-      resizeCanvas();
-      updatePerfHud(now, true);
-    }
-    return;
-  }
-
-  // Step DPR cap to 1.0 once if > 45% of last 120 active frames exceed 24ms with DPR > 1.25
-  if (!watchdogDprStepped && watchdogPlayingFrames > WATCHDOG_WARMUP && watchdogRingCount >= WATCHDOG_WINDOW && dpr > 1.25) {
-    let slow24 = 0;
-    for (let i = 0; i < WATCHDOG_WINDOW; i++) {
-      if (watchdogRing[i] > WATCHDOG_SLOW_MS) slow24++;
-    }
-    if ((slow24 / WATCHDOG_WINDOW) > WATCHDOG_SLOW_RATIO) {
-      watchdogDprStepped = true;
-      watchdogValidating = true;
-      resetWatchdogWindow();
-      watchdogDprCap = 1.0;
-      perfWatchdogTripped = true;
-      perfWatchdogStage = 1;
-      resizeCanvas();
-      updatePerfHud(now, true);
-    }
-  }
-}
-
 function updatePerfHud(now: number, force = false): void {
   if (!perfHudEl) return;
   if (!force && (now - perfHudLastUpdateTs) < PERF_HUD_INTERVAL_MS) return;
@@ -2814,11 +2706,10 @@ function updatePerfHud(now: number, force = false): void {
   const dt = getFrameDtStats();
   const ren = getRenderMsStats();
   const fps = dt.avg > 0 ? 1000 / dt.avg : 0;
-  const wdText = perfWatchdogTripped ? ` [WD${perfWatchdogStage}]` : '';
   const nextText =
     `${renderBackend} | ${fps.toFixed(1)} FPS | DPR ${dpr.toFixed(2)}\n` +
     `dt p95 ${dt.p95.toFixed(1)}ms s20:${dt.slow20} | ren p95 ${ren.p95.toFixed(2)}ms\n` +
-    `particles:${particles.length}${wdText}`;
+    `particles:${particles.length}`;
   if (nextText !== perfHudLastText) {
     perfHudEl.textContent = nextText;
     perfHudLastText = nextText;
@@ -2833,31 +2724,23 @@ function frame(ts: number): void {
       resizeCanvas();
     }
 
-    const realDtMs = Math.max(0, ts - lastTs);
+    const realDtMs = lastTs > 0 ? Math.max(0, ts - lastTs) : 0;
     if (realDtMs > 0 && realDtMs < 250) {
       FRAME_DT_RING[frameDtRingIdx] = realDtMs;
       frameDtRingIdx = (frameDtRingIdx + 1) % FRAME_DT_RING.length;
       if (frameDtRingCount < FRAME_DT_RING.length) frameDtRingCount++;
     }
 
-    const dtSec = Math.min(0.1, realDtMs / 1000);
-    const rawDt = snapFrameDt(dtSec);
+    const rawDt = snapFrameDt(Math.min(0.1, realDtMs / 1000));
     lastTs = ts;
 
     if (glContextLost) {
-      accumulator = 0;
+      accumulator = FIXED_DT;
       updatePerfHud(ts);
       return;
     }
 
     accumulator += rawDt;
-    // Pin snapped 60/120 Hz frames onto the display lattice so 60 Hz stays at alpha=1.000
-    // (0ms world staleness, exact collision-visual phase) and 120 Hz alternates cleanly 0.5/1.0.
-    if (rawDt !== dtSec) {
-      accumulator = Math.round(accumulator / rawDt) * rawDt;
-    }
-
-    const wasPlaying = sim.state === STATES.PLAYING;
 
     // Cap catch-up substeps per frame so tab backgrounding never freezes
     let steps = 0;
@@ -2878,7 +2761,7 @@ function frame(ts: number): void {
       accumulator = Math.max(0, accumulator - FIXED_DT);
       steps++;
     }
-    if (steps >= 6) accumulator = 0;
+    if (steps >= 6) accumulator = FIXED_DT;
 
     const isIdleMode = sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
     const hasActiveTransientFx =
@@ -2897,9 +2780,6 @@ function frame(ts: number): void {
       const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
       render(renderAlpha);
       lastRenderTs = ts;
-      if (wasPlaying && sim.state === STATES.PLAYING && !document.hidden) {
-        recordPerfWatchdogSample(realDtMs, ts);
-      }
     }
 
     updatePerfHud(ts);
@@ -2971,8 +2851,6 @@ window.__TERRAPIN__ = {
     glyphFontSize: Number(glyphFontSize.toFixed(2)),
     dpr: Number(dpr.toFixed(3)),
     perfHudEnabled,
-    perfWatchdogStage,
-    perfWatchdogTripped,
     phosphor: pal().id,
     crtBootComplete,
     activeCurrentKind: sim.activeCurrentKind,
@@ -3084,7 +2962,8 @@ void waitForBootAssets().finally(() => {
   try {
     triggerCrtPowerOn();
   } finally {
-    lastTs = performance.now();
+    lastTs = 0;
+    accumulator = FIXED_DT;
     requestAnimationFrame(frame);
   }
 });
