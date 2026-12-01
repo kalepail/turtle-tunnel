@@ -27,7 +27,8 @@ export interface ThemeTrackSpec {
 
 export interface AudioTelemetry {
   enabled: boolean;
-  contextState: AudioContextState | 'uninitialized';
+  contextState: AudioContextState | 'interrupted' | 'uninitialized';
+  needsUnlock: boolean;
   musicMode: MusicMode;
   backgrounded: boolean;
   trackIndex: number;
@@ -44,6 +45,7 @@ export interface AudioTelemetry {
 
 export interface AudioEngineApi {
   init(): void;
+  needsUnlock(): boolean;
   isEnabled(): boolean;
   toggle(): boolean;
   setMusicMode(mode: MusicMode): void;
@@ -144,10 +146,13 @@ export function createAudioEngine(): AudioEngineApi {
   let trackIdx = 0;
   let nextTrackWarmed = false;
   let useProceduralFallback = false;
+  let lastPlayRejected = false;
+  let pendingStartJingleAt = 0;
   const failedTracks = new Set<number>();
 
   let pauseTimerId: number | null = null;
   let pauseTimerGen = 0;
+  let musicFadeTarget = 0.0001;
   let chronoFilterActive = false;
 
   let duckHoldUntil = 0;
@@ -181,8 +186,47 @@ export function createAudioEngine(): AudioEngineApi {
       });
   }
 
+  function ensureMusicElement(): HTMLAudioElement | null {
+    if (musicEl || useProceduralFallback) return musicEl;
+    if (typeof Audio === 'undefined') {
+      useProceduralFallback = true;
+      return null;
+    }
+    const el = new Audio();
+    el.crossOrigin = 'anonymous';
+    el.preload = 'auto';
+    el.loop = false;
+    el.src = THEME_TRACKS[trackIdx].url;
+    el.addEventListener('ended', handleTrackEnded);
+    el.addEventListener('error', handleTrackError);
+    el.addEventListener('playing', () => {
+      lastPlayRejected = false;
+      warmNextTrackCache();
+    });
+    musicEl = el;
+    return el;
+  }
+
+  function isContextRunning(): boolean {
+    return Boolean(actx && actx.state === 'running');
+  }
+
+  function needsContextResume(): boolean {
+    if (!actx) return false;
+    // Handle both standard 'suspended' and iOS Safari 'interrupted' states
+    const st = actx.state as string;
+    return st !== 'running' && st !== 'closed';
+  }
+
   function shouldPlayMusic(): boolean {
     return enabled && !backgrounded && musicMode === 'playing' && !useProceduralFallback;
+  }
+
+  function needsUnlock(): boolean {
+    if (!enabled || backgrounded) return false;
+    if (!isContextRunning()) return true;
+    if (shouldPlayMusic() && musicEl && (musicEl.paused || lastPlayRejected)) return true;
+    return false;
   }
 
   function setSmoothGain(node: GainNode | null, target: number, rampSec: number): void {
@@ -200,7 +244,7 @@ export function createAudioEngine(): AudioEngineApi {
   }
 
   function duckMusic(gainTarget: number, holdSec: number, releaseSec: number): void {
-    if (!actx || !musicDuckGain || !enabled || backgrounded) return;
+    if (!isContextRunning() || !actx || !musicDuckGain || !enabled || backgrounded) return;
     const now = actx.currentTime;
     // Never let a shallower duck cut short a deeper active duck
     if (now < duckHoldUntil && gainTarget > activeDuckGain) return;
@@ -215,6 +259,38 @@ export function createAudioEngine(): AudioEngineApi {
     musicDuckGain.gain.linearRampToValueAtTime(clamped, now + attackSec);
     musicDuckGain.gain.setValueAtTime(clamped, now + attackSec + holdSec);
     musicDuckGain.gain.exponentialRampToValueAtTime(1.0, now + attackSec + holdSec + releaseSec);
+  }
+
+  function playLaunchJingle(): void {
+    duckMusic(0.63, 0.24, 0.32);
+    // Tier 2: Crisp arcade launch jingle
+    tone(330, 0.08, 'square', 0.16, null, 0.00, true);
+    tone(440, 0.08, 'square', 0.16, null, 0.07, true);
+    tone(554, 0.08, 'square', 0.16, null, 0.14, true);
+    tone(659, 0.18, 'square', 0.18, null, 0.21, true);
+  }
+
+  function handleContextStateChange(): void {
+    if (!isContextRunning()) return;
+    setSmoothGain(masterSumGain, enabled && !backgrounded ? 1.0 : 0.0001, 0.02);
+
+    if (pendingStartJingleAt > 0) {
+      const ageMs = performance.now() - pendingStartJingleAt;
+      pendingStartJingleAt = 0;
+      if (enabled && !backgrounded && musicMode === 'playing' && ageMs <= 1200) {
+        playLaunchJingle();
+      }
+    }
+
+    if (shouldPlayMusic()) {
+      if (musicFadeGain && (musicFadeTarget < 0.99 || musicFadeGain.gain.value < 0.99)) {
+        musicFadeTarget = 1.0;
+        setSmoothGain(musicFadeGain, 1.0, 0.16);
+      }
+      if (musicEl && (musicEl.paused || lastPlayRejected)) {
+        startMediaElementPlayback(0.16);
+      }
+    }
   }
 
   function resetChronoFilter(immediate = false): void {
@@ -233,25 +309,40 @@ export function createAudioEngine(): AudioEngineApi {
   }
 
   function startMediaElementPlayback(fadeInSec: number): void {
-    if (!musicEl || !shouldPlayMusic()) return;
+    const el = ensureMusicElement();
+    if (!el || !shouldPlayMusic()) return;
+    if (!el.paused && !lastPlayRejected && pauseTimerId === null && musicFadeTarget >= 0.99) {
+      return;
+    }
     clearPendingPause();
+    musicFadeTarget = 1.0;
     setSmoothGain(musicFadeGain, 1.0, fadeInSec);
-    if (musicEl.paused) {
+    if (el.paused || lastPlayRejected) {
+      lastPlayRejected = false;
       try {
-        const playPromise = musicEl.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {
-            // Autoplay blocked until next user gesture; init() will retry cleanly
-          });
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              lastPlayRejected = false;
+            })
+            .catch((err: unknown) => {
+              const name = err instanceof Error ? err.name : '';
+              if (name !== 'AbortError') {
+                // Autoplay blocked until next valid activation event (e.g., touchend/pointerup)
+                lastPlayRejected = true;
+              }
+            });
         }
       } catch {
-        // Ignore synchronous play rejection
+        lastPlayRejected = true;
       }
     }
   }
 
   function fadeOutAndPauseMedia(fadeSec: number): void {
     clearPendingPause();
+    musicFadeTarget = 0.0001;
     setSmoothGain(musicFadeGain, 0.0001, fadeSec);
     if (!musicEl || musicEl.paused) return;
     const gen = ++pauseTimerGen;
@@ -267,10 +358,15 @@ export function createAudioEngine(): AudioEngineApi {
 
   function loadTrack(index: number, autoPlay: boolean): void {
     trackIdx = ((index % THEME_TRACKS.length) + THEME_TRACKS.length) % THEME_TRACKS.length;
-    if (!musicEl) return;
+    const el = ensureMusicElement();
+    if (!el) return;
     const spec = THEME_TRACKS[trackIdx];
-    musicEl.src = spec.url;
-    musicEl.currentTime = 0;
+    el.src = spec.url;
+    try {
+      el.currentTime = 0;
+    } catch {
+      // Ignore InvalidStateError while readyState === HAVE_NOTHING
+    }
     if (autoPlay && shouldPlayMusic()) {
       startMediaElementPlayback(0.08);
     }
@@ -359,29 +455,33 @@ export function createAudioEngine(): AudioEngineApi {
     musicFadeGain.connect(musicBusGain);
     musicBusGain.connect(masterSumGain);
 
-    if (typeof Audio !== 'undefined') {
-      const el = new Audio();
-      el.crossOrigin = 'anonymous';
-      el.preload = 'auto';
-      el.loop = false;
-      el.src = THEME_TRACKS[trackIdx].url;
-      el.addEventListener('ended', handleTrackEnded);
-      el.addEventListener('error', handleTrackError);
-      el.addEventListener('playing', warmNextTrackCache, { once: true });
-      musicEl = el;
-      try {
-        musicSource = ctx.createMediaElementSource(el);
-        musicSource.connect(musicToneFilter);
-      } catch {
-        // Fallback: if MediaElementAudioSourceNode fails in an exotic host, disable it cleanly
-        useProceduralFallback = true;
+    const el = ensureMusicElement();
+    if (el) {
+      if (!musicSource) {
+        try {
+          musicSource = ctx.createMediaElementSource(el);
+          musicSource.connect(musicToneFilter);
+        } catch {
+          // Fallback: if MediaElementAudioSourceNode fails in an exotic host, disable it cleanly
+          useProceduralFallback = true;
+        }
       }
     } else {
       useProceduralFallback = true;
     }
+
+    ctx.addEventListener('statechange', handleContextStateChange);
   }
 
   function init(): void {
+    if (
+      actx &&
+      noiseBuf &&
+      !needsContextResume() &&
+      (!shouldPlayMusic() || (musicEl && !musicEl.paused && !lastPlayRejected && pauseTimerId === null && musicFadeTarget >= 0.99))
+    ) {
+      return;
+    }
     if (!actx) {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (Ctx) {
@@ -397,8 +497,17 @@ export function createAudioEngine(): AudioEngineApi {
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       noiseBuf = buf;
     }
-    if (actx && actx.state === 'suspended') {
-      actx.resume().catch(() => {});
+    // Call resume() and musicEl.play() synchronously in the same user-gesture turn
+    // (awaiting resume() before play() drops transient activation in iOS Safari).
+    if (actx && needsContextResume()) {
+      const resumePromise = actx.resume();
+      if (resumePromise && typeof resumePromise.then === 'function') {
+        resumePromise
+          .then(() => {
+            handleContextStateChange();
+          })
+          .catch(() => {});
+      }
     }
     if (shouldPlayMusic()) {
       startMediaElementPlayback(0.16);
@@ -410,6 +519,7 @@ export function createAudioEngine(): AudioEngineApi {
     musicMode = mode;
 
     if (mode !== 'playing') {
+      pendingStartJingleAt = 0;
       resetChronoFilter(mode === 'silent');
     }
 
@@ -432,13 +542,18 @@ export function createAudioEngine(): AudioEngineApi {
     if (backgrounded === hidden) return;
     backgrounded = hidden;
     if (hidden) {
+      pendingStartJingleAt = 0;
       setSmoothGain(masterSumGain, 0.0001, 0.04);
       fadeOutAndPauseMedia(0.05);
     } else {
       setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, 0.06);
       if (shouldPlayMusic()) {
-        if (actx && actx.state === 'suspended') {
-          actx.resume().catch(() => {});
+        if (actx && needsContextResume()) {
+          actx.resume()
+            .then(() => {
+              handleContextStateChange();
+            })
+            .catch(() => {});
         }
         startMediaElementPlayback(0.14);
       }
@@ -454,7 +569,7 @@ export function createAudioEngine(): AudioEngineApi {
     delay = 0,
     priority = false,
   ): void {
-    if (!enabled || backgrounded || !actx || !sfxToneFilter) return;
+    if (!enabled || backgrounded || !actx || actx.state !== 'running' || !sfxToneFilter) return;
     if (!priority && activeSfxVoices >= MAX_SFX_VOICES) return;
     const now = actx.currentTime + delay;
     const osc = actx.createOscillator();
@@ -480,7 +595,7 @@ export function createAudioEngine(): AudioEngineApi {
   }
 
   function noise(dur: number, vol = 0.24, cutoff = 1200, delay = 0, priority = false): void {
-    if (!enabled || backgrounded || !actx || !noiseBuf || !sfxToneFilter) return;
+    if (!enabled || backgrounded || !actx || actx.state !== 'running' || !noiseBuf || !sfxToneFilter) return;
     if (!priority && activeSfxVoices >= MAX_SFX_VOICES) return;
     const now = actx.currentTime + delay;
     const src = actx.createBufferSource();
@@ -548,7 +663,8 @@ export function createAudioEngine(): AudioEngineApi {
     const cur = musicEl && Number.isFinite(musicEl.currentTime) ? Number(musicEl.currentTime.toFixed(2)) : 0;
     return {
       enabled,
-      contextState: actx ? actx.state : 'uninitialized',
+      contextState: actx ? (actx.state as AudioTelemetry['contextState']) : 'uninitialized',
+      needsUnlock: needsUnlock(),
       musicMode,
       backgrounded,
       trackIndex: trackIdx,
@@ -564,8 +680,13 @@ export function createAudioEngine(): AudioEngineApi {
     };
   }
 
+  // Pre-instantiate the primary theme <audio> element at startup (without creating
+  // an AudioContext or calling play()) so Track 1 starts buffering before the first tap.
+  ensureMusicElement();
+
   return {
     init,
+    needsUnlock,
     isEnabled: () => enabled,
     toggle: () => {
       enabled = !enabled;
@@ -576,6 +697,7 @@ export function createAudioEngine(): AudioEngineApi {
           startMediaElementPlayback(0.14);
         }
       } else {
+        pendingStartJingleAt = 0;
         setSmoothGain(masterSumGain, 0.0001, 0.04);
         fadeOutAndPauseMedia(0.05);
       }
@@ -589,16 +711,19 @@ export function createAudioEngine(): AudioEngineApi {
       beatTimer = 0;
       beatStep = 0;
       setMusicMode('playing');
-      duckMusic(0.63, 0.24, 0.32);
-      // Tier 2: Crisp arcade launch jingle
-      tone(330, 0.08, 'square', 0.16, null, 0.00, true);
-      tone(440, 0.08, 'square', 0.16, null, 0.07, true);
-      tone(554, 0.08, 'square', 0.16, null, 0.14, true);
-      tone(659, 0.18, 'square', 0.18, null, 0.21, true);
+      if (isContextRunning()) {
+        pendingStartJingleAt = 0;
+        playLaunchJingle();
+      } else {
+        // Defer launch jingle until AudioContext transitions to 'running' (e.g. on
+        // mobile pointerup/touchend ~60ms later) instead of piling up at frozen t=0.
+        pendingStartJingleAt = performance.now();
+      }
     },
     star: (combo) => {
-      if (actx && actx.currentTime - lastStarAt < 0.028) return;
-      if (actx) lastStarAt = actx.currentTime;
+      if (!isContextRunning() || !actx) return;
+      if (actx.currentTime - lastStarAt < 0.028) return;
+      lastStarAt = actx.currentTime;
       // Tier 3: Sparkly pickup cue (frequent — tuned to sit cleanly without ear fatigue)
       const base = 520 + Math.min(combo, 14) * 34;
       tone(base, 0.065, 'square', 0.115, base * 1.25);
@@ -636,14 +761,16 @@ export function createAudioEngine(): AudioEngineApi {
       }
     },
     nearMiss: () => {
-      if (actx && actx.currentTime - lastNearMissAt < 0.055) return;
-      if (actx) lastNearMissAt = actx.currentTime;
+      if (!isContextRunning() || !actx) return;
+      if (actx.currentTime - lastNearMissAt < 0.055) return;
+      lastNearMissAt = actx.currentTime;
       // Tier 3: Subtle high-pitched graze whoosh
       tone(880, 0.05, 'triangle', 0.16, 1320);
     },
     turretFire: () => {
-      if (actx && actx.currentTime - lastTurretAt < 0.045) return;
-      if (actx) lastTurretAt = actx.currentTime;
+      if (!isContextRunning() || !actx) return;
+      if (actx.currentTime - lastTurretAt < 0.045) return;
+      lastTurretAt = actx.currentTime;
       // Tier 2: Clear hazard shot cue
       tone(760, 0.085, 'square', 0.13, 220);
     },

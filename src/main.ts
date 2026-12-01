@@ -232,6 +232,7 @@ let mobileFullscreen: MobileFullscreenController | null = null;
 let iosBarTapPointerId: number | null = null;
 let iosBarTapStartX = 0;
 let iosBarTapStartY = 0;
+let pendingTouchLaunchPointerId: number | null = null;
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
 async function syncWakeLock(shouldHold: boolean): Promise<void> {
@@ -1352,6 +1353,7 @@ function clearAllInputs(): void {
   keys.down = false;
   activePointers.clear();
   activePointerId = null;
+  pendingTouchLaunchPointerId = null;
   pointerActive = false;
   mouseGrabbed = false;
   mousePressActive = false;
@@ -2029,12 +2031,31 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     return;
   }
   e.preventDefault();
-  AudioEngine.init();
 
   if (e.pointerType === 'touch') {
     hasSeenTouch = true;
     if (mouseGrabbed) releaseMouseGrab();
   }
+
+  // On mobile touch, defer launch from idle screens until finger release (pointerup)
+  // while audio still needs unlocking so the run, launch jingle, and theme music all
+  // start together inside a valid user-activation event (a tap != a silent hold).
+  // Once audio is unlocked, retries and unpauses stay instant on pointerdown.
+  if (
+    e.pointerType !== 'mouse' &&
+    AudioEngine.needsUnlock() &&
+    (sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER)
+  ) {
+    if (sim.state === STATES.GAMEOVER && performance.now() - gameOverEnteredAt < 450) {
+      return;
+    }
+    if (pendingTouchLaunchPointerId === null) {
+      pendingTouchLaunchPointerId = e.pointerId;
+    }
+    return;
+  }
+
+  AudioEngine.init();
 
   const hitBtn = hitTestVictoryButton(e.clientX, e.clientY);
   if (hitBtn) {
@@ -2180,6 +2201,21 @@ window.addEventListener('pointermove', (e) => {
 });
 
 const endPointer = (e: PointerEvent): void => {
+  if (pendingTouchLaunchPointerId !== null && e.pointerId === pendingTouchLaunchPointerId) {
+    pendingTouchLaunchPointerId = null;
+    if (
+      e.type === 'pointerup' &&
+      !pendingHighScore &&
+      !settingsOpen &&
+      (sim.state === STATES.ATTRACT ||
+        sim.state === STATES.PAUSED ||
+        (sim.state === STATES.GAMEOVER && performance.now() - gameOverEnteredAt >= 450))
+    ) {
+      AudioEngine.init();
+      startOrRestart();
+    }
+    return;
+  }
   if (iosBarTapPointerId !== null && e.pointerId === iosBarTapPointerId) {
     iosBarTapPointerId = null;
     const movedPx = Math.hypot(e.clientX - iosBarTapStartX, e.clientY - iosBarTapStartY);
@@ -2281,6 +2317,27 @@ const endPointer = (e: PointerEvent): void => {
 window.addEventListener('pointerup', endPointer);
 window.addEventListener('pointercancel', endPointer);
 cabinetWrap.addEventListener('lostpointercapture', endPointer);
+
+// Unlock Web Audio + theme <audio> on true WHATWG user-activation events.
+// Touch pointerdown/touchstart do NOT grant activation in iOS Safari or Android Chrome
+// (touchstart preventDefault also suppresses synthetic click), so touchend & non-mouse
+// pointerup are essential for first-tap audio start and post-interruption recovery.
+function unlockAudioOnGesture(e: Event): void {
+  if (!AudioEngine.needsUnlock()) return;
+  if (e.target instanceof Element && e.target.closest('#btnSfx, #btnMobSfx')) return;
+  if (e.type === 'pointerup' && (e as PointerEvent).pointerType === 'mouse') return;
+  if (e.type === 'keydown') {
+    const ke = e as KeyboardEvent;
+    if (pendingHighScore || ke.ctrlKey || ke.metaKey || ke.altKey) return;
+    const k = ke.key.toLowerCase();
+    if (k === 'escape' || k === 'm') return;
+  }
+  AudioEngine.init();
+}
+window.addEventListener('touchend', unlockAudioOnGesture, { capture: true, passive: true });
+window.addEventListener('pointerup', unlockAudioOnGesture, { capture: true, passive: true });
+window.addEventListener('click', unlockAudioOnGesture, { capture: true, passive: true });
+window.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
 
 // Prevent stuck keys/pointers and auto-pause cleanly on tab switch or phone interruption
 window.addEventListener('blur', () => {
