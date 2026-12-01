@@ -139,15 +139,17 @@ export function createAudioEngine(): AudioEngineApi {
   let musicFadeGain: GainNode | null = null;
   let musicBusGain: GainNode | null = null;
 
-  // State
-  let enabled = true;
+  // State (starts muted by default; user engages via initial [ ] SFX checkbox or footer/SYS SFX)
+  let enabled = false;
   let backgrounded = false;
   let musicMode: MusicMode = 'silent';
   let trackIdx = 0;
   let nextTrackWarmed = false;
   let useProceduralFallback = false;
+  let mediaElementUnlocked = false;
   let lastPlayRejected = false;
   let pendingStartJingleAt = 0;
+  let pendingEnableChirpAt = 0;
   const failedTracks = new Set<number>();
 
   let pauseTimerId: number | null = null;
@@ -200,6 +202,7 @@ export function createAudioEngine(): AudioEngineApi {
     el.addEventListener('ended', handleTrackEnded);
     el.addEventListener('error', handleTrackError);
     el.addEventListener('playing', () => {
+      mediaElementUnlocked = true;
       lastPlayRejected = false;
       warmNextTrackCache();
     });
@@ -225,7 +228,13 @@ export function createAudioEngine(): AudioEngineApi {
   function needsUnlock(): boolean {
     if (!enabled || backgrounded) return false;
     if (!isContextRunning()) return true;
-    if (shouldPlayMusic() && musicEl && (musicEl.paused || lastPlayRejected)) return true;
+    if (
+      !useProceduralFallback &&
+      musicEl &&
+      (!mediaElementUnlocked || (shouldPlayMusic() && (musicEl.paused || lastPlayRejected)))
+    ) {
+      return true;
+    }
     return false;
   }
 
@@ -270,9 +279,21 @@ export function createAudioEngine(): AudioEngineApi {
     tone(659, 0.18, 'square', 0.18, null, 0.21, true);
   }
 
+  function playEnableChirp(): void {
+    tone(587, 0.055, 'square', 0.12, 880, 0.00, true);
+  }
+
   function handleContextStateChange(): void {
     if (!isContextRunning()) return;
     setSmoothGain(masterSumGain, enabled && !backgrounded ? 1.0 : 0.0001, 0.02);
+
+    if (pendingEnableChirpAt > 0) {
+      const ageMs = performance.now() - pendingEnableChirpAt;
+      pendingEnableChirpAt = 0;
+      if (enabled && !backgrounded && musicMode !== 'playing' && ageMs <= 800) {
+        playEnableChirp();
+      }
+    }
 
     if (pendingStartJingleAt > 0) {
       const ageMs = performance.now() - pendingStartJingleAt;
@@ -290,6 +311,41 @@ export function createAudioEngine(): AudioEngineApi {
       if (musicEl && (musicEl.paused || lastPlayRejected)) {
         startMediaElementPlayback(0.16);
       }
+    }
+  }
+
+  // Silently prime the theme <audio> element inside an explicit click/tap gesture (e.g. [ ] SFX
+  // on the attract modal) with musicFadeGain at 0.0001 (inaudible, but NOT muted=true so WebKit
+  // lifts the per-element unmuted autoplay restriction for the rest of the session).
+  function primeMediaElement(): void {
+    if (mediaElementUnlocked || useProceduralFallback || shouldPlayMusic()) return;
+    const el = ensureMusicElement();
+    if (!el || !el.paused) return;
+    clearPendingPause();
+    musicFadeTarget = 0.0001;
+    setSmoothGain(musicFadeGain, 0.0001, 0);
+    try {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            mediaElementUnlocked = true;
+            lastPlayRejected = false;
+            if (!shouldPlayMusic()) {
+              el.pause();
+              try {
+                el.currentTime = 0;
+              } catch {
+                // ignore seek error before metadata
+              }
+            }
+          })
+          .catch(() => {
+            // Will retry on next valid user gesture
+          });
+      }
+    } catch {
+      // Ignore synchronous play rejection
     }
   }
 
@@ -324,6 +380,7 @@ export function createAudioEngine(): AudioEngineApi {
         if (playPromise && typeof playPromise.then === 'function') {
           playPromise
             .then(() => {
+              mediaElementUnlocked = true;
               lastPlayRejected = false;
             })
             .catch((err: unknown) => {
@@ -474,11 +531,14 @@ export function createAudioEngine(): AudioEngineApi {
   }
 
   function init(): void {
+    if (!enabled) return;
     if (
       actx &&
       noiseBuf &&
       !needsContextResume() &&
-      (!shouldPlayMusic() || (musicEl && !musicEl.paused && !lastPlayRejected && pauseTimerId === null && musicFadeTarget >= 0.99))
+      (useProceduralFallback ||
+        (mediaElementUnlocked &&
+          (!shouldPlayMusic() || (musicEl && !musicEl.paused && !lastPlayRejected && pauseTimerId === null && musicFadeTarget >= 0.99))))
     ) {
       return;
     }
@@ -511,6 +571,8 @@ export function createAudioEngine(): AudioEngineApi {
     }
     if (shouldPlayMusic()) {
       startMediaElementPlayback(0.16);
+    } else if (!backgrounded) {
+      primeMediaElement();
     }
   }
 
@@ -670,7 +732,7 @@ export function createAudioEngine(): AudioEngineApi {
       trackIndex: trackIdx,
       trackId: spec.id,
       trackTitle: spec.title,
-      musicPlaying: Boolean(musicEl && !musicEl.paused && !musicEl.ended),
+      musicPlaying: Boolean(shouldPlayMusic() && musicEl && !musicEl.paused && !musicEl.ended),
       musicCurrentTime: cur,
       musicDuration: dur,
       fallbackActive: useProceduralFallback,
@@ -694,10 +756,19 @@ export function createAudioEngine(): AudioEngineApi {
         init();
         setSmoothGain(masterSumGain, backgrounded ? 0.0001 : 1.0, 0.05);
         if (shouldPlayMusic()) {
+          pendingEnableChirpAt = 0;
           startMediaElementPlayback(0.14);
+        } else if (!backgrounded) {
+          if (isContextRunning()) {
+            pendingEnableChirpAt = 0;
+            playEnableChirp();
+          } else {
+            pendingEnableChirpAt = performance.now();
+          }
         }
       } else {
         pendingStartJingleAt = 0;
+        pendingEnableChirpAt = 0;
         setSmoothGain(masterSumGain, 0.0001, 0.04);
         fadeOutAndPauseMedia(0.05);
       }
@@ -707,10 +778,11 @@ export function createAudioEngine(): AudioEngineApi {
     setBackgrounded,
     getTelemetry,
     start: () => {
-      init();
       beatTimer = 0;
       beatStep = 0;
       setMusicMode('playing');
+      if (!enabled) return;
+      init();
       if (isContextRunning()) {
         pendingStartJingleAt = 0;
         playLaunchJingle();

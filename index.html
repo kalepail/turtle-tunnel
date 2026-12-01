@@ -95,6 +95,10 @@
             <dd>Stalactites, boulders, patrol drones, pulsing laser gates, wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or hazards for chain kills.</dd>
           </dl>
         </canvas>
+        <button class="attract-sfx-btn" id="btnAttractSfx" type="button" role="checkbox" aria-checked="false" title="Toggle Arcade Audio & Music (M)">
+          <span class="sfx-box" aria-hidden="true">[ ]</span>
+          <span class="sfx-label">SFX</span>
+        </button>
         <div class="crt-boot-flash" aria-hidden="true"></div>
         <div class="crt-roll" aria-hidden="true"></div>
         <div class="crt-overlay" aria-hidden="true"></div>
@@ -118,8 +122,8 @@
         <button class="hw-btn" id="btnPhosphor" type="button" title="Cycle CRT Phosphor Palette (C)">
           <span class="dot" aria-hidden="true"></span>CRT: RGB
         </button>
-        <button class="hw-btn" id="btnSfx" type="button" aria-pressed="true" title="Toggle Arcade Audio (M)">
-          <span class="dot" aria-hidden="true"></span>SFX: ON
+        <button class="hw-btn off" id="btnSfx" type="button" aria-pressed="false" title="Toggle Arcade Audio (M)">
+          <span class="dot" aria-hidden="true"></span>SFX: OFF
         </button>
         <button class="hw-btn" id="btnPause" type="button" aria-pressed="false" title="Pause / Resume (Space / P)">
           <span class="dot" aria-hidden="true"></span>PAUSE
@@ -154,7 +158,7 @@
       <button class="sheet-btn" id="btnMobSeed" type="button"><span class="dot" aria-hidden="true"></span>SEED: 07</button>
       <button class="sheet-btn off" id="btnMobAuto" type="button" aria-pressed="false"><span class="dot" aria-hidden="true"></span>AI: OFF</button>
       <button class="sheet-btn" id="btnMobPhosphor" type="button"><span class="dot" aria-hidden="true"></span>CRT: RGB</button>
-      <button class="sheet-btn" id="btnMobSfx" type="button" aria-pressed="true"><span class="dot" aria-hidden="true"></span>SFX: ON</button>
+      <button class="sheet-btn off" id="btnMobSfx" type="button" aria-pressed="false"><span class="dot" aria-hidden="true"></span>SFX: OFF</button>
       <button class="sheet-btn off hidden-cap" id="btnMobInstall" type="button"><span class="dot" aria-hidden="true"></span>ADD TO HOME SCREEN</button>
       <div class="a2hs-tip" id="a2hsTip" role="note">
         <div class="a2hs-tip-title">INSTALL AS HOME SCREEN APP:</div>

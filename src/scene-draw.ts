@@ -591,15 +591,15 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
   }
 
   for (let idx = 0; idx < TITLE_ART.length; idx++) {
-    drawStr(sink, cellW, cellH, TITLE_ART[idx], COLS / 2, by + 1.5 + idx, idx < 2 ? p.hudBright : p.hud, 10, true);
+    drawStr(sink, cellW, cellH, TITLE_ART[idx], COLS / 2, by + 1.4 + idx, idx < 2 ? p.hudBright : p.hud, 10, true);
   }
 
-  drawStr(sink, cellW, cellH, '== 9 CAVERNS // BREACH THE SKY ==', COLS / 2, by + 7.2, p.star, 10, true);
+  drawStr(sink, cellW, cellH, '== 9 CAVERNS // BREACH THE SKY ==', COLS / 2, by + 6.9, p.star, 10, true);
 
   const bob = Math.sin(f.sim.globalTime * 4) * 0.2;
-  drawStr(sink, cellW, cellH, '  (o)  ', COLS / 2, by + 9.2 + bob, p.turtleHead, 10, true);
-  drawStr(sink, cellW, cellH, '_/###\\_', COLS / 2, by + 10.2 + bob, p.turtleShell, 11, true);
-  drawStr(sink, cellW, cellH, '\\[#@#]/', COLS / 2, by + 11.2 + bob, p.turtleFlipper, 9, true);
+  drawStr(sink, cellW, cellH, '  (o)  ', COLS / 2, by + 8.6 + bob, p.turtleHead, 10, true);
+  drawStr(sink, cellW, cellH, '_/###\\_', COLS / 2, by + 9.6 + bob, p.turtleShell, 11, true);
+  drawStr(sink, cellW, cellH, '\\[#@#]/', COLS / 2, by + 10.6 + bob, p.turtleFlipper, 9, true);
 
   const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';
   if (Math.floor(f.sim.globalTime * 2.4) % 2 === 0) {
@@ -609,19 +609,21 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
       cellH,
       isTouchUi ? '>>> TAP ANYWHERE TO FLY <<<' : '>>> PRESS SPACE OR CLICK TO FLY <<<',
       COLS / 2,
-      by + 13.5,
+      by + 12.6,
       p.hudBright,
       13,
       true,
     );
   }
 
-  drawStr(sink, cellW, cellH, '* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 15.8, p.star, 6, true);
-  drawStr(sink, cellW, cellH, '[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 17.1, p.shield, 6, true);
-  drawStr(sink, cellW, cellH, '[C] CHRONO SLOW      [2] 2X SCORE', COLS / 2, by + 18.4, p.double, 6, true);
+  // Row by + 14.5 is reserved for the real DOM [ ] SFX checkbox (#btnAttractSfx)
+
+  drawStr(sink, cellW, cellH, '* +25   <*> +100   [$] +300 RELIC', COLS / 2, by + 16.5, p.star, 6, true);
+  drawStr(sink, cellW, cellH, '[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 17.7, p.shield, 6, true);
+  drawStr(sink, cellW, cellH, '[C] CHRONO SLOW      [2] 2X SCORE', COLS / 2, by + 18.9, p.double, 6, true);
 
   const lbTitle = f.leaderboardGlobal ? '-- GLOBAL HIGH SCORES --' : '-- HIGH SCORES --';
-  drawStr(sink, cellW, cellH, lbTitle, COLS / 2, by + 20.6, p.hud, 6, true);
+  drawStr(sink, cellW, cellH, lbTitle, COLS / 2, by + 20.8, p.hud, 6, true);
   const lbLen = Math.min(5, f.highScores.length);
   for (let idx = 0; idx < lbLen; idx++) {
     const entry = f.highScores[idx];
@@ -629,7 +631,7 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
     const nm = (entry.name || 'AAA').padEnd(3, ' ');
     const sc = String(entry.score).padStart(7, '0');
     const dp = String(entry.depth || 0).padStart(4, '0') + 'm';
-    drawStr(sink, cellW, cellH, `${rank} ${nm}  ${sc}  ${dp}`, COLS / 2, by + 21.9 + idx, idx === 0 ? p.star : p.hud, idx === 0 ? 7 : 0, true);
+    drawStr(sink, cellW, cellH, `${rank} ${nm}  ${sc}  ${dp}`, COLS / 2, by + 22.0 + idx, idx === 0 ? p.star : p.hud, idx === 0 ? 7 : 0, true);
   }
 }
 

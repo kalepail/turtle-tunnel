@@ -165,6 +165,7 @@ const btnSeed = byId<HTMLButtonElement>('btnSeed');
 const btnAuto = byId<HTMLButtonElement>('btnAuto');
 const btnPhosphor = byId<HTMLButtonElement>('btnPhosphor');
 const btnSfx = byId<HTMLButtonElement>('btnSfx');
+const btnAttractSfx = byId<HTMLButtonElement>('btnAttractSfx');
 const btnPause = byId<HTMLButtonElement>('btnPause');
 const btnFullscreen = byId<HTMLButtonElement>('btnFullscreen');
 const btnQuickPause = byId<HTMLButtonElement>('btnQuickPause');
@@ -207,6 +208,7 @@ let glowScale = 1.0;
 let layoutMode: LayoutMode = 'desktop';
 let lastViewportW = 0;
 let chromeReady = false;
+let crtBootComplete = false;
 let touchDeckVisible = false;
 let canvasRect: DOMRect | null = null;
 let touchDeckRect: DOMRect | null = null;
@@ -225,7 +227,6 @@ function markRenderDirty(): void {
 
 let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
 let mobileFullscreen: MobileFullscreenController | null = null;
-let pendingTouchLaunchPointerId: number | null = null;
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
 async function syncWakeLock(shouldHold: boolean): Promise<void> {
@@ -464,6 +465,7 @@ function resizeCanvas() {
   const scanAlpha = cellH < 12 ? 0.16 : 0.26;
   document.documentElement.style.setProperty('--scan-pitch', `${scanPitch}px`);
   document.documentElement.style.setProperty('--scan-alpha', String(scanAlpha));
+  document.documentElement.style.setProperty('--crt-glyph-px', `${glyphFontSize.toFixed(2)}px`);
 
   canvasRect = getCanvasBounds();
   touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
@@ -780,6 +782,7 @@ function syncPauseChrome(): void {
   btnQuickPause.classList.toggle('active-state', paused);
   btnQuickPause.setAttribute('aria-pressed', String(paused));
   touchDeck.classList.toggle('flying', sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY);
+  syncSfxChrome();
   markRenderDirty();
 }
 
@@ -1334,7 +1337,6 @@ function clearAllInputs(): void {
   keys.down = false;
   activePointers.clear();
   activePointerId = null;
-  pendingTouchLaunchPointerId = null;
   pointerActive = false;
   mouseGrabbed = false;
   mousePressActive = false;
@@ -1757,6 +1759,7 @@ function openSettings() {
   btnMobClose.textContent = (sim.state === STATES.PAUSED) ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
   settingsOverlay.classList.add('active');
   btnSettings.setAttribute('aria-expanded', 'true');
+  syncSfxChrome();
   markRenderDirty();
   btnMobClose.focus();
 }
@@ -1790,6 +1793,7 @@ function closeSettings() {
     resumePausedFlight();
   }
   pausedBySettings = false;
+  syncSfxChrome();
   markRenderDirty();
   if (layoutMode === 'portrait' || layoutMode === 'landscape') {
     btnSettings.focus();
@@ -1885,8 +1889,8 @@ function cyclePhosphor() {
   applyPhosphorChrome();
 }
 
-function toggleSfx() {
-  const on = AudioEngine.toggle();
+function syncSfxChrome(): void {
+  const on = AudioEngine.isEnabled();
   const html = `<span class="dot" aria-hidden="true"></span>SFX: ${on ? 'ON' : 'OFF'}`;
   btnSfx.innerHTML = html;
   btnSfx.classList.toggle('off', !on);
@@ -1894,6 +1898,17 @@ function toggleSfx() {
   btnMobSfx.innerHTML = html;
   btnMobSfx.classList.toggle('off', !on);
   btnMobSfx.setAttribute('aria-pressed', String(on));
+
+  const showAttractSfx = crtBootComplete && sim.state === STATES.ATTRACT && !settingsOpen && !pendingHighScore;
+  btnAttractSfx.classList.toggle('visible', showAttractSfx);
+  btnAttractSfx.classList.toggle('checked', on);
+  btnAttractSfx.setAttribute('aria-checked', String(on));
+  btnAttractSfx.innerHTML = `<span class="sfx-box" aria-hidden="true">${on ? '[X]' : '[ ]'}</span><span class="sfx-label">SFX</span>`;
+}
+
+function toggleSfx() {
+  AudioEngine.toggle();
+  syncSfxChrome();
 }
 
 async function toggleFullscreen(): Promise<void> {
@@ -2009,24 +2024,6 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     hasSeenTouch = true;
     mobileFullscreen?.noteTouchInput();
     if (mouseGrabbed) releaseMouseGrab();
-  }
-
-  // On mobile touch, defer launch from idle screens until finger release (pointerup)
-  // while audio still needs unlocking so the run, launch jingle, and theme music all
-  // start together inside a valid user-activation event (a tap != a silent hold).
-  // Once audio is unlocked, retries and unpauses stay instant on pointerdown.
-  if (
-    e.pointerType !== 'mouse' &&
-    AudioEngine.needsUnlock() &&
-    (sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER)
-  ) {
-    if (sim.state === STATES.GAMEOVER && performance.now() - gameOverEnteredAt < 450) {
-      return;
-    }
-    if (pendingTouchLaunchPointerId === null) {
-      pendingTouchLaunchPointerId = e.pointerId;
-    }
-    return;
   }
 
   AudioEngine.init();
@@ -2175,21 +2172,6 @@ window.addEventListener('pointermove', (e) => {
 });
 
 const endPointer = (e: PointerEvent): void => {
-  if (pendingTouchLaunchPointerId !== null && e.pointerId === pendingTouchLaunchPointerId) {
-    pendingTouchLaunchPointerId = null;
-    if (
-      e.type === 'pointerup' &&
-      !pendingHighScore &&
-      !settingsOpen &&
-      (sim.state === STATES.ATTRACT ||
-        sim.state === STATES.PAUSED ||
-        (sim.state === STATES.GAMEOVER && performance.now() - gameOverEnteredAt >= 450))
-    ) {
-      AudioEngine.init();
-      startOrRestart();
-    }
-    return;
-  }
   if (e.pointerType === 'mouse') {
     if (e.type === 'pointercancel') {
       releaseMouseGrab();
@@ -2282,7 +2264,7 @@ cabinetWrap.addEventListener('lostpointercapture', endPointer);
 // pointerup are essential for first-tap audio start and post-interruption recovery.
 function unlockAudioOnGesture(e: Event): void {
   if (!AudioEngine.needsUnlock()) return;
-  if (e.target instanceof Element && e.target.closest('#btnSfx, #btnMobSfx')) return;
+  if (e.target instanceof Element && e.target.closest('#btnSfx, #btnMobSfx, #btnAttractSfx')) return;
   if (e.type === 'pointerup' && (e as PointerEvent).pointerType === 'mouse') return;
   if (e.type === 'keydown') {
     const ke = e as KeyboardEvent;
@@ -2324,6 +2306,11 @@ btnSeed.addEventListener('click', () => { cycleSeed(); btnSeed.blur(); });
 btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
 btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
 btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
+btnAttractSfx.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleSfx();
+  btnAttractSfx.blur();
+});
 btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
 btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
 
@@ -2651,7 +2638,6 @@ if (previewSummitMode) {
 } else if (autoPlayEnabled) {
   showBanner('ZONE 1: MOSS GROTTO', `AUTOPILOT // ${activeSeed}`);
 }
-let crtBootComplete = false;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   return Promise.race([
@@ -2688,6 +2674,7 @@ function triggerCrtPowerOn(): void {
   crtBootComplete = true;
   // Re-measure with final loaded fonts/styles and paint frame 1 with real seeds & leaderboard
   resizeCanvas();
+  syncSfxChrome();
   syncRenderSnapshot();
   render(1);
   lastRenderTs = performance.now();
