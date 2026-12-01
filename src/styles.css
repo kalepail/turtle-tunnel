@@ -957,30 +957,30 @@ html, body {
   display: none;
 }
 
-/* Mobile Portrait: phone hardware acts as the bezel — edge-to-edge CRT + compact top controls + thumb deck */
+/* Mobile Portrait: phone hardware acts as the bezel — flush edge-to-edge CRT with no border visuals */
 .cabinet-wrap[data-layout="portrait"] {
   padding:
-    max(2px, var(--safe-top))
-    max(2px, var(--safe-right))
-    max(2px, var(--safe-bottom))
-    max(2px, var(--safe-left));
+    var(--safe-top)
+    var(--safe-right)
+    var(--safe-bottom)
+    var(--safe-left);
   justify-content: flex-start;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-housing {
   width: 100%;
   height: 100%;
-  padding: 2px 2px 3px;
-  border-radius: 8px;
-  border-color: rgba(53, 59, 69, 0.55);
-  background: #07090b;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
   align-items: center;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-top-bar {
   width: 100%;
-  padding: 0 2px 3px;
+  padding: 4px 6px;
   gap: 6px;
 }
 
@@ -1006,13 +1006,15 @@ html, body {
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-well {
-  padding: 1px;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-screen {
-  border-radius: 5px;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-controls {
@@ -1020,21 +1022,24 @@ html, body {
 }
 
 .cabinet-wrap[data-layout="portrait"] .touch-deck {
-  margin-top: 4px;
-  border-radius: 8px;
+  margin-top: 0;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .cabinet-wrap[data-layout="portrait"] .touch-deck.visible {
   display: flex;
 }
 
-/* Short / Mobile Landscape: phone hardware acts as the bezel — 3-column handheld console */
+/* Short / Mobile Landscape: phone hardware acts as the bezel — flush 3-column handheld layout */
 .cabinet-wrap[data-layout="landscape"] {
   padding:
-    max(2px, var(--safe-top))
-    max(4px, var(--safe-left), var(--safe-right))
-    max(2px, var(--safe-bottom))
-    max(4px, var(--safe-left), var(--safe-right));
+    var(--safe-top)
+    max(var(--safe-left), var(--safe-right))
+    var(--safe-bottom)
+    max(var(--safe-left), var(--safe-right));
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-housing {
@@ -1043,12 +1048,12 @@ html, body {
   justify-content: center;
   width: 100%;
   height: 100%;
-  padding: 2px 3px;
-  border-radius: 8px;
-  border-color: rgba(53, 59, 69, 0.55);
-  background: #07090b;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
-  gap: 4px;
+  gap: 2px;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-top-bar {
@@ -1058,7 +1063,7 @@ html, body {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 2px;
+  padding: 6px 4px;
   text-align: center;
 }
 
@@ -1094,14 +1099,16 @@ html, body {
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-well {
-  padding: 1px;
-  border-radius: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
   align-self: center;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-screen {
-  border-radius: 5px;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-controls {
@@ -1112,7 +1119,7 @@ html, body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2px;
+  padding: 6px 4px;
   gap: 8px;
 }
 
