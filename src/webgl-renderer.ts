@@ -17,7 +17,6 @@
 
 import {
   PLAY_TOP,
-  PLAY_BOT,
   TerrapinSim,
 } from './game-core.ts';
 import type {
@@ -27,6 +26,7 @@ import type {
   VictoryAction,
 } from './renderer.ts';
 import {
+  PLAY_CLIP_BOT,
   createSceneState,
   resetSceneState,
   createCanvasRectCache,
@@ -815,7 +815,7 @@ export function createWebGLRenderer(
       const scisW = clampedRight - clampedLeft;
 
       const topPx = Math.round((PLAY_TOP * cellH + sy) * activeDpr);
-      const botPx = Math.round((PLAY_BOT * cellH + sy) * activeDpr);
+      const botPx = Math.round((PLAY_CLIP_BOT * cellH + sy) * activeDpr);
       const clampedTop = Math.max(0, Math.min(activeBufH, topPx));
       const clampedBot = Math.max(clampedTop, Math.min(activeBufH, botPx));
       const scisY = activeBufH - clampedBot;

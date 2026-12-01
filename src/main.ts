@@ -43,6 +43,7 @@ import {
   type VictoryAction,
 } from './renderer.ts';
 import { createWebGLRenderer } from './webgl-renderer.ts';
+import { PLAY_CLIP_ROWS } from './scene-draw.ts';
 import type {
   GameState,
   HighScoreEntry,
@@ -698,7 +699,7 @@ function initSkyBackdrop() {
   for (let i = 0; i < 36; i++) {
     spaceStars.push({
       x: 1 + Math.random() * (COLS - 2),
-      y: Math.random() * PLAY_ROWS,
+      y: Math.random() * PLAY_CLIP_ROWS,
       speed: 0.06 + Math.random() * 0.12,
       phase: Math.random() * Math.PI * 2,
       ch: starGlyphs[i % starGlyphs.length],
@@ -723,7 +724,7 @@ function initBgDust() {
   for (let i = 0; i < 48; i++) {
     bgDust.push({
       x: Math.random() * COLS,
-      y: Math.random() * PLAY_ROWS,
+      y: Math.random() * PLAY_CLIP_ROWS,
       speed: 0.25 + Math.random() * 0.35,
       ch: glyphs[Math.floor(Math.random() * glyphs.length)],
     });
@@ -1491,8 +1492,8 @@ function updateVisualFx(dt: number): void {
     const deltaRows = speed * dt;
     for (const d of bgDust) {
       d.y += deltaRows * d.speed;
-      if (d.y >= PLAY_ROWS) {
-        d.y -= PLAY_ROWS;
+      if (d.y >= PLAY_CLIP_ROWS) {
+        d.y -= PLAY_CLIP_ROWS;
         d.x = Math.random() * COLS;
       }
     }

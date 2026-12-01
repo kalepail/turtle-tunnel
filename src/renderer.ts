@@ -1,10 +1,10 @@
 import {
   PLAY_TOP,
-  PLAY_ROWS,
   TerrapinSim,
 } from './game-core.ts';
 import { GlyphAtlas } from './glyph-atlas.ts';
 import {
+  PLAY_CLIP_ROWS,
   wallChar,
   seekerGlyph,
   createSceneState,
@@ -311,7 +311,7 @@ export function createRenderer(
     beginPlayfieldClip(f) {
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, PLAY_TOP * cellH, f.canvasCssW, PLAY_ROWS * cellH);
+      ctx.rect(0, PLAY_TOP * cellH, f.canvasCssW, PLAY_CLIP_ROWS * cellH);
       ctx.clip();
     },
     endPlayfieldClip() {

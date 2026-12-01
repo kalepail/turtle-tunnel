@@ -9,7 +9,6 @@
 import {
   COLS,
   ROWS,
-  HUD_BOT_ROWS,
   PLAY_TOP,
   PLAY_BOT,
   PLAY_ROWS,
@@ -31,6 +30,11 @@ import type { PhosphorPalette, TunnelRow } from './types.ts';
 
 const TOP_RULE = '='.repeat(COLS);
 const BOT_RULE = '-'.repeat(COLS);
+const BOT_RULE_ROW = PLAY_BOT - 0.04;
+// Extend the visual playfield clip flush to the top edge of BOT_RULE (centered at BOT_RULE_ROW + 0.5)
+// so scrolling walls, entities, and tints run right up to the footer divider just like TOP_RULE.
+export const PLAY_CLIP_BOT = BOT_RULE_ROW + 0.40;
+export const PLAY_CLIP_ROWS = PLAY_CLIP_BOT - PLAY_TOP;
 const TITLE_ART = [
   ' _____ _____ ____  ____   ___  ____  ___ _   _ ',
   '|_   _| ____|  _ \\|  _ \\ / _ \\|  _ \\|_ _| \\ | |',
@@ -451,7 +455,7 @@ function renderHud(sink: SceneDrawSink, f: RenderFrameState, p: PhosphorPalette)
   const { sim, cellW, cellH } = f;
   const cssW = f.canvasCssW;
   sink.fillRect(0, 0, cssW, PLAY_TOP * cellH, p.bg);
-  sink.fillRect(0, PLAY_BOT * cellH, cssW, HUD_BOT_ROWS * cellH, p.bg);
+  sink.fillRect(0, PLAY_CLIP_BOT * cellH, cssW, (ROWS - PLAY_CLIP_BOT) * cellH, p.bg);
 
   const bestScore = Math.max(Math.floor(sim.score), f.highScores[0] ? f.highScores[0].score : 0);
   const scoreStr = String(Math.floor(sim.score)).padStart(7, '0');
@@ -496,7 +500,7 @@ function renderHud(sink: SceneDrawSink, f: RenderFrameState, p: PhosphorPalette)
   }
 
   drawStr(sink, cellW, cellH, TOP_RULE, 0, 2.25, p.hudDim, 0);
-  drawStr(sink, cellW, cellH, BOT_RULE, 0, PLAY_BOT - 0.04, p.hudDim, 0);
+  drawStr(sink, cellW, cellH, BOT_RULE, 0, BOT_RULE_ROW, p.hudDim, 0);
 
   const botRow = PLAY_BOT + 0.65;
   if (sim.state === STATES.FREE_SKY) {
@@ -755,11 +759,11 @@ export function renderScene(
 
     if (cloudVis > 0.01) {
       if (p.id === 'P39') {
-        sink.fillVerticalGradient(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH, 110, 62, 18, 0.14 * cloudVis);
+        sink.fillVerticalGradient(0, PLAY_TOP * cellH, cssW, PLAY_CLIP_ROWS * cellH, 110, 62, 18, 0.14 * cloudVis);
       } else if (p.id === 'P31') {
-        sink.fillVerticalGradient(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH, 24, 92, 52, 0.12 * cloudVis);
+        sink.fillVerticalGradient(0, PLAY_TOP * cellH, cssW, PLAY_CLIP_ROWS * cellH, 24, 92, 52, 0.12 * cloudVis);
       } else {
-        sink.fillVerticalGradient(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH, 34, 82, 126, 0.20 * cloudVis);
+        sink.fillVerticalGradient(0, PLAY_TOP * cellH, cssW, PLAY_CLIP_ROWS * cellH, 34, 82, 126, 0.20 * cloudVis);
       }
     }
 
@@ -800,7 +804,7 @@ export function renderScene(
   }
 
   if (t.chronoTimer > 0) {
-    sink.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH, CHRONO_TINT);
+    sink.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_CLIP_ROWS * cellH, CHRONO_TINT);
   }
 
   // 1b. Non-lethal environmental currents (Cross-Currents, Thermal Updrafts, Gravity & Solar Winds)
@@ -812,7 +816,7 @@ export function renderScene(
       const halfBand = cur.h * 0.5;
       const yTop = curY - halfBand;
       const yBot = curY + halfBand;
-      if (yBot < -1 || yTop > PLAY_ROWS + 1) continue;
+      if (yBot < -1 || yTop > PLAY_CLIP_ROWS + 1) continue;
       const isVert = Math.abs(cur.fy) > Math.abs(cur.fx);
       const primaryGlyph = isVert ? (cur.fy <= 0 ? '^' : 'v') : (cur.fx > 0 ? '>' : '<');
       const streakGlyph = isVert ? '|' : (cur.kind === 'WATER' ? '~' : '-');
@@ -829,7 +833,7 @@ export function renderScene(
       const driftY = isVert ? ((cur.phase * 0.65) % stepRows) * (cur.fy <= 0 ? -1 : 1) : 0;
       for (let rOff = -halfBand + 0.6; rOff <= halfBand - 0.5; rOff += stepRows) {
         const rowY = curY + rOff + driftY;
-        if (rowY < 0 || rowY >= PLAY_ROWS) continue;
+        if (rowY < 0 || rowY >= PLAY_CLIP_ROWS) continue;
         const edgeFade = Math.min(1, (halfBand - Math.abs(rowY - curY)) / 1.4);
         if (edgeFade <= 0.05) continue;
         const tRow = sim.getRowAtY(rowY);
@@ -863,7 +867,7 @@ export function renderScene(
         const a = (k / steps) * Math.PI * 2;
         const rx = turtleX + Math.cos(a) * sonarR;
         const ry = turtleY + Math.sin(a) * sonarR * 0.62;
-        if (rx < 1 || rx >= COLS - 1 || ry < 0 || ry >= PLAY_ROWS) continue;
+        if (rx < 1 || rx >= COLS - 1 || ry < 0 || ry >= PLAY_CLIP_ROWS) continue;
         const ch = Math.abs(Math.cos(a)) > 0.7 ? (Math.cos(a) > 0 ? ')' : '(') : '.';
         sink.drawGlyphPx(ch, rx * cellW + halfW, (PLAY_TOP + ry) * cellH + halfH, sonarCol, 4);
       }
@@ -882,7 +886,7 @@ export function renderScene(
     const row = sim.tunnelRows[i];
     if (row.openSky) continue;
     const screenRow = PLAY_TOP + (i - TOP_BUFFER_ROWS) + renderScrollAccum;
-    if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_BOT + 0.5) continue;
+    if (screenRow < PLAY_TOP - 1.2 || screenRow > PLAY_CLIP_BOT + 1.0) continue;
     sink.drawTunnelRow(row, screenRow, p);
   }
 
@@ -893,7 +897,7 @@ export function renderScene(
     const rx = prev ? (prev.x + (c.x - prev.x) * interpA) : c.x;
     const ry = prev ? (prev.y + (c.y - prev.y) * interpA) : c.y;
     const syRow = PLAY_TOP + ry;
-    if (syRow < PLAY_TOP - 1 || syRow > PLAY_BOT + 1) continue;
+    if (syRow < PLAY_TOP - 1 || syRow > PLAY_CLIP_BOT + 1) continue;
     const blink = Math.sin(c.pulse) > 0;
 
     if (c.type === 'STAR') {
@@ -920,7 +924,7 @@ export function renderScene(
     const rx = prev ? (prev.x + (ob.x - prev.x) * interpA) : ob.x;
     const ry = prev ? (prev.y + (ob.y - prev.y) * interpA) : ob.y;
     const syRow = PLAY_TOP + ry;
-    if (syRow < PLAY_TOP - 6 || syRow > PLAY_BOT + 6) continue;
+    if (syRow < PLAY_TOP - 6 || syRow > PLAY_CLIP_BOT + 6) continue;
 
     if (ob.type === 'SPIKE') {
       const bodyLen = Math.max(2, Math.round(ob.w) - 1);
@@ -976,7 +980,7 @@ export function renderScene(
       for (let k = 1; k < steps; k++) {
         const gx = seg.ax + dxStep * k;
         const gy = PLAY_TOP + seg.ay + dyStep * k;
-        if (gy < PLAY_TOP - 1 || gy > PLAY_BOT + 1) continue;
+        if (gy < PLAY_TOP - 1 || gy > PLAY_CLIP_BOT + 1) continue;
         sink.drawGlyphPx(beamCh, gx * cellW + halfW, gy * cellH + halfH, p.hazard, 14);
       }
       drawStrFloat(sink, cellW, cellH, flicker ? '*' : '+', seg.bx, PLAY_TOP + seg.by, p.hazardHot, 15, true);
@@ -1005,7 +1009,7 @@ export function renderScene(
       const rx = prev ? (prev.x + (pr.x - prev.x) * interpA) : pr.x;
       const ry = prev ? (prev.y + (pr.y - prev.y) * interpA) : pr.y;
       const pyRow = PLAY_TOP + ry;
-      if (pyRow < PLAY_TOP - 2 || pyRow > PLAY_BOT + 2) continue;
+      if (pyRow < PLAY_TOP - 2 || pyRow > PLAY_CLIP_BOT + 2) continue;
       if (pr.type === 'BOLT') {
         const txt = pr.vx >= 0 ? '==>' : '<==';
         drawStrFloat(sink, cellW, cellH, txt, rx, pyRow, p.warning, 13, true);
@@ -1145,7 +1149,7 @@ export function renderScene(
     const rect = sink.getCanvasRect(f);
     const fx = f.touchCurrClientX - rect.left;
     const fy = f.touchCurrClientY - rect.top;
-    if (fx >= -20 && fx <= cssW + 20 && fy >= PLAY_TOP * cellH - 20 && fy <= PLAY_BOT * cellH + 20) {
+    if (fx >= -20 && fx <= cssW + 20 && fy >= PLAY_TOP * cellH - 20 && fy <= PLAY_CLIP_BOT * cellH + 20) {
       const rThumb = Math.max(12, Math.min(24, cellH * 1.35));
       const lw = Math.max(1, cellH * 0.09);
       const ax = f.touchAnchorClientX - rect.left;
@@ -1188,7 +1192,7 @@ export function renderScene(
 
   // 9. Screen flash (always above playfield entities, lines, and overlays)
   if (f.flashTimer > 0) {
-    sink.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_ROWS * cellH, f.flashColor, Math.min(0.28, f.flashTimer * 1.4));
+    sink.fillRect(0, PLAY_TOP * cellH, cssW, PLAY_CLIP_ROWS * cellH, f.flashColor, Math.min(0.28, f.flashTimer * 1.4));
   }
 
   sink.endPlayfieldClip();
