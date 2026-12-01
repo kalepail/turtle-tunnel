@@ -419,18 +419,26 @@ function resizeCanvas() {
   if (layoutMode === 'portrait') {
     const topH = Math.max(44, crtTopBar.getBoundingClientRect().height || 58);
     availH = Math.max(180, vh - chromeY - topH);
-    // Slightly taller VGA-style monospace ratio (9:16 = 0.5625) maximizes glyph size on narrow phones
-    targetRatio = vw <= 430 ? 0.565 : 0.585;
+    const maxPhoneDeckH = 144;
+    // Slightly taller VGA-style monospace ratio maximizes glyph size on narrow phones;
+    // on tall / standalone PWA viewports without browser toolbars, cap the thumb pad at 144px
+    // and reclaim surplus vertical room into a taller CRT down to classic 0.495 terminal proportions.
+    const baseRatio = vw <= 430 ? 0.565 : 0.585;
+    targetRatio = baseRatio;
 
     const fullWidthCellW = availW / COLS;
-    const fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
+    let fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
+    const targetCanvasH = availH - maxPhoneDeckH - 6;
+    if (targetCanvasH > fullWidthCanvasH) {
+      const idealRatio = (fullWidthCellW * ROWS) / targetCanvasH;
+      targetRatio = Math.max(0.495, Math.min(baseRatio, idealRatio));
+      fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
+    }
     const remainingH = availH - fullWidthCanvasH;
 
     if (remainingH >= 54) {
-      // Tall modern phone (incl. iPhone Duo outer portrait SVH): natural leftover space below
-      // full-width CRT becomes an unobstructed thumb rest without shrinking the CRT canvas.
       touchDeckVisible = true;
-      const deckReserve = Math.min(220, Math.max(50, remainingH - 6));
+      const deckReserve = Math.min(maxPhoneDeckH, Math.max(50, remainingH - 6));
       availH = Math.max(fullWidthCanvasH, availH - deckReserve);
     }
     touchDeck.classList.toggle('visible', touchDeckVisible);

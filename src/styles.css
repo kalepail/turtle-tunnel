@@ -1155,6 +1155,7 @@ html, body {
 
 .cabinet-wrap[data-layout="portrait"] .touch-deck {
   margin-top: 0;
+  max-height: calc(144px + var(--safe-max-bottom));
   padding:
     12px
     max(12px, var(--safe-right))
