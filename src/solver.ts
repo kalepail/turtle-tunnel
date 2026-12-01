@@ -20,6 +20,7 @@ import {
   LASER_PERIOD,
   LASER_ACTIVE_AT,
   SEEKER_Y_SCALE,
+  SUMMIT_ALTITUDE,
   STATES,
   isLaserActiveAt,
   getSweepLaserSegment,
@@ -232,7 +233,7 @@ function captureWorldSnapshot(sim: TerrapinSim): WorldSnapshot {
   const bolts: SnapBolt[] = [];
   const seekers: SnapSeeker[] = [];
   // Predict imminent bolts from charging TURRETs (human-equivalent reading of the [=!> flash)
-  const boltSpeedMag = 17.0 + Math.min(6.0, (sim.distance / 10500) * 6.0);
+  const boltSpeedMag = 17.0 + Math.min(6.0, (sim.distance / SUMMIT_ALTITUDE) * 6.0);
   for (let i = 0; i < sim.obstacles.length; i++) {
     const ob = sim.obstacles[i];
     if (ob.type === 'TURRET' && ob.shotsLeft > 0 && ob.y >= -0.5 && ob.y <= 15.5) {
@@ -1192,7 +1193,7 @@ function rolloutSmoothCurve(
  * Rolls out actual smooth critically-damped pointer curves to safe corridor lanes & upcoming
  * star/gem/relic lines (zero bang-bang jitter, zero averaging across forks, calm cruise altitude),
  * and seamlessly delegates to SkilledSolver's multi-stage beam search only during extreme
- * multi-turn traps so it still reaches full 10,500m Summit Clear reliably.
+ * multi-turn traps so it still reaches full 3,780m Summit Clear reliably.
  */
 export class HumanAutopilot implements BotController {
   planner: SkilledSolver;

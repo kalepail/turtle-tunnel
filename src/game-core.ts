@@ -36,13 +36,13 @@ export const BUFFER_ROWS = PLAY_ROWS + TOP_BUFFER_ROWS + 4;
 
 export const FIXED_DT = 1 / 60;
 export const BASE_SPEED = 12.8;
-export const ZONE_COUNT = 8;                  // 8 distinct subterranean biomes
+export const ZONE_COUNT = 8;                  // 8 distinct subterranean biomes before finale
 export const ZONE_LENGTH = 420;               // meters per zone
-export const FINALE_ZONE_IDX = 8;             // 9th zone: SOLAR CORONA breach gauntlet
-export const FINALE_ALTITUDE = ZONE_COUNT * 3 * ZONE_LENGTH; // 10,080m (3 full 8-zone loops)
-export const SUMMIT_ALTITUDE = 10500;         // 3 loops x 8 zones + 420m Solar Corona (~7.5 min 1CC)
-export const SUMMIT_APPROACH_ALT = 10200;     // surface warning banner
-export const SUMMIT_OPEN_ALT = 10435;         // cavern walls begin flaring open into sky
+export const FINALE_ZONE_IDX = 8;             // 9th cavern: SOLAR CORONA breach gauntlet
+export const FINALE_ALTITUDE = ZONE_COUNT * ZONE_LENGTH; // 3,360m (1 full 8-biome ascent)
+export const SUMMIT_ALTITUDE = FINALE_ALTITUDE + ZONE_LENGTH; // 3,780m (all 9 caverns, ~3.7 min 1CC)
+export const SUMMIT_APPROACH_ALT = SUMMIT_ALTITUDE - 300;     // surface warning banner (3,480m)
+export const SUMMIT_OPEN_ALT = SUMMIT_ALTITUDE - 65;          // cavern walls begin flaring open into sky (3,715m)
 export const SUMMIT_CLEAR_BONUS = 10000;
 export const SHELL_HALF = 1.55;
 
@@ -115,7 +115,7 @@ export const SEEKER_Y_SCALE = 0.72;
 
 export function zoneForDistance(m: number): { idx: number; loop: number; isFinale: boolean } {
   if (m >= FINALE_ALTITUDE) {
-    return { idx: FINALE_ZONE_IDX, loop: 4, isFinale: true };
+    return { idx: FINALE_ZONE_IDX, loop: 1, isFinale: true };
   }
   const raw = Math.floor(m / ZONE_LENGTH);
   return {
@@ -473,14 +473,12 @@ export class TerrapinSim {
   }
 
   /**
-   * V3 escalation curve up to SUMMIT_ALTITUDE (10,500m):
-   * - Loop 1 (0..2100m): 12.8 -> 25.6 rows/s
-   * - Loops 2-3 + Finale (2100..10500m): climbs to 37.8 rows/s
+   * Single-pass 9-cavern escalation curve up to SUMMIT_ALTITUDE (3,780m):
+   * Smoothly climbs from 12.8 rows/s (Moss Grotto) to 30.1 rows/s (Solar Corona breach).
    */
   getNominalScrollSpeed(dist = this.distance) {
-    const early = Math.min(1, dist / 2100);
-    const late = Math.max(0, Math.min(1, (dist - 2100) / (SUMMIT_ALTITUDE - 2100)));
-    return this.baseSpeed * (1 + early * 1.00 + late * 0.95);
+    const p = Math.max(0, Math.min(1, dist / SUMMIT_ALTITUDE));
+    return this.baseSpeed * (1 + p * 1.35);
   }
 
   getCurrentScrollSpeed(isAttract = this.state === STATES.ATTRACT) {
@@ -563,11 +561,11 @@ export class TerrapinSim {
       };
     }
 
-    // V3 escalation: tunnel narrows from 27 -> 17 in Loop 1, then down to 14 in Loops 2-3 / Finale
-    const diff = Math.min(1, this.distance / 2300);
-    const lateRamp = Math.max(0, Math.min(1, (this.distance - 2100) / (SUMMIT_ALTITUDE - 2100)));
-    const minW = Math.max(14, Math.round(27 - diff * 10 - lateRamp * 3));
-    const maxW = Math.max(19, Math.round(33 - diff * 10 - lateRamp * 4));
+    // Single-pass 9-cavern escalation: tunnel narrows smoothly from 27..33 down to 15..20 by Solar Corona
+    const diff = Math.min(1, this.distance / FINALE_ALTITUDE);
+    const lateRamp = Math.max(0, Math.min(1, (this.distance - 1680) / (SUMMIT_ALTITUDE - 1680)));
+    const minW = Math.max(15, Math.round(27 - diff * 9 - lateRamp * 3));
+    const maxW = Math.max(20, Math.round(33 - diff * 9 - lateRamp * 4));
 
     if (isSafeIntro) {
       this.tunnelCenter = COLS / 2;

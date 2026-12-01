@@ -491,7 +491,7 @@ function renderHud(sink: SceneDrawSink, f: RenderFrameState, p: PhosphorPalette)
     const zPal = p.zones[sim.zoneIdx] || p.zones[0];
     const zTag = sim.zoneIdx === FINALE_ZONE_IDX
       ? `BREACH:${zPal.name}`
-      : `L${sim.loopCount} Z${sim.zoneIdx + 1}:${zPal.name}`;
+      : `Z${sim.zoneIdx + 1}/9:${zPal.name}`;
     drawStr(sink, cellW, cellH, zTag, 1, 1.32, zPal.wallEdge, 6);
     if (sim.combo > 0) {
       const barFill = Math.ceil((sim.comboTimer / 3.2) * 8);

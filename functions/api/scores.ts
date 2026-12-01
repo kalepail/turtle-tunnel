@@ -13,7 +13,7 @@ interface ScoreEntry {
 const KV_KEY = 'top_scores_v2';
 const MAX_ENTRIES = 10;
 const MAX_SCORE = 5000000;
-const MAX_DEPTH = 10500;
+const MAX_DEPTH = 3780;
 const MAX_ZERO_DEPTH_SCORE = 25000;
 
 const DEFAULT_SCORES: ScoreEntry[] = [
