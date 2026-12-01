@@ -23,3 +23,10 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 *.swp
+
+# Xcode / iOS build artifacts
+xcuserdata/
+*.xcworkspace/xcuserdata/
+ios/TerrapinTunnel.xcodeproj/
+ios/build/
+DerivedData/
