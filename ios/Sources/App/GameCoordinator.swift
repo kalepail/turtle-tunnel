@@ -104,6 +104,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     // Fixed-timestep loop state (matches src/main.ts phase: accumulator starts at FIXED_DT)
     private var lastDisplayTargetTs: CFTimeInterval = 0
     private var accumulator: Double = SimConst.fixedDt
+    private var pendingRenderAlpha: Double = 1.0
     private var renderDirty: Bool = true
     private var lastRenderedState: GameState = .attract
     private var probePublishCounter: Int = 0
@@ -273,9 +274,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         mtkView.device = device
         mtkView.colorPixelFormat = .bgra8Unorm
         mtkView.framebufferOnly = true
+        mtkView.autoResizeDrawable = false
         mtkView.clearColor = MTLClearColor(red: 0.016, green: 0.027, blue: 0.024, alpha: 1.0)
-        // Drive draws explicitly from our CADisplayLink so we use vsync targetTimestamp deltas
-        // and can step down cleanly to 15 Hz during idle PAUSED/GAMEOVER states.
+        // Drive draws explicitly via mtkView.draw() from CADisplayLink so MTKView properly
+        // acquires and releases currentDrawable on every frame (preventing IOFence deadlock)
+        // while keeping vsync targetTimestamp deltas and 15 Hz idle stepping.
         mtkView.isPaused = true
         mtkView.enableSetNeedsDisplay = false
         mtkView.delegate = self
@@ -358,9 +361,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 sim.state = .paused
                 audio.setMusicMode(.paused)
                 syncFlightChrome()
-                // Draw one clean PAUSED frame for the app switcher before halting link
-                if let view = boundMetalView {
-                    renderCurrentFrame(in: view, alpha: 1.0)
+                // Only draw a clean PAUSED frame if not already in background (Metal rejects background GPU commits)
+                if UIApplication.shared.applicationState != .background, let view = boundMetalView {
+                    requestFrameDraw(in: view, alpha: 1.0)
                 }
             }
             displayLink?.isPaused = true
@@ -990,10 +993,19 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         lastRenderedState = sim.state
 
         let renderAlpha = max(0.0, min(1.0, accumulator / SimConst.fixedDt))
-        renderCurrentFrame(in: view, alpha: renderAlpha)
+        requestFrameDraw(in: view, alpha: renderAlpha)
     }
 
-    private func renderCurrentFrame(in view: MTKView, alpha: Double) {
+    private func requestFrameDraw(in view: MTKView, alpha: Double) {
+        guard !view.bounds.isEmpty, view.drawableSize.width > 0, view.drawableSize.height > 0 else { return }
+        pendingRenderAlpha = alpha
+        // MUST go through MTKView.draw() so MTKView resets its cached _currentDrawable
+        // after draw(in:) returns; accessing view.currentDrawable outside draw() reuses
+        // the same IOSurface every frame and triggers an Apple Silicon IOFence GPU hang.
+        view.draw()
+    }
+
+    private func performMetalRender(in view: MTKView, alpha: Double) {
         guard let renderer else { return }
         flushDeckPuckOncePerFrame()
         populateFrameState(alpha: alpha)
@@ -1019,7 +1031,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     public func draw(in view: MTKView) {
-        // Explicit draws driven by CADisplayLink
+        performMetalRender(in: view, alpha: pendingRenderAlpha)
     }
 
     // MARK: - Simulation Helpers & Visual FX (Single-Owner Zero-CoW Mutations)

@@ -264,20 +264,24 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
     /// Renders a full frame into an MTKView drawable.
     /// Waits on the triple-buffer semaphore BEFORE acquiring `view.currentDrawable` so
     /// we never starve the CAMetalLayer drawable pool while a GPU frame is still retiring.
+    /// Must be invoked from `MTKViewDelegate.draw(in:)` so `MTKView` releases its cached
+    /// `_currentDrawable` after each frame.
     @MainActor
     @discardableResult
     public func render(frame f: RenderFrameState, in view: MTKView) -> SceneRenderResult {
-        frameSemaphore.wait()
-        guard let drawable = view.currentDrawable else {
-            frameSemaphore.signal()
-            return SceneRenderResult(interpA: f.alpha, visualBankDir: sceneState.visualBankDir)
+        autoreleasepool {
+            frameSemaphore.wait()
+            guard let drawable = view.currentDrawable else {
+                frameSemaphore.signal()
+                return SceneRenderResult(interpA: f.alpha, visualBankDir: sceneState.visualBankDir)
+            }
+            return renderToTextureAcquired(
+                frame: f,
+                targetTexture: drawable.texture,
+                presentDrawable: drawable,
+                waitUntilCompleted: false
+            )
         }
-        return renderToTextureAcquired(
-            frame: f,
-            targetTexture: drawable.texture,
-            presentDrawable: drawable,
-            waitUntilCompleted: false
-        )
     }
 
     /// Renders a full frame into an arbitrary Metal texture (useful for offscreen tests & snapshots).

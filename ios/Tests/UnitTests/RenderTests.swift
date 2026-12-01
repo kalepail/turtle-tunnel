@@ -1,5 +1,6 @@
 import XCTest
 import Metal
+import MetalKit
 @testable import TerrapinTunnel
 
 // =============================================================================
@@ -607,5 +608,53 @@ final class RenderTests: XCTestCase {
             instanceCount: 842
         )
         return f
+    }
+
+    @MainActor
+    func testManualMTKViewDrawAcquiresFreshDrawablePerFrameAndRoutesThroughDelegate() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal device available")
+        }
+
+        // Verify GameCoordinator configures MTKView for explicit view.draw() -> draw(in:) rendering
+        let coord = GameCoordinator()
+        let coordView = MTKView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), device: device)
+        coordView.drawableSize = CGSize(width: 640, height: 960)
+        coord.attachMetalView(coordView)
+        XCTAssertTrue(coordView.isPaused)
+        XCTAssertFalse(coordView.enableSetNeedsDisplay)
+        XCTAssertFalse(coordView.autoResizeDrawable)
+        XCTAssertTrue(coordView.delegate === coord)
+
+        // Calling draw() must actually invoke GameCoordinator.draw(in:) and render instances
+        coordView.draw()
+        let statsAfterFirst = coord.renderer?.getStats()
+        XCTAssertGreaterThan(statsAfterFirst?.lastFrameInstances ?? 0, 100, "MTKView.draw() must execute GameCoordinator.draw(in:)")
+
+        // Verify MTKView releases its cached _currentDrawable between explicit view.draw() calls
+        final class DrawableCaptureDelegate: NSObject, MTKViewDelegate {
+            var seenDrawables: [ObjectIdentifier] = []
+            func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+            func draw(in view: MTKView) {
+                if let drawable = view.currentDrawable {
+                    seenDrawables.append(ObjectIdentifier(drawable))
+                }
+            }
+        }
+        let probeView = MTKView(frame: CGRect(x: 0, y: 0, width: 128, height: 128), device: device)
+        probeView.isPaused = true
+        probeView.enableSetNeedsDisplay = false
+        probeView.drawableSize = CGSize(width: 128, height: 128)
+        let probeDelegate = DrawableCaptureDelegate()
+        probeView.delegate = probeDelegate
+
+        probeView.draw()
+        probeView.draw()
+        XCTAssertEqual(probeDelegate.seenDrawables.count, 2)
+        XCTAssertNotEqual(
+            probeDelegate.seenDrawables[0],
+            probeDelegate.seenDrawables[1],
+            "Consecutive MTKView.draw() calls must acquire distinct CAMetalDrawable instances to prevent Apple Silicon IOFence deadlocks"
+        )
     }
 }
