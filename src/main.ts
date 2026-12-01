@@ -339,9 +339,12 @@ function resizeCanvas() {
   const housingPadY = sumPadBorder(crtHousing, 'y');
   const wellPadX = sumPadBorder(crtWell, 'x');
   const wellPadY = sumPadBorder(crtWell, 'y');
+  const screenPadX = sumPadBorder(crtScreen, 'x');
+  const screenPadY = sumPadBorder(crtScreen, 'y');
+  const edgeSlack = (layoutMode === 'portrait' || layoutMode === 'landscape') ? 0 : 2;
 
-  const chromeX = wrapPadX + housingPadX + wellPadX + 2;
-  const chromeY = wrapPadY + housingPadY + wellPadY + 2;
+  const chromeX = wrapPadX + housingPadX + wellPadX + screenPadX + edgeSlack;
+  const chromeY = wrapPadY + housingPadY + wellPadY + screenPadY + edgeSlack;
 
   let availW = Math.max(200, vw - chromeX);
   let availH = Math.max(180, vh - chromeY);
@@ -349,7 +352,7 @@ function resizeCanvas() {
   touchDeckVisible = false;
 
   if (layoutMode === 'portrait') {
-    const topH = Math.max(40, crtTopBar.getBoundingClientRect().height || 43);
+    const topH = Math.max(44, crtTopBar.getBoundingClientRect().height || 58);
     availH = Math.max(180, vh - chromeY - topH);
     // Slightly taller VGA-style monospace ratio (9:16 = 0.5625) maximizes glyph size on narrow phones
     targetRatio = vw <= 430 ? 0.565 : 0.585;
@@ -368,9 +371,8 @@ function resizeCanvas() {
     touchDeck.classList.toggle('visible', touchDeckVisible);
   } else if (layoutMode === 'landscape') {
     touchDeck.classList.remove('visible');
-    const railGap = 16;
-    const railMin = Math.min(112, Math.max(68, Math.floor(vw * 0.125)));
-    availW = Math.max(180, vw - chromeX - railMin * 2 - railGap);
+    const railMin = Math.min(120, Math.max(76, Math.floor(vw * 0.135)));
+    availW = Math.max(180, vw - chromeX - railMin * 2);
     availH = Math.max(160, vh - chromeY);
     targetRatio = 0.605;
   } else {

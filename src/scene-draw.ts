@@ -459,43 +459,46 @@ function renderHud(sink: SceneDrawSink, f: RenderFrameState, p: PhosphorPalette)
   const depthStr = String(Math.floor(sim.distance)).padStart(4, '0') + 'm';
   const mult = sim.getMultiplier();
 
-  drawStr(sink, cellW, cellH, 'SCORE', 1, 0.25, p.hudDim, 0);
-  drawStr(sink, cellW, cellH, scoreStr, 7, 0.25, p.hudBright, 9);
-  drawStr(sink, cellW, cellH, 'ALT', 16, 0.25, p.hudDim, 0);
+  drawStr(sink, cellW, cellH, 'SCORE', 1, 0.34, p.hudDim, 0);
+  drawStr(sink, cellW, cellH, scoreStr, 7, 0.34, p.hudBright, 9);
+  drawStr(sink, cellW, cellH, 'ALT', 16, 0.34, p.hudDim, 0);
   if (sim.state === STATES.FREE_SKY) {
-    drawStr(sink, cellW, cellH, 'SUMMIT', 20, 0.25, p.hudBright, 10);
+    drawStr(sink, cellW, cellH, 'SUMMIT', 20, 0.34, p.hudBright, 10);
   } else {
-    drawStr(sink, cellW, cellH, depthStr, 20, 0.25, p.star, 8);
-    drawStr(sink, cellW, cellH, `x${mult}`, 28, 0.25, mult > 1 ? p.double : p.hudDim, mult > 1 ? 10 : 0);
+    drawStr(sink, cellW, cellH, depthStr, 20, 0.34, p.star, 8);
+    drawStr(sink, cellW, cellH, `x${mult}`, 28, 0.34, mult > 1 ? p.double : p.hudDim, mult > 1 ? 10 : 0);
   }
-  drawStr(sink, cellW, cellH, 'HIGH', 39, 0.25, p.hudDim, 0);
-  drawStr(sink, cellW, cellH, bestStr, 44, 0.25, p.hud, 7);
+  const highCol = COLS - 1 - 5 - bestStr.length;
+  drawStr(sink, cellW, cellH, 'HIGH', highCol, 0.34, p.hudDim, 0);
+  drawStr(sink, cellW, cellH, bestStr, highCol + 5, 0.34, p.hud, 7);
 
   if (sim.state === STATES.FREE_SKY) {
     const phaseLabel = sim.skyTime < 18
       ? 'OPEN SKY // ABOVE THE CLOUDS'
       : (sim.skyTime < 42 ? 'STRATOSPHERE // FADING INTO SPACE' : 'DEEP SPACE // FREE FLIGHT');
-    drawStr(sink, cellW, cellH, phaseLabel, 1, 1.25, p.hudBright, 6);
+    drawStr(sink, cellW, cellH, phaseLabel, 1, 1.32, p.hudBright, 6);
   } else {
     const zPal = p.zones[sim.zoneIdx] || p.zones[0];
     const zTag = sim.zoneIdx === FINALE_ZONE_IDX
       ? `BREACH:${zPal.name}`
       : `L${sim.loopCount} Z${sim.zoneIdx + 1}:${zPal.name}`;
-    drawStr(sink, cellW, cellH, zTag, 1, 1.25, zPal.wallEdge, 6);
+    drawStr(sink, cellW, cellH, zTag, 1, 1.32, zPal.wallEdge, 6);
     if (sim.combo > 0) {
       const barFill = Math.ceil((sim.comboTimer / 3.2) * 8);
       const bar = '#'.repeat(barFill) + '.'.repeat(8 - barFill);
-      drawStr(sink, cellW, cellH, `COMBO ${String(sim.combo).padStart(2, '0')} [${bar}]`, 31, 1.25, p.star, 7);
+      const comboTxt = `COMBO ${String(sim.combo).padStart(2, '0')} [${bar}]`;
+      drawStr(sink, cellW, cellH, comboTxt, COLS - 1 - comboTxt.length, 1.32, p.star, 7);
     } else {
       const spdKts = Math.round(sim.getNominalScrollSpeed(sim.distance) * 10);
-      drawStr(sink, cellW, cellH, `VEL:${spdKts}KT`, 43, 1.25, p.hudDim, 0);
+      const velTxt = `VEL:${spdKts}KT`;
+      drawStr(sink, cellW, cellH, velTxt, COLS - 1 - velTxt.length, 1.32, p.hudDim, 0);
     }
   }
 
-  drawStr(sink, cellW, cellH, TOP_RULE, 0, 2.2, p.hudDim, 0);
-  drawStr(sink, cellW, cellH, BOT_RULE, 0, PLAY_BOT, p.hudDim, 0);
+  drawStr(sink, cellW, cellH, TOP_RULE, 0, 2.25, p.hudDim, 0);
+  drawStr(sink, cellW, cellH, BOT_RULE, 0, PLAY_BOT - 0.04, p.hudDim, 0);
 
-  const botRow = PLAY_BOT + 0.72;
+  const botRow = PLAY_BOT + 0.65;
   if (sim.state === STATES.FREE_SKY) {
     drawStr(sink, cellW, cellH, 'SUMMIT CLEARED', 1, botRow, p.star, 8);
     const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';
