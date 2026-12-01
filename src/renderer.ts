@@ -1,5 +1,6 @@
 import {
   PLAY_TOP,
+  STATES,
   TerrapinSim,
 } from './game-core.ts';
 import { GlyphAtlas } from './glyph-atlas.ts';
@@ -430,6 +431,7 @@ export function createRenderer(
     clientX: number,
     clientY: number,
   ): VictoryAction | null {
+    if (sim.state !== STATES.FREE_SKY) return null;
     const rect = rectCache.getRect(canvas);
     return hitTestVictoryButtons(sim, sceneState, rect, showVictoryPlaque, hasSeenTouch, clientX, clientY);
   }

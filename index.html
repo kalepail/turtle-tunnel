@@ -168,26 +168,29 @@
 </div>
 
 <div class="initials-overlay" id="initialsOverlay" role="dialog" aria-modal="true" aria-labelledby="initialsTitle">
-  <div class="initials-box">
+  <form class="initials-box" id="initialsForm" novalidate>
     <div class="ascii-rule" aria-hidden="true">+==========================+</div>
     <div class="initials-title" id="initialsTitle">*** NEW HIGH SCORE ***</div>
-    <input
-      id="initialsInput"
-      class="initials-input"
-      type="text"
-      inputmode="text"
-      enterkeyhint="done"
-      autocapitalize="characters"
-      maxlength="3"
-      autocomplete="off"
-      spellcheck="false"
-      value="AAA"
-      aria-label="Enter 3-letter arcade initials"
-    />
-    <div class="initials-sub">ENTER 3 INITIALS</div>
-    <button id="initialsSave" class="initials-save" type="button">[ SAVE SCORE ]</button>
+    <label class="initials-field" for="initialsInput">
+      <input
+        id="initialsInput"
+        class="initials-input"
+        type="text"
+        inputmode="text"
+        enterkeyhint="done"
+        autocapitalize="characters"
+        autocorrect="off"
+        maxlength="3"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="AAA"
+        aria-label="Enter 3-letter arcade initials"
+      />
+      <span class="initials-sub" id="initialsSub">ENTER 3 INITIALS</span>
+    </label>
+    <button id="initialsSave" class="initials-save" type="submit">[ SAVE SCORE ]</button>
     <div class="ascii-rule" aria-hidden="true">+==========================+</div>
-  </div>
+  </form>
 </div>
 <script type="module" src="/src/main.ts"></script>
 </body>

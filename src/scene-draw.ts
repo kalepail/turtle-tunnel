@@ -43,11 +43,11 @@ const TITLE_ART = [
   '  |_| |_____|_| \\_\\_| \\_\\_| |_|_|   |___|_| \\_|',
 ];
 
-const BG_DARK_PLAQUE = 'rgba(4, 9, 6, 0.78)';
+const BG_DARK_PLAQUE = 'rgba(4, 9, 6, 0.55)';
 const BG_DARK_ATTRACT = 'rgba(3, 8, 5, 0.84)';
-const BG_DARK_PAUSE = 'rgba(3, 8, 5, 0.92)';
+const BG_DARK_PAUSE = 'rgba(3, 8, 5, 0.65)';
 const BG_DARK_GAMEOVER = 'rgba(4, 7, 6, 0.92)';
-const BG_DARK_BANNER = 'rgba(4, 9, 6, 0.90)';
+const BG_DARK_BANNER = 'rgba(4, 9, 6, 0.46)';
 const CHRONO_TINT = 'rgba(102, 168, 255, 0.06)';
 
 const VICTORY_ITEMS: ReadonlyArray<{ id: VictoryButton['id']; label: string; hoverLabel: string; colOffset: number }> = [
@@ -232,26 +232,32 @@ export function hitTestVictoryButtons(
   return null;
 }
 
+const WALL_Z3 = '+=|O';
+const WALL_Z5 = '/\\^*';
+const WALL_Z6 = '~:;#';
+const WALL_Z8 = '*%#=';
+const WALL_EDGE = '#%][|H#';
+const WALL_MID = '#%@=#';
+const WALL_OUTER = '%#:+#';
+const SEEKER_ARROWS = '>\\v/<\\^/';
+
 export function wallChar(seed: number, depthFromEdge: number, zone: number): string {
   if (depthFromEdge === 0) {
     if (zone === 2) return seed % 2 === 0 ? '[' : ']';
-    if (zone === 3) return ['+', '=', '|', 'O'][seed & 3];
-    if (zone === 5) return ['/', '\\', '^', '*'][seed & 3];
-    if (zone === 6) return ['~', ':', ';', '#'][seed & 3];
-    if (zone === 8) return ['*', '%', '#', '='][seed & 3];
-    const edges = ['#', '%', ']', '[', '|', 'H', '#'];
-    return edges[seed % edges.length];
+    if (zone === 3) return WALL_Z3[seed & 3];
+    if (zone === 5) return WALL_Z5[seed & 3];
+    if (zone === 6) return WALL_Z6[seed & 3];
+    if (zone === 8) return WALL_Z8[seed & 3];
+    return WALL_EDGE[seed % WALL_EDGE.length];
   }
   if (depthFromEdge === 1) {
     if (zone === 1 || zone === 5) return seed % 3 === 0 ? '/' : '#';
     if (zone === 3) return seed % 3 === 0 ? '+' : '=';
     if (zone === 6) return seed % 3 === 0 ? ':' : '%';
-    const mids = ['#', '%', '@', '=', '#'];
-    return mids[seed % mids.length];
+    return WALL_MID[seed % WALL_MID.length];
   }
   if (depthFromEdge === 2) {
-    const outer = ['%', '#', ':', '+', '#'];
-    return outer[seed % outer.length];
+    return WALL_OUTER[seed % WALL_OUTER.length];
   }
   return (seed & 7) === 0 ? ':' : ((seed & 3) === 0 ? '%' : '#');
 }
@@ -260,7 +266,7 @@ export function seekerGlyph(ang: number): string {
   // Quantize direction into 8 crisp ASCII arrowheads
   const a = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const oct = Math.round(a / (Math.PI / 4)) & 7;
-  return ['>', '\\', 'v', '/', '<', '\\', '^', '/'][oct];
+  return SEEKER_ARROWS[oct];
 }
 
 /**
@@ -736,8 +742,10 @@ export function renderScene(
     ? 1
     : Math.max(0, Math.min(1, f.alpha));
 
-  // Interpolated turtle position used consistently by the ship, sonar, and all lock-on/tether lines
-  const turtleAlpha = (f.pointerActive || t.pointerDriven) ? 1 : interpA;
+  // Unified interpolation clock for turtle, walls, hazards, sonar, and lock-on/tether lines:
+  // keeps visual collision boundaries in exact phase on 60 Hz (alpha=1.000) and eliminates
+  // 60 Hz avatar stair-stepping on 80-240 Hz displays.
+  const turtleAlpha = interpA;
   const turtleX = f.prevTurtleX + (t.x - f.prevTurtleX) * turtleAlpha;
   const turtleY = f.prevTurtleY + (t.y - f.prevTurtleY) * turtleAlpha;
 
@@ -1178,19 +1186,21 @@ export function renderScene(
     renderFreeSkyVictoryPlaque(sink, state, f, p);
   } else if (f.bannerTimer > 0 && sim.state === STATES.PLAYING) {
     sink.setAlpha(Math.min(1, f.bannerTimer * 1.5));
-    const by = PLAY_TOP + 5.5;
-    const boxW = Math.max(f.bannerText.length, f.bannerSub.length) + 6;
+    const hasSub = f.bannerSub.length > 0;
+    const by = PLAY_TOP + 0.65;
+    const boxH = hasSub ? 2.15 : 1.15;
+    const contentW = Math.max(f.bannerText.length, f.bannerSub.length);
+    const boxW = Math.min(COLS - 2, contentW + 4);
     const bx = Math.floor((COLS - boxW) / 2);
-    sink.fillRect(bx * cellW, by * cellH, boxW * cellW, 4 * cellH, BG_DARK_BANNER);
-    const rule = '+' + '-'.repeat(boxW - 2) + '+';
-    drawStr(sink, cellW, cellH, rule, bx, by, p.hud, 8);
-    drawChar(sink, cellW, cellH, '|', bx, by + 1, p.hud, 6);
-    drawChar(sink, cellW, cellH, '|', bx + boxW - 1, by + 1, p.hud, 6);
-    drawChar(sink, cellW, cellH, '|', bx, by + 2, p.hud, 6);
-    drawChar(sink, cellW, cellH, '|', bx + boxW - 1, by + 2, p.hud, 6);
-    drawStr(sink, cellW, cellH, f.bannerText, COLS / 2, by + 1, p.hudBright, 12, true);
-    if (f.bannerSub) drawStr(sink, cellW, cellH, f.bannerSub, COLS / 2, by + 2, p.star, 8, true);
-    drawStr(sink, cellW, cellH, rule, bx, by + 3, p.hud, 8);
+    sink.fillRect(bx * cellW, by * cellH, boxW * cellW, boxH * cellH, BG_DARK_BANNER);
+    drawChar(sink, cellW, cellH, '|', bx, by + 0.08, p.hud, 4);
+    drawChar(sink, cellW, cellH, '|', bx + boxW - 1, by + 0.08, p.hud, 4);
+    drawStr(sink, cellW, cellH, f.bannerText, COLS / 2, by + 0.08, p.hudBright, 10, true);
+    if (hasSub) {
+      drawChar(sink, cellW, cellH, '|', bx, by + 1.08, p.hud, 4);
+      drawChar(sink, cellW, cellH, '|', bx + boxW - 1, by + 1.08, p.hud, 4);
+      drawStr(sink, cellW, cellH, f.bannerSub, COLS / 2, by + 1.08, p.star, 6, true);
+    }
     sink.setAlpha(1);
   }
 

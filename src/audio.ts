@@ -144,7 +144,6 @@ export function createAudioEngine(): AudioEngineApi {
   let backgrounded = false;
   let musicMode: MusicMode = 'silent';
   let trackIdx = 0;
-  let nextTrackWarmed = false;
   let useProceduralFallback = false;
   let mediaElementUnlocked = false;
   let lastPlayRejected = false;
@@ -176,18 +175,6 @@ export function createAudioEngine(): AudioEngineApi {
     }
   }
 
-  function warmNextTrackCache(): void {
-    if (nextTrackWarmed || THEME_TRACKS.length < 2) return;
-    nextTrackWarmed = true;
-    const nextUrl = THEME_TRACKS[1].url;
-    if (typeof fetch !== 'function') return;
-    void fetch(nextUrl)
-      .then((res) => (res.ok ? res.arrayBuffer() : undefined))
-      .catch(() => {
-        // Non-fatal: browser will fetch normally on track switch
-      });
-  }
-
   function ensureMusicElement(): HTMLAudioElement | null {
     if (musicEl || useProceduralFallback) return musicEl;
     if (typeof Audio === 'undefined') {
@@ -204,7 +191,6 @@ export function createAudioEngine(): AudioEngineApi {
     el.addEventListener('playing', () => {
       mediaElementUnlocked = true;
       lastPlayRejected = false;
-      warmNextTrackCache();
     });
     musicEl = el;
     return el;
@@ -238,13 +224,21 @@ export function createAudioEngine(): AudioEngineApi {
     return false;
   }
 
+  function holdGainAtNow(param: AudioParam, now: number): void {
+    if (typeof param.cancelAndHoldAtTime === 'function') {
+      param.cancelAndHoldAtTime(now);
+    } else {
+      const current = Math.max(0.0001, param.value);
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(current, now);
+    }
+  }
+
   function setSmoothGain(node: GainNode | null, target: number, rampSec: number): void {
     if (!actx || !node) return;
     const now = actx.currentTime;
     const safeTarget = Math.max(0.0001, target);
-    const current = Math.max(0.0001, node.gain.value);
-    node.gain.cancelScheduledValues(now);
-    node.gain.setValueAtTime(current, now);
+    holdGainAtNow(node.gain, now);
     if (rampSec <= 0.004) {
       node.gain.setValueAtTime(safeTarget, now);
     } else {
@@ -258,13 +252,11 @@ export function createAudioEngine(): AudioEngineApi {
     // Never let a shallower duck cut short a deeper active duck
     if (now < duckHoldUntil && gainTarget > activeDuckGain) return;
     const clamped = Math.max(0.18, Math.min(1.0, gainTarget));
-    const current = Math.max(0.0001, musicDuckGain.gain.value);
     const attackSec = 0.035;
     duckHoldUntil = now + attackSec + holdSec;
     activeDuckGain = clamped;
 
-    musicDuckGain.gain.cancelScheduledValues(now);
-    musicDuckGain.gain.setValueAtTime(current, now);
+    holdGainAtNow(musicDuckGain.gain, now);
     musicDuckGain.gain.linearRampToValueAtTime(clamped, now + attackSec);
     musicDuckGain.gain.setValueAtTime(clamped, now + attackSec + holdSec);
     musicDuckGain.gain.exponentialRampToValueAtTime(1.0, now + attackSec + holdSec + releaseSec);
@@ -589,6 +581,11 @@ export function createAudioEngine(): AudioEngineApi {
       if (shouldPlayMusic()) {
         startMediaElementPlayback(prev === 'paused' ? 0.12 : 0.22);
       }
+    } else if (backgrounded) {
+      clearPendingPause();
+      musicFadeTarget = 0.0001;
+      setSmoothGain(musicFadeGain, 0.0001, 0);
+      if (musicEl && !musicEl.paused) musicEl.pause();
     } else if (mode === 'paused') {
       fadeOutAndPauseMedia(0.08);
     } else if (mode === 'gameover') {
@@ -605,8 +602,12 @@ export function createAudioEngine(): AudioEngineApi {
     backgrounded = hidden;
     if (hidden) {
       pendingStartJingleAt = 0;
-      setSmoothGain(masterSumGain, 0.0001, 0.04);
-      fadeOutAndPauseMedia(0.05);
+      clearPendingPause();
+      musicFadeTarget = 0.0001;
+      // Pause synchronously on hide: iOS/Android freeze setTimeout immediately on app switch/lock
+      setSmoothGain(masterSumGain, 0.0001, 0);
+      setSmoothGain(musicFadeGain, 0.0001, 0);
+      if (musicEl && !musicEl.paused) musicEl.pause();
     } else {
       setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, 0.06);
       if (shouldPlayMusic()) {

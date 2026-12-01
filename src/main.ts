@@ -91,6 +91,7 @@ if (perfHudEnabled) {
 let ctx2d: CanvasRenderingContext2D | null = null;
 let renderBackend: 'webgl2' | 'canvas2d' = 'canvas2d';
 let renderer: CrtRenderer;
+let glContextLost = false;
 
 function replaceCanvasElement(): HTMLCanvasElement {
   const fresh = canvas.cloneNode(true) as HTMLCanvasElement;
@@ -133,6 +134,7 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
     const activeGl = gl;
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      glContextLost = true;
       clearAllInputs();
       if (sim.state === STATES.PLAYING && !autoPlayEnabled) {
         sim.state = STATES.PAUSED;
@@ -142,6 +144,10 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
       }
     });
     canvas.addEventListener('webglcontextrestored', () => {
+      glContextLost = false;
+      accumulator = 0;
+      lastTs = performance.now();
+      renderer.destroy?.();
       const rebuilt = createWebGLRenderer(canvas, activeGl);
       if (rebuilt) {
         renderer = rebuilt;
@@ -182,11 +188,13 @@ const btnMobInstall = byId<HTMLButtonElement>('btnMobInstall');
 const a2hsTip = byId<HTMLDivElement>('a2hsTip');
 const btnMobClose = byId<HTMLButtonElement>('btnMobClose');
 const initialsOverlay = byId<HTMLDivElement>('initialsOverlay');
+const initialsForm = byId<HTMLFormElement>('initialsForm');
 const initialsInput = byId<HTMLInputElement>('initialsInput');
-const initialsSave = byId<HTMLButtonElement>('initialsSave');
+const initialsSub = byId<HTMLSpanElement>('initialsSub');
+let pendingHighScore = false;
 
 interface PointerRecord { clientX: number; clientY: number; pointerType: string; }
-interface AnchorPointerOptions { skipRectRefresh?: boolean; }
+interface AnchorPointerOptions { skipRectRefresh?: boolean; preservePendingTarget?: boolean; }
 declare global {
   interface Window {
     __TERRAPIN__?: {
@@ -212,6 +220,7 @@ let crtBootComplete = false;
 let touchDeckVisible = false;
 let canvasRect: DOMRect | null = null;
 let touchDeckRect: DOMRect | null = null;
+let rectsDirty = false;
 let perfWatchdogStage: 0 | 1 = 0;
 let perfWatchdogTripped = false;
 let watchdogDprStepped = false;
@@ -229,13 +238,27 @@ let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coa
 let mobileFullscreen: MobileFullscreenController | null = null;
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
+let wakeLockWanted = false;
+let wakeLockRequesting = false;
 async function syncWakeLock(shouldHold: boolean): Promise<void> {
+  wakeLockWanted = shouldHold;
   if (!('wakeLock' in navigator) || !navigator.wakeLock) return;
   try {
-    if (shouldHold && !document.hidden) {
-      if (!wakeLockSentinel) {
-        wakeLockSentinel = await navigator.wakeLock.request('screen');
-        wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
+    if (wakeLockWanted && !document.hidden) {
+      if (wakeLockSentinel || wakeLockRequesting) return;
+      wakeLockRequesting = true;
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        sentinel.addEventListener('release', () => {
+          if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+        });
+        if (!wakeLockWanted || document.hidden || wakeLockSentinel) {
+          await sentinel.release();
+        } else {
+          wakeLockSentinel = sentinel;
+        }
+      } finally {
+        wakeLockRequesting = false;
       }
     } else if (wakeLockSentinel) {
       const s = wakeLockSentinel;
@@ -243,6 +266,7 @@ async function syncWakeLock(shouldHold: boolean): Promise<void> {
       await s.release();
     }
   } catch {
+    wakeLockRequesting = false;
     wakeLockSentinel = null;
   }
 }
@@ -273,7 +297,7 @@ function applyPhosphorChrome() {
 
 function getViewportSize() {
   const vv = window.visualViewport;
-  if (vv && document.activeElement !== initialsInput) {
+  if (vv && !pendingHighScore && document.activeElement !== initialsInput) {
     return { vw: Math.floor(vv.width), vh: Math.floor(vv.height) };
   }
   return { vw: window.innerWidth, vh: window.innerHeight };
@@ -290,8 +314,8 @@ function sumPadBorder(el: Element, axis: 'x' | 'y'): number {
 }
 
 function resizeCanvas() {
-  // Avoid collapsing canvas when mobile virtual keyboard pops up for high-score initials
-  if (document.activeElement === initialsInput) return;
+  // Avoid collapsing canvas when high-score modal / mobile virtual keyboard is active
+  if (pendingHighScore || document.activeElement === initialsInput) return;
 
   const { vw, vh } = getViewportSize();
   const prevLayoutMode = layoutMode;
@@ -459,17 +483,21 @@ function resizeCanvas() {
   glyphFontSize = Math.max(5.5, fontPx);
   glyphFont = `700 ${glyphFontSize.toFixed(2)}px ${fontFamily}`;
 
+  // Read geometry before mutating :root custom properties so style writes never force a second layout pass
+  canvasRect = getCanvasBounds();
+  touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
+  rectsDirty = false;
+
   // Proportional CRT glow & scanline pitch (computed after any desktop second shrink)
   glowScale = Math.max(0.32, Math.min(2.2, cellH / 19));
   const scanPitch = cellH < 12 ? 2 : (cellH > 32 ? 6 : 4);
   const scanAlpha = cellH < 12 ? 0.16 : 0.26;
-  document.documentElement.style.setProperty('--scan-pitch', `${scanPitch}px`);
-  document.documentElement.style.setProperty('--scan-alpha', String(scanAlpha));
-  document.documentElement.style.setProperty('--crt-cell-w', `${cellW.toFixed(2)}px`);
-  document.documentElement.style.setProperty('--crt-cell-h', `${cellH.toFixed(2)}px`);
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--scan-pitch', `${scanPitch}px`);
+  rootStyle.setProperty('--scan-alpha', String(scanAlpha));
+  rootStyle.setProperty('--crt-cell-w', `${cellW.toFixed(2)}px`);
+  rootStyle.setProperty('--crt-cell-h', `${cellH.toFixed(2)}px`);
 
-  canvasRect = getCanvasBounds();
-  touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
   if (chromeReady) updateSeedChrome();
   mobileFullscreen?.syncAfterResize();
   markRenderDirty();
@@ -501,6 +529,28 @@ function scheduleDebouncedResize() {
   }, RESIZE_DEBOUNCE_MS);
 }
 
+function syncInitialsOverlayViewport(): void {
+  if (!pendingHighScore) {
+    initialsOverlay.style.removeProperty('--initials-vv-top');
+    initialsOverlay.style.removeProperty('--initials-vv-left');
+    initialsOverlay.style.removeProperty('--initials-vv-width');
+    initialsOverlay.style.removeProperty('--initials-vv-height');
+    initialsOverlay.classList.remove('compact-kb');
+    return;
+  }
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const vvTop = Math.max(0, Math.round(vv.offsetTop));
+  const vvLeft = Math.max(0, Math.round(vv.offsetLeft));
+  const vvWidth = Math.max(1, Math.round(vv.width));
+  const vvHeight = Math.max(1, Math.round(vv.height));
+  initialsOverlay.style.setProperty('--initials-vv-top', `${vvTop}px`);
+  initialsOverlay.style.setProperty('--initials-vv-left', `${vvLeft}px`);
+  initialsOverlay.style.setProperty('--initials-vv-width', `${vvWidth}px`);
+  initialsOverlay.style.setProperty('--initials-vv-height', `${vvHeight}px`);
+  initialsOverlay.classList.toggle('compact-kb', vvHeight < 290);
+}
+
 mobileFullscreen = createMobileFullscreenController({
   btnFullscreen,
   btnMobInstall,
@@ -509,11 +559,20 @@ mobileFullscreen = createMobileFullscreenController({
 });
 
 window.addEventListener('resize', scheduleDebouncedResize);
+window.addEventListener('scroll', () => { rectsDirty = true; }, { passive: true, capture: true });
 window.addEventListener('orientationchange', () => {
+  rectsDirty = true;
   mobileFullscreen?.scheduleOrientationSettle();
 });
 if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', scheduleDebouncedResize);
+  window.visualViewport.addEventListener('resize', () => {
+    if (pendingHighScore) syncInitialsOverlayViewport();
+    scheduleDebouncedResize();
+  });
+  window.visualViewport.addEventListener('scroll', () => {
+    rectsDirty = true;
+    if (pendingHighScore) syncInitialsOverlayViewport();
+  }, { passive: true });
 }
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(scheduleDebouncedResize).observe(cabinetWrap);
@@ -525,16 +584,38 @@ resizeCanvas();
 // VERIFIED SEED BANK + URL QUERY SUPPORT (?seed=...&autoplay=1&perf=1)
 // =========================================================================
 const urlParams = initialParams;
+const SEED_STORAGE_KEY = 'terrapin_selected_seed';
+
+function readSavedSeed(): string | null {
+  try {
+    const raw = localStorage.getItem(SEED_STORAGE_KEY);
+    if (!raw || !raw.trim()) return null;
+    return normalizeSeedLabel(raw);
+  } catch {
+    return null;
+  }
+}
+
+function saveSelectedSeed(seed: string): void {
+  try {
+    localStorage.setItem(SEED_STORAGE_KEY, normalizeSeedLabel(seed));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 let verifiedSeeds = [
   'TERRAPIN-01', 'TERRAPIN-02', 'TERRAPIN-03', 'TERRAPIN-04',
   'TERRAPIN-05', 'TERRAPIN-08', 'TERRAPIN-09', 'TERRAPIN-12',
   'TERRAPIN-14', 'TERRAPIN-15', 'TERRAPIN-21', 'TERRAPIN-28',
   'TERRAPIN-30', 'TERRAPIN-35',
 ];
-let seedIdx = 0;
-let activeSeed = urlParams.get('seed')
-  ? normalizeSeedLabel(urlParams.get('seed'))
-  : verifiedSeeds[0];
+const urlSeedRaw = urlParams.get('seed');
+const savedSeed = urlSeedRaw ? null : readSavedSeed();
+let activeSeed = urlSeedRaw
+  ? normalizeSeedLabel(urlSeedRaw)
+  : (savedSeed || verifiedSeeds[0]);
+let seedIdx = Math.max(0, verifiedSeeds.indexOf(activeSeed));
 let autoPlayEnabled = urlParams.get('autoplay') === '1' || urlParams.get('autoplay') === 'true';
 let previewSummitMode = urlParams.get('preview') === 'summit';
 const startParamRaw = urlParams.get('start');
@@ -582,19 +663,23 @@ function updateSeedChrome() {
 async function loadVerifiedSeeds() {
   if (!window.location.protocol.startsWith('http')) return;
   try {
-    const res = await fetch('./seeds.json', { cache: 'no-store' });
+    const res = await fetch('./seeds.json');
     if (!res.ok) return;
     const data = (await res.json()) as SeedManifest;
     if (Array.isArray(data.seeds) && data.seeds.length > 0) {
-      verifiedSeeds = data.seeds.map((s) => (typeof s === 'string' ? s : s.id));
-      if (!urlParams.get('seed')) {
-        activeSeed = verifiedSeeds[0];
+      verifiedSeeds = data.seeds.map((s) => normalizeSeedLabel(typeof s === 'string' ? s : s.id));
+      const existingIdx = verifiedSeeds.indexOf(activeSeed);
+      if (existingIdx >= 0) {
+        seedIdx = existingIdx;
+      } else if (!urlSeedRaw && sim.state === STATES.ATTRACT) {
+        const nextSeed = verifiedSeeds[0];
         seedIdx = 0;
-        if (sim.state === STATES.ATTRACT) {
+        if (nextSeed !== activeSeed) {
+          activeSeed = nextSeed;
           resetGame(STATES.ATTRACT, activeSeed);
         }
-        updateSeedChrome();
       }
+      updateSeedChrome();
     }
   } catch (_) {
     // Keep built-in fallback list
@@ -604,23 +689,67 @@ async function loadVerifiedSeeds() {
 
 let highScores: HighScoreEntry[] = loadLocalHighScores();
 let leaderboardGlobal = false;
+const sessionSubmissions: HighScoreEntry[] = [];
+let leaderboardSeq = 0;
+let leaderboardInFlight = false;
+let lastLeaderboardFetchAt = 0;
+let lastSavedScoresJson = '';
+const LEADERBOARD_FETCH_COOLDOWN_MS = 30_000;
 
-async function fetchGlobalScores(): Promise<void> {
-  const result = await fetchGlobalScoresApi();
-  if (result) {
-    highScores = result.scores;
-    leaderboardGlobal = result.global;
+function mergeHighScores(incoming: HighScoreEntry[], extras: HighScoreEntry[]): HighScoreEntry[] {
+  const seen = new Set<string>();
+  const combined: HighScoreEntry[] = [];
+  const add = (entry: HighScoreEntry) => {
+    const key = `${entry.name}|${entry.score}|${entry.depth}|${entry.seed}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    combined.push(entry);
+  };
+  for (const e of incoming) add(e);
+  for (const e of extras) add(e);
+  combined.sort((a, b) => b.score - a.score);
+  return combined.slice(0, 5);
+}
+
+function persistScoresIfChanged(list: HighScoreEntry[]): void {
+  const json = JSON.stringify(list);
+  if (json === lastSavedScoresJson) return;
+  lastSavedScoresJson = json;
+  saveLocalHighScores(list);
+}
+
+async function fetchGlobalScores(force = false): Promise<void> {
+  const now = performance.now();
+  if (leaderboardInFlight) return;
+  if (!force && lastLeaderboardFetchAt > 0 && (now - lastLeaderboardFetchAt) < LEADERBOARD_FETCH_COOLDOWN_MS) {
+    return;
+  }
+  leaderboardInFlight = true;
+  const reqSeq = ++leaderboardSeq;
+  try {
+    const result = await fetchGlobalScoresApi();
+    if (!result || reqSeq !== leaderboardSeq) return;
+    lastLeaderboardFetchAt = performance.now();
+    // Never let a non-global fallback response wipe a player's local high scores
+    if (!result.global) return;
+    highScores = mergeHighScores(result.scores, sessionSubmissions);
+    leaderboardGlobal = true;
+    persistScoresIfChanged(highScores);
     markRenderDirty();
+  } finally {
+    leaderboardInFlight = false;
   }
 }
 
 async function postGlobalScore(entry: HighScoreEntry): Promise<void> {
+  const reqSeq = ++leaderboardSeq;
   const result = await postGlobalScoreApi(entry);
-  if (result) {
-    highScores = result.scores;
-    leaderboardGlobal = result.global;
-    markRenderDirty();
-  }
+  if (!result || reqSeq !== leaderboardSeq || !result.global) return;
+  lastLeaderboardFetchAt = performance.now();
+  highScores = mergeHighScores(result.scores, sessionSubmissions);
+  leaderboardGlobal = true;
+  persistScoresIfChanged(highScores);
+  markRenderDirty();
 }
 
 // =========================================================================
@@ -640,7 +769,6 @@ let flashColor = '#ffffff';
 let bannerText = '';
 let bannerSub = '';
 let bannerTimer = 0;
-let pendingHighScore = false;
 let pendingVictoryPromptTimer = 0;
 let runUsedPreview = false;
 let runUsedAutoPlay = autoPlayEnabled;
@@ -790,24 +918,94 @@ function syncPauseChrome(): void {
 
 function readSavedInitials(): string {
   try {
-    return (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
+    const clean = (localStorage.getItem('terrapin_last_initials') || 'AAA')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 3);
+    return clean ? clean.padEnd(3, 'A') : 'AAA';
   } catch {
     return 'AAA';
   }
 }
 
-function openHighScorePrompt(): void {
+function isTouchInputMode(): boolean {
+  return hasSeenTouch || Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+}
+
+function focusInitialsInput(): void {
+  try {
+    initialsInput.focus({ preventScroll: true });
+  } catch {
+    initialsInput.focus();
+  }
+}
+
+function syncInitialsPromptText(): void {
+  const saved = readSavedInitials();
+  const typed = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+  const isFocused = document.activeElement === initialsInput;
+  initialsOverlay.classList.toggle('input-focused', isFocused);
+  if (isTouchInputMode()) {
+    if (isFocused) {
+      initialsSub.textContent = typed.length >= 3
+        ? 'TAP SAVE OR DONE'
+        : 'TYPE UP TO 3 INITIALS';
+    } else if (typed.length > 0) {
+      initialsSub.textContent = 'TAP BOX TO EDIT';
+    } else {
+      initialsSub.textContent = `TAP BOX TO TYPE • DEFAULT ${saved}`;
+    }
+  } else {
+    initialsSub.textContent = typed.length > 0
+      ? 'PRESS ENTER TO SAVE'
+      : `TYPE 3 INITIALS • DEFAULT ${saved}`;
+  }
+}
+
+function closeInitialsModal(restoreLayout = true): void {
+  pendingHighScore = false;
+  initialsOverlay.classList.remove('active', 'input-focused', 'compact-kb');
+  if (document.activeElement === initialsInput) {
+    initialsInput.blur();
+  }
+  syncInitialsOverlayViewport();
+  if (window.scrollY !== 0 || window.scrollX !== 0) {
+    window.scrollTo(0, 0);
+  }
+  if (restoreLayout) {
+    scheduleImmediateResize();
+  }
+  markRenderDirty();
+}
+
+let initialsOpenedAt = 0;
+let initialsOpenedFromGesture = false;
+
+function openHighScorePrompt(options?: { fromUserGesture?: boolean }): void {
   if (pendingHighScore) return;
-  releaseMouseGrab();
+  clearAllInputs();
   pendingVictoryPromptTimer = 0;
   pendingHighScore = true;
+  initialsOpenedAt = performance.now();
+  initialsOpenedFromGesture = Boolean(options?.fromUserGesture);
+  const saved = readSavedInitials();
+  initialsInput.value = '';
+  initialsInput.placeholder = saved;
   initialsOverlay.classList.add('active');
-  initialsInput.value = readSavedInitials();
+  syncInitialsOverlayViewport();
+
+  // iOS Safari / Android Chrome block software keyboards when .focus() runs outside a synchronous
+  // user gesture (e.g. from rAF on Game Over), leaving the input in a "zombie focus" state that
+  // makes subsequent taps harder to open the keyboard. Only auto-focus synchronously on desktop or
+  // when opened directly from a click/key gesture; on touch Game Over, stay cleanly unfocused so a
+  // single tap anywhere on the box raises the keyboard reliably.
+  if (options?.fromUserGesture || !isTouchInputMode()) {
+    focusInitialsInput();
+  } else if (document.activeElement === initialsInput) {
+    initialsInput.blur();
+  }
+  syncInitialsPromptText();
   markRenderDirty();
-  setTimeout(() => {
-    initialsInput.focus();
-    initialsInput.select();
-  }, 50);
 }
 
 function resetGame(targetState: GameState, seedOverride = activeSeed): void {
@@ -820,6 +1018,8 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   if (activePointers.size === 0) {
     pointerActive = false;
     activePointerId = null;
+  } else {
+    reanchorActivePointerToTurtle();
   }
   hasUnsteppedPointerMove = false;
   pendingReleaseFlush = false;
@@ -833,14 +1033,17 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   shakeAmp = 0;
   flashTimer = 0;
   bannerTimer = 0;
-  pendingHighScore = false;
   pendingVictoryPromptTimer = 0;
   runUsedPreview = false;
   runUsedAutoPlay = autoPlayEnabled;
   gameOverEnteredAt = 0;
   showVictoryPlaque = false;
   hoveredVictoryBtn = null;
-  initialsOverlay.classList.remove('active');
+  if (pendingHighScore) {
+    closeInitialsModal(false);
+  } else {
+    initialsOverlay.classList.remove('active', 'input-focused', 'compact-kb');
+  }
   particles = [];
   particleEvictCursor = 0;
   floatTexts = [];
@@ -859,7 +1062,6 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
     } else {
       AudioEngine.setMusicMode('playing');
     }
-    fetchGlobalScores();
   } else if (targetState === STATES.PAUSED) {
     AudioEngine.setMusicMode('paused');
   } else if (targetState === STATES.FREE_SKY) {
@@ -891,16 +1093,21 @@ function paletteColorByKind(p: PhosphorPalette, kind?: string): string {
   }
 }
 
+function powerupColorByType(p: PhosphorPalette, powerup?: string): string | null {
+  switch (powerup) {
+    case 'SHIELD': return p.shield;
+    case 'MAGNET': return p.magnet;
+    case 'TURBO': return p.turbo;
+    case 'CHRONO': return p.chrono;
+    case 'DOUBLE': return p.double;
+    default: return null;
+  }
+}
+
 function consumeSimEvents(): void {
+  if (sim.events.length === 0) return;
   const events = sim.drainEvents();
   const p = pal();
-  const powerupColors: Record<string, string> = {
-    SHIELD: p.shield,
-    MAGNET: p.magnet,
-    TURBO: p.turbo,
-    CHRONO: p.chrono,
-    DOUBLE: p.double,
-  };
   for (const ev of events) {
     const ex = ev.x ?? sim.turtle.x;
     const ey = ev.y ?? sim.turtle.y;
@@ -924,10 +1131,10 @@ function consumeSimEvents(): void {
       haptic(14);
       triggerFlash(p.accent, 0.14);
       triggerShake(2.5, 0.14);
-      spawnParticles(ex, ey, 14, (ev.powerup && powerupColors[ev.powerup]) || p.accent, ['*', '+', '!'], 12);
+      spawnParticles(ex, ey, 14, powerupColorByType(p, ev.powerup) || p.accent, ['*', '+', '!'], 12);
     } else if (ev.type === 'POWERUP_END') {
       AudioEngine.powerupEnd(ev.powerup ?? '');
-      spawnParticles(ex, ey, 6, (ev.powerup && powerupColors[ev.powerup]) || p.hudDim, ['.', ':', '-'], 6);
+      spawnParticles(ex, ey, 6, powerupColorByType(p, ev.powerup) || p.hudDim, ['.', ':', '-'], 6);
     } else if (ev.type === 'SMASH') {
       spawnParticles(ex, ey, 16, p.turbo, ['#', '%', '*', '+'], 16);
       triggerShake(3.5, 0.14);
@@ -1006,8 +1213,9 @@ function consumeSimEvents(): void {
           pendingVictoryPromptTimer = 2.8;
         }
       }
+      void fetchGlobalScores();
     } else if (ev.type === 'CRASH') {
-      releaseMouseGrab();
+      clearAllInputs();
       triggerShake(10, 0.55);
       triggerFlash(p.hazard, 0.25);
       AudioEngine.crash();
@@ -1016,7 +1224,7 @@ function consumeSimEvents(): void {
       spawnParticles(ex, ey, 24, p.turtleShell, ['[', ']', '#', '/', '\\', 'o'], 14);
       spawnParticles(ex, ey, 18, p.star, ['*', '+', '.'], 22);
     } else if (ev.type === 'GAMEOVER') {
-      releaseMouseGrab();
+      clearAllInputs();
       gameOverEnteredAt = performance.now();
       syncWakeLock(false);
       syncPauseChrome();
@@ -1028,6 +1236,7 @@ function consumeSimEvents(): void {
           openHighScorePrompt();
         }
       }
+      void fetchGlobalScores();
     }
   }
 }
@@ -1053,9 +1262,11 @@ let mousePressActive = false;
 let mousePressStartX = 0;
 let mousePressStartY = 0;
 let mousePressStartTs = 0;
+let lastMouseGrabAt = 0;
 let mousePressMovedMax = 0;
 const MOUSE_HOLD_MS = 260;
 const MOUSE_DRAG_PX = 22;
+const MOUSE_DOUBLE_CLICK_GUARD_MS = 350;
 let pendingReleaseFlush = false;
 let hasUnsteppedPointerMove = false;
 let lastPointerType = 'mouse';
@@ -1075,7 +1286,10 @@ let touchCurrClientY = 0;
 let touchVisualAlpha = 0;
 let deckPuckShouldShow = false;
 let deckPuckLastActive = false;
-let deckPuckLastKey = '';
+let deckPuckLastAx = NaN;
+let deckPuckLastAy = NaN;
+let deckPuckLastPx = NaN;
+let deckPuckLastPy = NaN;
 let pointerMoveEventCount = 0;
 
 // Fixed-timestep world interpolation snapshots (zero per-tick GC allocation)
@@ -1124,16 +1338,6 @@ function syncRenderSnapshot(): void {
   }
 }
 
-function getPlayBounds() {
-  const isSky = sim.state === STATES.FREE_SKY;
-  return {
-    minX: isSky ? TURTLE_MIN_X + 0.5 : TURTLE_MIN_X,
-    maxX: isSky ? TURTLE_MAX_X - 0.5 : TURTLE_MAX_X,
-    minY: isSky ? SKY_MIN_Y : TURTLE_MIN_Y,
-    maxY: isSky ? SKY_MAX_Y : TURTLE_MAX_Y,
-  };
-}
-
 function getEffectivePointerGain(pointerType: string): number {
   if (pointerType !== 'touch') return 1.0;
   // Gentle 1.05x comfort boost only on wide tablets so default phone sensitivity is true 1.0x
@@ -1155,7 +1359,7 @@ function flushDeckPuckVisual(): void {
       touchDeckPuck.classList.remove('active');
       touchDeckAnchor.classList.remove('active');
       deckPuckLastActive = false;
-      deckPuckLastKey = '';
+      deckPuckLastAx = NaN;
     }
     return;
   }
@@ -1166,19 +1370,21 @@ function flushDeckPuckVisual(): void {
       touchDeckPuck.classList.remove('active');
       touchDeckAnchor.classList.remove('active');
       deckPuckLastActive = false;
-      deckPuckLastKey = '';
+      deckPuckLastAx = NaN;
     }
     return;
   }
-  const ax = Math.max(8, Math.min(dr.width - 8, touchAnchorClientX - dr.left));
-  const ay = Math.max(8, Math.min(dr.height - 8, touchAnchorClientY - dr.top));
-  const px = Math.max(12, Math.min(dr.width - 12, touchCurrClientX - dr.left));
-  const py = Math.max(12, Math.min(dr.height - 12, touchCurrClientY - dr.top));
-  const key = `${ax.toFixed(1)},${ay.toFixed(1)},${px.toFixed(1)},${py.toFixed(1)}`;
-  if (key !== deckPuckLastKey) {
-    touchDeckAnchor.style.transform = `translate3d(${ax.toFixed(1)}px, ${ay.toFixed(1)}px, 0)`;
-    touchDeckPuck.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
-    deckPuckLastKey = key;
+  const ax = Math.round(Math.max(8, Math.min(dr.width - 8, touchAnchorClientX - dr.left)) * 10) / 10;
+  const ay = Math.round(Math.max(8, Math.min(dr.height - 8, touchAnchorClientY - dr.top)) * 10) / 10;
+  const px = Math.round(Math.max(12, Math.min(dr.width - 12, touchCurrClientX - dr.left)) * 10) / 10;
+  const py = Math.round(Math.max(12, Math.min(dr.height - 12, touchCurrClientY - dr.top)) * 10) / 10;
+  if (ax !== deckPuckLastAx || ay !== deckPuckLastAy || px !== deckPuckLastPx || py !== deckPuckLastPy) {
+    touchDeckAnchor.style.transform = `translate3d(${ax}px, ${ay}px, 0)`;
+    touchDeckPuck.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+    deckPuckLastAx = ax;
+    deckPuckLastAy = ay;
+    deckPuckLastPx = px;
+    deckPuckLastPy = py;
   }
   if (!deckPuckLastActive) {
     touchDeckAnchor.classList.add('active');
@@ -1197,25 +1403,29 @@ function anchorRelativePointer(
   pointerType: string,
   opts: AnchorPointerOptions = {},
 ): void {
-  // Only measure rects on fresh discrete touchdown, never during mid-flight re-anchors
-  if (!opts.skipRectRefresh) {
+  // Reuse cached bounds on normal touchdown (zero forced layout/reflow during lift+tap);
+  // only re-measure when invalidated by scroll/orientation/resize or uninitialized.
+  if (!opts.skipRectRefresh && (rectsDirty || !canvasRect || (touchDeckVisible && !touchDeckRect))) {
     canvasRect = getCanvasBounds();
     touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
+    rectsDirty = false;
   }
+  const baseTurtleX = opts.preservePendingTarget ? pointerTargetX : sim.turtle.x;
+  const baseTurtleY = opts.preservePendingTarget ? pointerTargetY : sim.turtle.y;
   lastPointerType = pointerType || 'mouse';
   pointerGain = getEffectivePointerGain(lastPointerType);
   pendingReleaseFlush = false;
-  hasUnsteppedPointerMove = false;
+  hasUnsteppedPointerMove = Boolean(opts.preservePendingTarget);
   grabPointerX = clientX;
   grabPointerY = clientY;
-  grabTurtleX = sim.turtle.x;
-  grabTurtleY = sim.turtle.y;
+  grabTurtleX = baseTurtleX;
+  grabTurtleY = baseTurtleY;
   touchAnchorClientX = clientX;
   touchAnchorClientY = clientY;
   touchCurrClientX = clientX;
   touchCurrClientY = clientY;
-  pointerTargetX = sim.turtle.x;
-  pointerTargetY = sim.turtle.y;
+  pointerTargetX = baseTurtleX;
+  pointerTargetY = baseTurtleY;
 
   if (lastPointerType === 'touch') {
     hasSeenTouch = true;
@@ -1225,7 +1435,11 @@ function anchorRelativePointer(
 }
 
 function syncLockedRelativeTarget(): void {
-  const { minX, maxX, minY, maxY } = getPlayBounds();
+  const isSky = sim.state === STATES.FREE_SKY;
+  const minX = isSky ? TURTLE_MIN_X + 0.5 : TURTLE_MIN_X;
+  const maxX = isSky ? TURTLE_MAX_X - 0.5 : TURTLE_MAX_X;
+  const minY = isSky ? SKY_MIN_Y : TURTLE_MIN_Y;
+  const maxY = isSky ? SKY_MAX_Y : TURTLE_MAX_Y;
   const safeCellW = Math.max(1, cellW);
   const safeCellH = Math.max(1, cellH);
   const rawX = grabTurtleX + ((touchCurrClientX - grabPointerX) / safeCellW) * pointerGain;
@@ -1272,7 +1486,9 @@ function engageMouseGrab(clientX: number, clientY: number, pointerId?: number): 
   mousePressActive = true;
   mousePressStartX = clientX;
   mousePressStartY = clientY;
-  mousePressStartTs = performance.now();
+  const now = performance.now();
+  mousePressStartTs = now;
+  lastMouseGrabAt = now;
   mousePressMovedMax = 0;
   anchorRelativePointer(clientX, clientY, 'mouse');
   if (pointerId !== undefined) {
@@ -1337,6 +1553,13 @@ function clearAllInputs(): void {
   keys.right = false;
   keys.up = false;
   keys.down = false;
+  for (const pointerId of activePointers.keys()) {
+    try {
+      if (cabinetWrap.hasPointerCapture(pointerId)) {
+        cabinetWrap.releasePointerCapture(pointerId);
+      }
+    } catch (_) {}
+  }
   activePointers.clear();
   activePointerId = null;
   pointerActive = false;
@@ -1687,6 +1910,7 @@ function render(alpha = 1): void {
 }
 
 function hitTestVictoryButton(clientX: number, clientY: number): VictoryAction | null {
+  if (sim.state !== STATES.FREE_SKY) return null;
   return renderer.hitTestVictoryButton(sim, showVictoryPlaque, hasSeenTouch, clientX, clientY);
 }
 
@@ -1695,41 +1919,76 @@ function hitTestVictoryButton(clientX: number, clientY: number): VictoryAction |
 // =========================================================================
 function submitInitials() {
   if (!pendingHighScore) return;
-  const raw = (initialsInput.value || 'AAA').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const clean = (raw + 'AAA').slice(0, 3);
+  if (!initialsOpenedFromGesture && performance.now() - initialsOpenedAt < 450) return;
+  const saved = readSavedInitials();
+  const typed = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const clean = typed.length > 0 ? typed.padEnd(3, 'A').slice(0, 3) : saved;
   try { localStorage.setItem('terrapin_last_initials', clean); } catch (_) {}
 
-  const entry = {
+  const entry: HighScoreEntry = {
     name: clean,
     score: Math.floor(sim.score),
     depth: Math.floor(sim.distance),
-    seed: activeSeed,
+    seed: sim.seedLabel,
   };
 
-  highScores.push(entry);
-  highScores.sort((a, b) => b.score - a.score);
-  highScores = highScores.slice(0, 5);
-  saveLocalHighScores(highScores);
+  sessionSubmissions.push(entry);
+  leaderboardSeq++;
+  highScores = mergeHighScores(highScores, [entry]);
+  persistScoresIfChanged(highScores);
 
-  pendingHighScore = false;
-  initialsOverlay.classList.remove('active');
-  initialsInput.blur();
-  markRenderDirty();
+  closeInitialsModal();
 
-  postGlobalScore(entry);
+  void postGlobalScore(entry);
 }
 
 function cancelInitials(): void {
   if (!pendingHighScore) return;
-  pendingHighScore = false;
-  initialsOverlay.classList.remove('active');
-  initialsInput.blur();
-  markRenderDirty();
+  closeInitialsModal();
 }
 
-initialsSave.addEventListener('click', (e) => {
+initialsForm.addEventListener('submit', (e) => {
+  e.preventDefault();
   e.stopPropagation();
   submitInitials();
+});
+
+initialsForm.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const target = e.target as Element | null;
+  if (target?.closest('#initialsSave')) return;
+  // Tapping anywhere on the modal box outside the save button focuses the input synchronously
+  // inside the trusted click gesture so mobile Safari/Chrome slides the keyboard in on tap 1.
+  if (!target?.closest('#initialsInput, label[for="initialsInput"]')) {
+    focusInitialsInput();
+  }
+});
+
+initialsInput.addEventListener('input', () => {
+  const cleaned = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+  if (initialsInput.value !== cleaned) {
+    initialsInput.value = cleaned;
+  }
+  syncInitialsPromptText();
+});
+
+initialsInput.addEventListener('focus', () => {
+  syncInitialsPromptText();
+  syncInitialsOverlayViewport();
+});
+
+initialsInput.addEventListener('blur', () => {
+  syncInitialsPromptText();
+  if (pendingHighScore) {
+    window.setTimeout(() => {
+      if (pendingHighScore && document.activeElement !== initialsInput) {
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
+        syncInitialsOverlayViewport();
+      }
+    }, 60);
+  }
 });
 
 initialsInput.addEventListener('keydown', (e) => {
@@ -1762,7 +2021,7 @@ function openSettings() {
   } else {
     pausedBySettings = false;
   }
-  btnMobClose.textContent = (sim.state === STATES.PAUSED) ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
+  btnMobClose.textContent = pausedBySettings ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
   settingsOverlay.classList.add('active');
   btnSettings.setAttribute('aria-expanded', 'true');
   syncSfxChrome();
@@ -1771,9 +2030,10 @@ function openSettings() {
 }
 
 function resumePausedFlight(): void {
-  if (sim.state !== STATES.PAUSED) return;
+  if (glContextLost || sim.state !== STATES.PAUSED) return;
   const isFreshStart = sim.tick === 0;
   sim.state = STATES.PLAYING;
+  resetWatchdogWindow();
   syncPauseChrome();
   syncWakeLock(true);
   if (isFreshStart) {
@@ -1783,7 +2043,6 @@ function resumePausedFlight(): void {
     } else {
       AudioEngine.setMusicMode('playing');
     }
-    fetchGlobalScores();
   } else {
     AudioEngine.init();
     AudioEngine.setMusicMode('playing');
@@ -1806,13 +2065,14 @@ function closeSettings() {
   }
 }
 
-function startOrRestart() {
-  if (pendingHighScore || settingsOpen) return;
+function startOrRestart(options?: { fromUserGesture?: boolean }) {
+  if (glContextLost || pendingHighScore || settingsOpen) return;
+  if (sim.state === STATES.GAMEOVER && performance.now() - gameOverEnteredAt < 450) return;
   if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0) {
-    openHighScorePrompt();
+    openHighScorePrompt(options);
     return;
   }
-  AudioEngine.init();
+  if (AudioEngine.needsUnlock()) AudioEngine.init();
   if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER || sim.state === STATES.FREE_SKY) {
     resetGame(STATES.PLAYING, activeSeed);
   } else if (sim.state === STATES.PAUSED) {
@@ -1836,14 +2096,16 @@ function togglePause() {
   }
 }
 
-function cycleSeed() {
+function cycleSeed(options?: { fromUserGesture?: boolean }) {
   if (pendingHighScore) return;
   if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0) {
-    openHighScorePrompt();
+    openHighScorePrompt(options);
     return;
   }
-  seedIdx = (seedIdx + 1) % verifiedSeeds.length;
+  const currIdx = verifiedSeeds.indexOf(activeSeed);
+  seedIdx = currIdx >= 0 ? (currIdx + 1) % verifiedSeeds.length : 0;
   activeSeed = verifiedSeeds[seedIdx];
+  saveSelectedSeed(activeSeed);
   let nextState: GameState;
   if (sim.state === STATES.ATTRACT) {
     nextState = STATES.ATTRACT;
@@ -1857,7 +2119,7 @@ function cycleSeed() {
   }
   resetGame(nextState, activeSeed);
   if (settingsOpen) {
-    btnMobClose.textContent = (sim.state === STATES.PAUSED) ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
+    btnMobClose.textContent = pausedBySettings ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
   }
 }
 
@@ -1926,6 +2188,13 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       cancelInitials();
+    } else if (document.activeElement !== initialsInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitInitials();
+      } else if (/^[a-zA-Z0-9]$/.test(e.key)) {
+        focusInitialsInput();
+      }
     }
     return;
   }
@@ -1948,20 +2217,20 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
   }
 
-  if (k === 'arrowleft' || k === 'a') { AudioEngine.init(); keys.left = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
-  if (k === 'arrowright' || k === 'd') { AudioEngine.init(); keys.right = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
-  if (k === 'arrowup' || k === 'w') { AudioEngine.init(); keys.up = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
-  if (k === 'arrowdown' || k === 's') { AudioEngine.init(); keys.down = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowleft' || k === 'a') { if (AudioEngine.needsUnlock()) AudioEngine.init(); keys.left = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowright' || k === 'd') { if (AudioEngine.needsUnlock()) AudioEngine.init(); keys.right = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowup' || k === 'w') { if (AudioEngine.needsUnlock()) AudioEngine.init(); keys.up = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowdown' || k === 's') { if (AudioEngine.needsUnlock()) AudioEngine.init(); keys.down = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
 
   if (e.repeat) return;
 
   if (k === ' ') {
     if (sim.state === STATES.PLAYING || sim.state === STATES.PAUSED) togglePause();
-    else startOrRestart();
-  } else if (k === 'enter') startOrRestart();
+    else startOrRestart({ fromUserGesture: true });
+  } else if (k === 'enter') startOrRestart({ fromUserGesture: true });
   else if (k === 'h' && sim.state === STATES.FREE_SKY) showVictoryPlaque = !showVictoryPlaque;
   else if (k === 'p' || k === 'escape') togglePause();
-  else if (k === 'n') cycleSeed();
+  else if (k === 'n') cycleSeed({ fromUserGesture: true });
   else if (k === 'b') toggleAutoPlay();
   else if (k === 'c') cyclePhosphor();
   else if (k === 'm') toggleSfx();
@@ -2032,7 +2301,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     if (mouseGrabbed) releaseMouseGrab();
   }
 
-  AudioEngine.init();
+  if (AudioEngine.needsUnlock()) AudioEngine.init();
 
   const hitBtn = hitTestVictoryButton(e.clientX, e.clientY);
   if (hitBtn) {
@@ -2073,6 +2342,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     if (sim.state === STATES.CRASHING) return;
 
     if (mouseGrabbed) {
+      if (performance.now() - lastMouseGrabAt < MOUSE_DOUBLE_CLICK_GUARD_MS) return;
       releaseMouseGrab();
       return;
     }
@@ -2083,6 +2353,8 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     }
     return;
   }
+
+  if (sim.state === STATES.CRASHING) return;
 
   activePointers.set(e.pointerId, {
     clientX: e.clientX,
@@ -2097,19 +2369,31 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
       return;
     }
     startOrRestart();
+    if (sim.state !== STATES.PLAYING) {
+      activePointers.delete(e.pointerId);
+      return;
+    }
     activePointerId = e.pointerId;
     pointerActive = true;
     anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
-    try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
+    if (e.pointerType !== 'touch') {
+      try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     return;
   }
 
   if (sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED) {
     startOrRestart();
+    if (sim.state !== STATES.PLAYING) {
+      activePointers.delete(e.pointerId);
+      return;
+    }
     activePointerId = e.pointerId;
     pointerActive = true;
     anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
-    try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
+    if (e.pointerType !== 'touch') {
+      try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     return;
   }
 
@@ -2117,12 +2401,17 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
 
   // Only claim primary steering if no active primary pointer is held (protects against palm taps);
   // secondary fingers remain tracked in activePointers for seamless relay on lift!
+  // If reclaiming during pendingReleaseFlush (fast lift -> re-tap before the next 60 Hz sim tick),
+  // preserve the unstepped outgoing target so the swipe delta is never dropped.
   if (!pointerActive || activePointerId === null || pendingReleaseFlush) {
+    const keepPending = pendingReleaseFlush && hasUnsteppedPointerMove;
     activePointerId = e.pointerId;
     pointerActive = true;
-    anchorRelativePointer(e.clientX, e.clientY, e.pointerType);
+    anchorRelativePointer(e.clientX, e.clientY, e.pointerType, { preservePendingTarget: keepPending });
   }
-  try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
+  if (e.pointerType !== 'touch') {
+    try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
+  }
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -2215,9 +2504,13 @@ const endPointer = (e: PointerEvent): void => {
 
   if (!wasPrimary) return;
 
-  // Seamless two-thumb relay: if another finger is still down, transfer primary control
-  // cleanly with a fresh zeroed anchor so the turtle never jumps!
+  // Seamless two-thumb relay: if another finger is still down, first apply the outgoing
+  // primary finger's final position on normal release, then transfer control cleanly
+  // while preserving any unstepped motion into the new finger's locked anchor.
   if (activePointers.size > 0) {
+    if (!isCancel && e.type === 'pointerup' && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+      updateRelativePointer(e.clientX, e.clientY);
+    }
     let nextId: number | null = null;
     let nextRec: PointerRecord | null = null;
     for (const [id, rec] of activePointers.entries()) {
@@ -2225,9 +2518,13 @@ const endPointer = (e: PointerEvent): void => {
       nextRec = rec;
     }
     if (nextId !== null && nextRec) {
+      const keepPending = !isCancel && hasUnsteppedPointerMove;
       activePointerId = nextId;
       pointerActive = true;
-      anchorRelativePointer(nextRec.clientX, nextRec.clientY, nextRec.pointerType, { skipRectRefresh: true });
+      anchorRelativePointer(nextRec.clientX, nextRec.clientY, nextRec.pointerType, {
+        skipRectRefresh: true,
+        preservePendingTarget: keepPending,
+      });
     }
     return;
   }
@@ -2285,9 +2582,15 @@ window.addEventListener('pointerup', unlockAudioOnGesture, { capture: true, pass
 window.addEventListener('click', unlockAudioOnGesture, { capture: true, passive: true });
 window.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
 
-// Prevent stuck keys/pointers and auto-pause cleanly on tab switch or phone interruption
+// Prevent stuck keys/pointers and auto-pause cleanly on tab switch, desktop window blur, or phone interruption
 window.addEventListener('blur', () => {
   clearAllInputs();
+  if (!hasSeenTouch && sim.state === STATES.PLAYING && !autoPlayEnabled) {
+    sim.state = STATES.PAUSED;
+    AudioEngine.setMusicMode('paused');
+    syncPauseChrome();
+    syncWakeLock(false);
+  }
 });
 document.addEventListener('visibilitychange', () => {
   AudioEngine.setBackgrounded(document.hidden);
@@ -2300,6 +2603,7 @@ document.addEventListener('visibilitychange', () => {
       syncPauseChrome();
     }
   } else {
+    resetWatchdogWindow();
     markRenderDirty();
     if (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY) {
       syncWakeLock(true);
@@ -2308,7 +2612,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Desktop & Tablet hardware buttons
-btnSeed.addEventListener('click', () => { cycleSeed(); btnSeed.blur(); });
+btnSeed.addEventListener('click', () => {
+  cycleSeed({ fromUserGesture: true });
+  if (document.activeElement === btnSeed) btnSeed.blur();
+});
 btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
 btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
 btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
@@ -2344,11 +2651,11 @@ btnQuickPause.addEventListener('click', (e) => {
   e.stopPropagation();
   AudioEngine.init();
   if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER) {
-    startOrRestart();
+    startOrRestart({ fromUserGesture: true });
   } else {
     togglePause();
   }
-  btnQuickPause.blur();
+  if (document.activeElement === btnQuickPause) btnQuickPause.blur();
 });
 btnSettings.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -2359,7 +2666,7 @@ btnSettings.addEventListener('click', (e) => {
 settingsOverlay.addEventListener('click', (e) => {
   if (e.target === settingsOverlay) closeSettings();
 });
-btnMobSeed.addEventListener('click', () => { cycleSeed(); });
+btnMobSeed.addEventListener('click', () => { cycleSeed({ fromUserGesture: true }); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
@@ -2372,43 +2679,15 @@ btnMobClose.addEventListener('click', () => { closeSettings(); });
 let lastTs = performance.now();
 let accumulator = 0;
 
-// Snap 1ms-quantized rAF deltas (e.g., iOS Safari 16/17ms or 8/9ms) to the nearest canonical
-// display refresh interval using neighbor-bounded windows so 100/144/160/165/180 Hz never
-// cross-snap to a slower period and run the simulation fast.
-const REFRESH_PERIODS = [
-  1 / 60,
-  1 / 75,
-  1 / 85,
-  1 / 90,
-  1 / 100,
-  1 / 120,
-  1 / 144,
-  1 / 160,
-  1 / 165,
-  1 / 180,
-  1 / 240,
-];
+// Snap only 60 Hz (16/17ms) and 120 Hz (8/9ms) — exact divisors of FIXED_DT whose 1ms Safari
+// quantization straddles the true period symmetrically with 0.00% clock drift. All other refresh
+// rates (75/80/90/144/165/180/240 Hz) use exact measured dt so quantized clocks never drift.
 function snapFrameDt(dt: number): number {
-  let bestIdx = -1;
-  let bestDiff = Infinity;
-  for (let i = 0; i < REFRESH_PERIODS.length; i++) {
-    const d = Math.abs(dt - REFRESH_PERIODS[i]);
-    if (d < bestDiff) {
-      bestDiff = d;
-      bestIdx = i;
-    }
-  }
-  if (bestIdx < 0) return dt;
-  const p = REFRESH_PERIODS[bestIdx];
-  // Bound snap radius to <= 0.72ms and < 42% of the gap toward the adjacent period on that side
-  let sideGap = 0.004;
-  if (dt > p && bestIdx > 0) {
-    sideGap = REFRESH_PERIODS[bestIdx - 1] - p;
-  } else if (dt < p && bestIdx + 1 < REFRESH_PERIODS.length) {
-    sideGap = p - REFRESH_PERIODS[bestIdx + 1];
-  }
-  const maxTol = Math.min(0.00072, sideGap * 0.42);
-  return bestDiff <= maxTol ? p : dt;
+  const p60 = 1 / 60;
+  if (Math.abs(dt - p60) <= 0.00072) return p60;
+  const p120 = 1 / 120;
+  if (Math.abs(dt - p120) <= 0.00072) return p120;
+  return dt;
 }
 
 const FRAME_DT_RING = new Float64Array(120);
@@ -2450,6 +2729,12 @@ const watchdogRing = new Float64Array(WATCHDOG_WINDOW);
 let watchdogRingIdx = 0;
 let watchdogRingCount = 0;
 let watchdogPlayingFrames = 0;
+let watchdogValidating = false;
+
+function resetWatchdogWindow(): void {
+  watchdogRingIdx = 0;
+  watchdogRingCount = 0;
+}
 
 function recordPerfWatchdogSample(realDtMs: number, now: number): void {
   if (realDtMs <= 0 || realDtMs > WATCHDOG_MAX_SAMPLE_MS) return;
@@ -2459,6 +2744,25 @@ function recordPerfWatchdogSample(realDtMs: number, now: number): void {
   if (watchdogRingCount < WATCHDOG_WINDOW) watchdogRingCount++;
   watchdogPlayingFrames++;
 
+  // Validate a previous DPR step-down over one full window: if frame times stayed > 24ms at DPR 1.0
+  // (e.g. iOS Low Power Mode / 30 Hz OS cap), DPR was not the bottleneck — restore sharp Retina DPR
+  // and keep watchdogDprStepped latched so it never re-trips.
+  if (watchdogValidating && watchdogRingCount >= WATCHDOG_WINDOW) {
+    watchdogValidating = false;
+    let slow24 = 0;
+    for (let i = 0; i < WATCHDOG_WINDOW; i++) {
+      if (watchdogRing[i] > WATCHDOG_SLOW_MS) slow24++;
+    }
+    if ((slow24 / WATCHDOG_WINDOW) > WATCHDOG_SLOW_RATIO) {
+      watchdogDprCap = Infinity;
+      perfWatchdogTripped = false;
+      perfWatchdogStage = 0;
+      resizeCanvas();
+      updatePerfHud(now, true);
+    }
+    return;
+  }
+
   // Step DPR cap to 1.0 once if > 45% of last 120 active frames exceed 24ms with DPR > 1.25
   if (!watchdogDprStepped && watchdogPlayingFrames > WATCHDOG_WARMUP && watchdogRingCount >= WATCHDOG_WINDOW && dpr > 1.25) {
     let slow24 = 0;
@@ -2467,6 +2771,8 @@ function recordPerfWatchdogSample(realDtMs: number, now: number): void {
     }
     if ((slow24 / WATCHDOG_WINDOW) > WATCHDOG_SLOW_RATIO) {
       watchdogDprStepped = true;
+      watchdogValidating = true;
+      resetWatchdogWindow();
       watchdogDprCap = 1.0;
       perfWatchdogTripped = true;
       perfWatchdogStage = 1;
@@ -2495,70 +2801,86 @@ function updatePerfHud(now: number, force = false): void {
 }
 
 function frame(ts: number): void {
-  // Detect monitor DPR changes (e.g. moving window between Retina and standard display)
-  const currRawDpr = window.devicePixelRatio || 1;
-  if (currRawDpr !== lastRawDpr) {
-    resizeCanvas();
-  }
-
-  const realDtMs = Math.max(0, ts - lastTs);
-  if (realDtMs > 0 && realDtMs < 250) {
-    FRAME_DT_RING[frameDtRingIdx] = realDtMs;
-    frameDtRingIdx = (frameDtRingIdx + 1) % FRAME_DT_RING.length;
-    if (frameDtRingCount < FRAME_DT_RING.length) frameDtRingCount++;
-  }
-
-  const rawDt = snapFrameDt(Math.min(0.1, realDtMs / 1000));
-  lastTs = ts;
-  accumulator += rawDt;
-
-  const wasPlaying = sim.state === STATES.PLAYING;
-
-  // Cap catch-up substeps per frame so tab backgrounding never freezes
-  let steps = 0;
-  while (accumulator >= FIXED_DT - 1e-6 && steps < 6) {
-    syncRenderSnapshot();
-    const input = getCurrentInput();
-    sim.step(FIXED_DT, input);
-    // Carry environmental wind/current drift into the locked relative pointer anchor so gusts
-    // genuinely push the turtle through the player's grip and require active counter-steering.
-    if (pointerActive && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
-      grabTurtleX += sim.lastDriftX;
-      grabTurtleY += sim.lastDriftY;
-      syncLockedRelativeTarget();
+  try {
+    // Detect monitor DPR changes (e.g. moving window between Retina and standard display)
+    const currRawDpr = window.devicePixelRatio || 1;
+    if (currRawDpr !== lastRawDpr) {
+      resizeCanvas();
     }
-    reconcilePendingPointerAfterStep();
-    consumeSimEvents();
-    updateVisualFx(FIXED_DT);
-    accumulator = Math.max(0, accumulator - FIXED_DT);
-    steps++;
-  }
-  if (steps >= 6) accumulator = 0;
 
-  const isIdleMode = sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
-  const hasActiveTransientFx =
-    shakeTimer > 0 ||
-    flashTimer > 0 ||
-    touchVisualAlpha > 0 ||
-    (sim.state === STATES.GAMEOVER && (particles.length > 0 || floatTexts.length > 0));
-  const shouldRender =
-    !isIdleMode ||
-    hasActiveTransientFx ||
-    renderDirty ||
-    lastRenderedState !== sim.state ||
-    (ts - lastRenderTs) >= IDLE_RENDER_INTERVAL_MS;
-
-  if (shouldRender) {
-    const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
-    render(renderAlpha);
-    lastRenderTs = ts;
-    if (wasPlaying && sim.state === STATES.PLAYING && !document.hidden) {
-      recordPerfWatchdogSample(realDtMs, ts);
+    const realDtMs = Math.max(0, ts - lastTs);
+    if (realDtMs > 0 && realDtMs < 250) {
+      FRAME_DT_RING[frameDtRingIdx] = realDtMs;
+      frameDtRingIdx = (frameDtRingIdx + 1) % FRAME_DT_RING.length;
+      if (frameDtRingCount < FRAME_DT_RING.length) frameDtRingCount++;
     }
-  }
 
-  updatePerfHud(ts);
-  requestAnimationFrame(frame);
+    const dtSec = Math.min(0.1, realDtMs / 1000);
+    const rawDt = snapFrameDt(dtSec);
+    lastTs = ts;
+
+    if (glContextLost) {
+      accumulator = 0;
+      updatePerfHud(ts);
+      return;
+    }
+
+    accumulator += rawDt;
+    // Pin snapped 60/120 Hz frames onto the display lattice so 60 Hz stays at alpha=1.000
+    // (0ms world staleness, exact collision-visual phase) and 120 Hz alternates cleanly 0.5/1.0.
+    if (rawDt !== dtSec) {
+      accumulator = Math.round(accumulator / rawDt) * rawDt;
+    }
+
+    const wasPlaying = sim.state === STATES.PLAYING;
+
+    // Cap catch-up substeps per frame so tab backgrounding never freezes
+    let steps = 0;
+    while (accumulator > FIXED_DT + 1e-6 && steps < 6) {
+      syncRenderSnapshot();
+      const input = getCurrentInput();
+      sim.step(FIXED_DT, input);
+      // Carry environmental wind/current drift into the locked relative pointer anchor so gusts
+      // genuinely push the turtle through the player's grip and require active counter-steering.
+      if (pointerActive && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
+        grabTurtleX += sim.lastDriftX;
+        grabTurtleY += sim.lastDriftY;
+        syncLockedRelativeTarget();
+      }
+      reconcilePendingPointerAfterStep();
+      consumeSimEvents();
+      updateVisualFx(FIXED_DT);
+      accumulator = Math.max(0, accumulator - FIXED_DT);
+      steps++;
+    }
+    if (steps >= 6) accumulator = 0;
+
+    const isIdleMode = sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
+    const hasActiveTransientFx =
+      shakeTimer > 0 ||
+      flashTimer > 0 ||
+      touchVisualAlpha > 0 ||
+      (sim.state === STATES.GAMEOVER && (particles.length > 0 || floatTexts.length > 0));
+    const shouldRender =
+      !isIdleMode ||
+      hasActiveTransientFx ||
+      renderDirty ||
+      lastRenderedState !== sim.state ||
+      (ts - lastRenderTs) >= IDLE_RENDER_INTERVAL_MS;
+
+    if (shouldRender) {
+      const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
+      render(renderAlpha);
+      lastRenderTs = ts;
+      if (wasPlaying && sim.state === STATES.PLAYING && !document.hidden) {
+        recordPerfWatchdogSample(realDtMs, ts);
+      }
+    }
+
+    updatePerfHud(ts);
+  } finally {
+    requestAnimationFrame(frame);
+  }
 }
 
 // Expose debug hook for automated browser verification & A/B inspection
@@ -2680,14 +3002,17 @@ function waitForWindowLoad(): Promise<void> {
 }
 
 async function waitForBootAssets(): Promise<void> {
+  // Refresh manifest & global leaderboard asynchronously in the background so slow/offline
+  // networks never stall frame 1 or the CRT power-on sequence.
+  void loadVerifiedSeeds();
+  void fetchGlobalScores(true);
+
   const fontsReady = document.fonts && document.fonts.ready
-    ? withTimeout(document.fonts.ready, 1000)
+    ? withTimeout(document.fonts.ready, 400)
     : Promise.resolve();
   const tasks: Promise<unknown>[] = [
-    withTimeout(waitForWindowLoad(), 1500),
+    withTimeout(waitForWindowLoad(), 500),
     fontsReady,
-    withTimeout(loadVerifiedSeeds(), 1200),
-    withTimeout(fetchGlobalScores(), 1200),
   ];
   if (autoPlayEnabled) {
     tasks.push(withTimeout(ensureSolver(), 2500));
@@ -2715,13 +3040,17 @@ function triggerCrtPowerOn(): void {
   const cleanup = () => {
     crtScreen.classList.remove('power-on');
     canvasRect = getCanvasBounds();
+    rectsDirty = false;
   };
   canvas.addEventListener('animationend', cleanup, { once: true });
   window.setTimeout(cleanup, 820);
 }
 
-void waitForBootAssets().then(() => {
-  triggerCrtPowerOn();
-  lastTs = performance.now();
-  requestAnimationFrame(frame);
+void waitForBootAssets().finally(() => {
+  try {
+    triggerCrtPowerOn();
+  } finally {
+    lastTs = performance.now();
+    requestAnimationFrame(frame);
+  }
 });

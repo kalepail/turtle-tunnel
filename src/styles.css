@@ -28,6 +28,15 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+input,
+textarea,
+input::before,
+input::after {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
 html, body {
   position: fixed;
   inset: 0;
@@ -36,7 +45,6 @@ html, body {
   height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: none;
   background-color: var(--room-bg);
   background-image:
     radial-gradient(circle at 50% 42%, #131920 0%, #0c1015 58%, #080b0f 100%);
@@ -735,7 +743,7 @@ html, body {
     max(14px, var(--safe-right))
     max(14px, var(--safe-bottom))
     max(14px, var(--safe-left));
-  background: rgba(2, 5, 4, 0.86);
+  background: rgba(2, 5, 4, 0.54);
 }
 
 .settings-overlay.active {
@@ -748,7 +756,7 @@ html, body {
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  background: rgba(3, 8, 5, 0.97);
+  background: rgba(3, 8, 5, 0.75);
   border: 1px solid var(--accent);
   border-radius: 0;
   padding: 12px 14px 14px;
@@ -799,7 +807,7 @@ html, body {
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--accent);
-  background: rgba(4, 10, 7, 0.92);
+  background: rgba(4, 10, 7, 0.72);
   border: 1px solid rgba(77, 255, 136, 0.42);
   border-radius: 0;
   min-height: 44px;
@@ -842,7 +850,7 @@ html, body {
   display: none;
   grid-column: 1 / -1;
   border: 1px dashed rgba(77, 255, 136, 0.55);
-  background: rgba(2, 7, 4, 0.94);
+  background: rgba(2, 7, 4, 0.80);
   padding: 9px 10px;
   text-align: left;
   font-size: 10px;
@@ -876,18 +884,23 @@ html, body {
 /* High Score Initials Modal (Pure ASCII CRT Terminal Style) */
 .initials-overlay {
   position: fixed;
-  inset: 0;
-  z-index: 25;
+  top: var(--initials-vv-top, 0px);
+  left: var(--initials-vv-left, 0px);
+  width: var(--initials-vv-width, 100%);
+  height: var(--initials-vv-height, 100%);
+  z-index: 30;
   display: none;
   align-items: center;
   justify-content: center;
   padding:
-    max(12px, var(--safe-top))
+    max(10px, var(--safe-top))
     max(12px, var(--safe-right))
-    max(12px, var(--safe-bottom))
+    max(10px, var(--safe-bottom))
     max(12px, var(--safe-left));
   background: rgba(2, 5, 4, 0.78);
   pointer-events: auto;
+  touch-action: manipulation;
+  overflow-y: auto;
 }
 
 .initials-overlay.active {
@@ -895,7 +908,7 @@ html, body {
 }
 
 .initials-box {
-  width: min(92vw, 330px);
+  width: min(92vw, 336px);
   background: rgba(3, 8, 5, 0.97);
   border: 1px solid var(--accent);
   border-radius: 0;
@@ -903,10 +916,11 @@ html, body {
   text-align: center;
   box-shadow: 0 0 26px var(--ambient-glow), inset 0 0 24px rgba(0, 0, 0, 0.7);
   color: var(--accent);
+  touch-action: manipulation;
 }
 
 .initials-title {
-  margin: 10px 0 12px;
+  margin: 10px 0 10px;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -914,43 +928,66 @@ html, body {
   text-shadow: 0 0 9px var(--accent);
 }
 
+.initials-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 4px 4px 2px;
+  cursor: text;
+  touch-action: manipulation;
+}
+
 .initials-input {
-  width: 134px;
+  width: min(100%, 196px);
+  min-height: 52px;
   background: #020503;
   border: 1px dashed var(--accent);
   border-radius: 0;
   color: #effff6;
+  caret-color: var(--accent);
   text-shadow: 0 0 8px var(--accent);
   font-family: inherit;
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 700;
-  letter-spacing: 0.35em;
+  letter-spacing: 0.42em;
   text-align: center;
   text-transform: uppercase;
-  padding: 8px 4px 8px 12px;
+  padding: 10px 6px 10px 18px;
   outline: none;
   user-select: text;
   -webkit-user-select: text;
-  touch-action: auto;
+  -webkit-touch-callout: default;
+  touch-action: manipulation;
+}
+
+.initials-input::placeholder {
+  color: rgba(239, 255, 246, 0.36);
+  text-shadow: none;
+}
+
+.initials-overlay.active:not(.input-focused) .initials-input {
+  box-shadow: 0 0 12px var(--ambient-glow);
 }
 
 .initials-input:focus-visible {
   border-style: solid;
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  box-shadow: 0 0 12px var(--ambient-glow);
+  box-shadow: 0 0 14px var(--ambient-glow);
 }
 
 .initials-input:focus {
   border-style: solid;
-  box-shadow: 0 0 12px var(--ambient-glow);
+  box-shadow: 0 0 14px var(--ambient-glow);
 }
 
 .initials-sub {
-  margin-top: 10px;
+  display: block;
+  margin-top: 9px;
   font-size: 10px;
-  opacity: 0.78;
-  letter-spacing: 0.09em;
+  opacity: 0.84;
+  letter-spacing: 0.08em;
 }
 
 .initials-save {
@@ -976,6 +1013,41 @@ html, body {
   background: var(--accent);
   color: #030805;
   text-shadow: none;
+}
+
+/* Compact high-score modal when mobile landscape keyboard leaves limited vertical room */
+.initials-overlay.compact-kb {
+  padding-top: max(6px, var(--safe-top));
+  padding-bottom: 6px;
+}
+
+.initials-overlay.compact-kb .ascii-rule {
+  display: none;
+}
+
+.initials-overlay.compact-kb .initials-box {
+  padding: 8px 14px 10px;
+}
+
+.initials-overlay.compact-kb .initials-title {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+}
+
+.initials-overlay.compact-kb .initials-input {
+  min-height: 42px;
+  font-size: 22px;
+  padding: 6px 6px 6px 15px;
+}
+
+.initials-overlay.compact-kb .initials-sub {
+  margin-top: 5px;
+}
+
+.initials-overlay.compact-kb .initials-save {
+  margin: 8px 0 0;
+  min-height: 38px;
+  padding: 7px 16px;
 }
 
 @media (pointer: coarse) {

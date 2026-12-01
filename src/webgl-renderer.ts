@@ -17,6 +17,7 @@
 
 import {
   PLAY_TOP,
+  STATES,
   TerrapinSim,
 } from './game-core.ts';
 import type {
@@ -42,7 +43,7 @@ const ATLAS_COLS = 16;
 const ATLAS_ROWS = 6;
 const MAX_INSTANCES = 4096;
 const FLOATS_PER_INSTANCE = 10; // x, y, w, h, r, g, b, a, slot, glowNorm
-const MAX_LINE_VERTS = 1024;
+const MAX_LINE_VERTS = 3072;
 const FLOATS_PER_LINE_VERT = 6; // x, y, r, g, b, a
 
 const GLYPH_VS = `#version 300 es
@@ -396,7 +397,7 @@ export function createWebGLRenderer(
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, instanceVbo);
-  gl.bufferData(gl.ARRAY_BUFFER, instanceData.byteLength, gl.DYNAMIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, instanceData.byteLength, gl.STREAM_DRAW);
   const stride = FLOATS_PER_INSTANCE * 4;
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 0);
@@ -410,7 +411,7 @@ export function createWebGLRenderer(
 
   gl.bindVertexArray(lineVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
-  gl.bufferData(gl.ARRAY_BUFFER, lineData.byteLength, gl.DYNAMIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, lineData.byteLength, gl.STREAM_DRAW);
   const lineStride = FLOATS_PER_LINE_VERT * 4;
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, lineStride, 0);
@@ -461,9 +462,10 @@ export function createWebGLRenderer(
   let tightInsetUniformX = 0.5;
   let tightInsetUniformY = 0.5;
 
-  let fboW = 0;
-  let fboH = 0;
+  let fboAttemptW = 0;
+  let fboAttemptH = 0;
   let fboReady = false;
+  let lastAppliedCrtClass: boolean | null = null;
   const reducedMotionQuery = typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : null;
@@ -508,23 +510,22 @@ export function createWebGLRenderer(
   let frameBatchFlushes = 0;
 
   function syncFbo(bufW: number, bufH: number): void {
-    if (bufW === fboW && bufH === fboH && fboReady) return;
     if (bufW <= 0 || bufH <= 0) {
       fboReady = false;
+      fboAttemptW = 0;
+      fboAttemptH = 0;
       return;
     }
+    // Cache both success and failure for the current backing size so an incomplete FBO
+    // never spams texImage2D / checkFramebufferStatus every frame.
+    if (bufW === fboAttemptW && bufH === fboAttemptH) return;
+    fboAttemptW = bufW;
+    fboAttemptH = bufH;
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, bufW, bufH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
     fboReady = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    if (fboReady) {
-      fboW = bufW;
-      fboH = bufH;
-    } else {
-      fboW = 0;
-      fboH = 0;
-    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
@@ -565,6 +566,16 @@ export function createWebGLRenderer(
     const drawPass = (blurPx: number, channelOffset: number, measureTight: boolean): void => {
       bakeCtx.setTransform(1, 0, 0, 1, 0, 0);
       bakeCtx.clearRect(0, 0, atlasW, atlasH);
+      bakeCtx.font = glyphFont;
+      bakeCtx.textAlign = 'center';
+      bakeCtx.textBaseline = 'middle';
+      bakeCtx.fillStyle = '#ffffff';
+      if (blurPx > 0) {
+        bakeCtx.shadowColor = '#ffffff';
+        bakeCtx.shadowBlur = blurPx;
+      } else {
+        bakeCtx.shadowBlur = 0;
+      }
       for (let code = 33; code <= 126; code++) {
         const slot = code - 32; // slots 1..94
         const col = slot % ATLAS_COLS;
@@ -577,16 +588,6 @@ export function createWebGLRenderer(
         bakeCtx.rect(sx, sy, slotPxW, slotPxH);
         bakeCtx.clip();
         bakeCtx.setTransform(dprVal, 0, 0, dprVal, sx, sy);
-        bakeCtx.font = glyphFont;
-        bakeCtx.textAlign = 'center';
-        bakeCtx.textBaseline = 'middle';
-        bakeCtx.fillStyle = '#ffffff';
-        if (blurPx > 0) {
-          bakeCtx.shadowColor = '#ffffff';
-          bakeCtx.shadowBlur = blurPx;
-        } else {
-          bakeCtx.shadowBlur = 0;
-        }
         bakeCtx.fillText(String.fromCharCode(code), glyphHalfW, glyphHalfH);
         bakeCtx.restore();
       }
@@ -688,6 +689,7 @@ export function createWebGLRenderer(
     gl.bindTexture(gl.TEXTURE_2D, atlasTex);
     gl.bindVertexArray(glyphVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, instanceVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, instanceData.byteLength, gl.STREAM_DRAW);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, instanceData, 0, instanceCount * FLOATS_PER_INSTANCE);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instanceCount);
     instanceCount = 0;
@@ -704,8 +706,9 @@ export function createWebGLRenderer(
     gl.uniform2f(uLineShake, activeShakeX, activeShakeY);
     gl.bindVertexArray(lineVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, lineData.byteLength, gl.STREAM_DRAW);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineData, 0, lineVertCount * FLOATS_PER_LINE_VERT);
-    gl.drawArrays(gl.LINES, 0, lineVertCount);
+    gl.drawArrays(gl.TRIANGLES, 0, lineVertCount);
     lineVertCount = 0;
   }
 
@@ -757,29 +760,50 @@ export function createWebGLRenderer(
     instanceCount++;
   }
 
-  function pushLineSeg(x0: number, y0: number, x1: number, y1: number, rgba: RgbaTuple, alpha: number): void {
-    if (lineVertCount + 2 > MAX_LINE_VERTS) {
+  function pushLineSeg(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    rgba: RgbaTuple,
+    alpha: number,
+    lineWidth: number,
+  ): void {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return;
+    if (lineVertCount + 6 > MAX_LINE_VERTS) {
       overflowFlushes++;
       // Preserve painter order: draw queued glyphs beneath lines before flushing overflow lines
       if (instanceCount > 0) flushGlyphBatch();
       flushLineBatch();
     }
+    const halfLw = Math.max(0.5, lineWidth * 0.5);
+    const nx = (-dy / len) * halfLw;
+    const ny = (dx / len) * halfLw;
+    const ax = x0 + nx;
+    const ay = y0 + ny;
+    const bx = x0 - nx;
+    const by = y0 - ny;
+    const cx = x1 + nx;
+    const cy = y1 + ny;
+    const ex = x1 - nx;
+    const ey = y1 - ny;
+    const r = rgba[0];
+    const g = rgba[1];
+    const b = rgba[2];
     const a = rgba[3] * alpha;
     let o = lineVertCount * FLOATS_PER_LINE_VERT;
-    lineData[o] = x0;
-    lineData[o + 1] = y0;
-    lineData[o + 2] = rgba[0];
-    lineData[o + 3] = rgba[1];
-    lineData[o + 4] = rgba[2];
-    lineData[o + 5] = a;
-    o += FLOATS_PER_LINE_VERT;
-    lineData[o] = x1;
-    lineData[o + 1] = y1;
-    lineData[o + 2] = rgba[0];
-    lineData[o + 3] = rgba[1];
-    lineData[o + 4] = rgba[2];
-    lineData[o + 5] = a;
-    lineVertCount += 2;
+    // Tri 1: a, b, c
+    lineData[o] = ax; lineData[o + 1] = ay; lineData[o + 2] = r; lineData[o + 3] = g; lineData[o + 4] = b; lineData[o + 5] = a; o += FLOATS_PER_LINE_VERT;
+    lineData[o] = bx; lineData[o + 1] = by; lineData[o + 2] = r; lineData[o + 3] = g; lineData[o + 4] = b; lineData[o + 5] = a; o += FLOATS_PER_LINE_VERT;
+    lineData[o] = cx; lineData[o + 1] = cy; lineData[o + 2] = r; lineData[o + 3] = g; lineData[o + 4] = b; lineData[o + 5] = a; o += FLOATS_PER_LINE_VERT;
+    // Tri 2: c, b, e
+    lineData[o] = cx; lineData[o + 1] = cy; lineData[o + 2] = r; lineData[o + 3] = g; lineData[o + 4] = b; lineData[o + 5] = a; o += FLOATS_PER_LINE_VERT;
+    lineData[o] = bx; lineData[o + 1] = by; lineData[o + 2] = r; lineData[o + 3] = g; lineData[o + 4] = b; lineData[o + 5] = a; o += FLOATS_PER_LINE_VERT;
+    lineData[o] = ex; lineData[o + 1] = ey; lineData[o + 2] = r; lineData[o + 3] = g; lineData[o + 4] = b; lineData[o + 5] = a;
+    lineVertCount += 6;
   }
 
   const sink: SceneDrawSink = {
@@ -892,10 +916,10 @@ export function createWebGLRenderer(
     drawTunnelRow(row, screenRow, p) {
       drawTunnelRowGlyphs(sink, row, screenRow * cellH + cellH * 0.5, cellW, p);
     },
-    drawLine(x0, y0, x1, y1, color, alpha) {
-      pushLineSeg(x0, y0, x1, y1, resolveColor(color), alpha);
+    drawLine(x0, y0, x1, y1, color, alpha, lineWidth) {
+      pushLineSeg(x0, y0, x1, y1, resolveColor(color), alpha, lineWidth);
     },
-    drawDashedLine(x0, y0, x1, y1, dashPx, gapPx, color, alpha) {
+    drawDashedLine(x0, y0, x1, y1, dashPx, gapPx, color, alpha, lineWidth) {
       const dx = x1 - x0;
       const dy = y1 - y0;
       const len = Math.hypot(dx, dy);
@@ -906,10 +930,10 @@ export function createWebGLRenderer(
       const rgba = resolveColor(color);
       for (let dist = 0; dist < len; dist += period) {
         const end = Math.min(len, dist + dashPx);
-        pushLineSeg(x0 + ux * dist, y0 + uy * dist, x0 + ux * end, y0 + uy * end, rgba, alpha);
+        pushLineSeg(x0 + ux * dist, y0 + uy * dist, x0 + ux * end, y0 + uy * end, rgba, alpha, lineWidth);
       }
     },
-    drawCircle(cx, cy, radius, segments, color, alpha) {
+    drawCircle(cx, cy, radius, segments, color, alpha, lineWidth) {
       const rgba = resolveColor(color);
       const step = (Math.PI * 2) / segments;
       let px = cx + radius;
@@ -918,7 +942,7 @@ export function createWebGLRenderer(
         const a = i * step;
         const nx = cx + Math.cos(a) * radius;
         const ny = cy + Math.sin(a) * radius;
-        pushLineSeg(px, py, nx, ny, rgba, alpha);
+        pushLineSeg(px, py, nx, ny, rgba, alpha, lineWidth);
         px = nx;
         py = ny;
       }
@@ -954,6 +978,10 @@ export function createWebGLRenderer(
     syncAtlas(cellW, cellH, activeDpr, f.glyphFont, f.glowScale);
     syncFbo(activeBufW, activeBufH);
     activeUseCrtPass = fboReady;
+    if (lastAppliedCrtClass !== activeUseCrtPass) {
+      lastAppliedCrtClass = activeUseCrtPass;
+      canvas.parentElement?.classList.toggle('webgl-crt', activeUseCrtPass);
+    }
 
     return renderScene(f, sink, sceneState);
   }
@@ -965,6 +993,7 @@ export function createWebGLRenderer(
     clientX: number,
     clientY: number,
   ): VictoryAction | null {
+    if (sim.state !== STATES.FREE_SKY) return null;
     const rect = rectCache.getRect(canvas);
     return hitTestVictoryButtons(sim, sceneState, rect, showVictoryPlaque, hasSeenTouch, clientX, clientY);
   }

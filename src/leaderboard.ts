@@ -61,10 +61,7 @@ export async function fetchGlobalScores(): Promise<{ scores: HighScoreEntry[]; g
     if (Array.isArray(data.scores) && data.scores.length > 0) {
       const scores = sanitizeEntries(data.scores);
       if (scores.length === 0) return null;
-      const isGlobal = Boolean(data.global);
-      // Never overwrite local scores with server defaults when KV is unbound
-      if (isGlobal) saveLocalHighScores(scores);
-      return { scores, global: isGlobal };
+      return { scores, global: Boolean(data.global) };
     }
   } catch {
     // offline or local static server
@@ -87,9 +84,7 @@ export async function postGlobalScore(
     if (Array.isArray(data.scores) && data.scores.length > 0) {
       const scores = sanitizeEntries(data.scores);
       if (scores.length === 0) return null;
-      const isGlobal = Boolean(data.global);
-      if (isGlobal) saveLocalHighScores(scores);
-      return { scores, global: isGlobal };
+      return { scores, global: Boolean(data.global) };
     }
   } catch {
     // ignore network failure; local score already persisted
