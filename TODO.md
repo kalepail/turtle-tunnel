@@ -2,6 +2,8 @@
 
 Persistent backlog of unresolved design decisions, verified engineering work, and real-world measurements. Audited independently by Fable (`claude-fable-5-2`) and Astra (`gpt-6.2-astra`) on `agentpc`, then adversarially challenged by Gemini 4 Neon (`gemini-4-neon`).
 
+> **Full December 1, 2026 5-Model Audit & Prior-Art Record:** See [docs/performance-and-input-audit.md](./docs/performance-and-input-audit.md) for the independent cross-model synthesis (Astra, Fable, Opus, Sonnet, Neon), Parallel primary-source bibliography, Node 60–240 Hz pacing measurements, Tier-2 real-device measurement backlog, and unanimous rejections (including WebGPU).
+
 ---
 
 ## Status Legend
@@ -129,10 +131,24 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
 - [x] **Leaderboard API hardening (`functions/api/scores.ts`)** — Preserves valid `ts` timestamps in `sanitizeList()` and enforces plausibility bounds (`depth` in `[0, 10500]`, `score` in `[0, 5000000]`, rejects `depth === 0 && score > 25000` with HTTP 400).
 - [x] **Codebase hygiene (`src/types.ts`, `src/main.ts`, `README.md`)** — Removed dead `_px`/`_py`/`_pphase` fields, fixed stale control comments, updated `README.md` (WebGL2/glyph-atlas/scene-draw/flags/`https://terrapin.tyler.link`), made `Escape` cancel (not submit) the initials modal, and throttled rAF rendering to ~15 Hz while `PAUSED`/`GAMEOVER`.
 
+### P4 — Completed in Dec 1, 2026 Five-Model Holistic Audit (`2ade9c2`)
+
+Full findings, prior-art citations, and measurements recorded in [docs/performance-and-input-audit.md](./docs/performance-and-input-audit.md):
+
+- [x] **Unified interpolation & drift-free lattice pacing (`src/main.ts`, `src/scene-draw.ts`):** Unified `turtleAlpha = interpA` (fixes 120 Hz 49.9% stalled avatar frames & 60 Hz collision-visual desync), restricted `snapFrameDt()` to `1/60` and `1/120`, and pinned accumulator phase to the fixed-timestep lattice (`0.00%` clock drift across 60–240 Hz).
+- [x] **Touch lift→regrab stutter & gesture hardening (`src/main.ts`):** Cached stage/deck rects behind `rectsDirty` (`0` `getBoundingClientRect` calls on touchdown), skipped redundant touch `setPointerCapture`, preserved unstepped pending target across fast lift→regrab and two-thumb relays, guarded touch/pen across `CRASHING`/`GAMEOVER`, added double-click / `GAMEOVER` / initials accidental-tap guards, desktop `blur` auto-pause, and honest `pausedBySettings` close button text.
+- [x] **Compact translucent in-game overlays (`src/scene-draw.ts`, `src/styles.css`):** Moved biome/approach announcement to a compact 2-row translucent top strip (`PLAY_TOP + 0.65`, `0.46`), and made Pause (`0.65`), Free-Sky plaque (`0.55`), and mobile Settings (`0.54`/`0.75`) translucent while keeping pre/post-game modals solid.
+- [x] **WebGL2 parity, streaming & failure containment (`src/webgl-renderer.ts`, `src/main.ts`, `src/scene-draw.ts`):** Expanded `pushLineSeg()` to 2-triangle quads (`gl.TRIANGLES`, `MAX_LINE_VERTS = 3072`) for Retina `lineWidth` parity; switched dynamic VBOs to `STREAM_DRAW` with orphaning; cached failed FBO dimensions (`fboAttemptW`/`fboAttemptH`) and synced `.webgl-crt` fallback; blocked play/resume on `glContextLost` and cleaned up listeners via `renderer.destroy?.()`; wrapped `frame()` and boot in `try/finally`; hoisted `wallChar()`/`seekerGlyph()`/`bakeCtx` hot paths.
+- [x] **Audio, watchdog, boot, leaderboard & wake-lock races (`src/audio.ts`, `src/main.ts`, `src/leaderboard.ts`):** Removed `t = 0 s` 3.5 MB `warmNextTrackCache()` fetch/GC spike; paused `<audio>` synchronously on backgrounding; used `cancelAndHoldAtTime(now)` for click-free ducking; made perf watchdog self-proving against 30 Hz Low Power Mode false positives; unblocked boot from network GETs and fixed `seeds.json` caching + `leaderboardSeq` / `global: false` rollback races; fixed async Wake Lock grant/release races.
+
 ---
 
 ## 5. Dropped (Evaluated & Rejected)
 
+- **WebGPU renderer backend (5/5 unanimous rejection — Dec 1, 2026):** Dropped. Scene workload is ~1,100–1,700 instanced quads (~60 KB/frame) in 2–5 draw calls (`render.p95 = 0.2 ms` CPU in WebGL2); GPU cost is fill rate (API-identical). Adding WebGPU would introduce a 3rd backend, WGSL parity, async boot init, and device-loss complexity for ~0 FPS gain. See [docs/performance-and-input-audit.md](./docs/performance-and-input-audit.md#5-explicitly-rejected-optimizations-55-unanimous).
+- **Making `touchstart` / `touchmove` passive:** Dropped. Non-passive `touchstart` `preventDefault()` + `touch-action: none` is load-bearing on iOS Safari to suppress the magnifying loupe, selection callout, and double-tap zoom.
+- **Lowering `GLYPH_FS` to `mediump`, removing `discard`, or adding `invalidateFramebuffer`:** Dropped. `highp` is needed for 3072 px atlas UVs, no depth/stencil exists, and the scene FBO must store for the CRT post-pass.
+- **Changing `FIXED_DT`, `game-core.ts` physics/RNG, or particle pooling:** Dropped. Risks 14-seed determinism for negligible GC gain (`MAX_PARTICLES = 96` already bounded).
 - **Lazy-load Canvas2D fallback (`renderer.ts` + `glyph-atlas.ts`):** Dropped. Direct bundle measurement proved Brotli cross-compression with `webgl-renderer.ts` reduces savings to only `~4.05–4.13 KiB` (not 6–8 KiB), and extracting a shared draw-list layer shrinks 2D-specific code even further without adding async offline-fallback failure risk.
 - **Phosphor persistence ping-pong FBO in CRT shader:** Dropped. Adds another full-resolution render target and extra per-pixel texture reads on mobile GPUs for minimal arcade readability gain.
 - **CPU `renderMs.p95 < 2.0 ms` as a standalone performance gate:** Dropped. Proven unable to detect GPU/software-GL frame drops; replaced with delivered rAF `frameDtMs` metrics.
