@@ -78,6 +78,7 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
   let lastWindowDisplayMode: Exclude<MobileFullscreenMode, 'native-fs'> = 'browser';
   let deferredInstallPrompt: InstallPromptEvent | null = null;
   let installPromptPending = false;
+  let fullscreenPending = false;
   let touchInputObserved = false;
   const orientationTimers: number[] = [];
 
@@ -149,8 +150,10 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
   }
 
   async function toggleFullscreen(): Promise<void> {
+    if (fullscreenPending) return;
     const exiting = isFullscreen();
     if (!exiting && !isFullscreenSupported()) return;
+    fullscreenPending = true;
     try {
       if (exiting) {
         const exit = document.fullscreenElement
@@ -163,6 +166,8 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
       }
     } catch (_) {
       return;
+    } finally {
+      fullscreenPending = false;
     }
     try {
       if (exiting) mobileNavigator.keyboard?.unlock?.();

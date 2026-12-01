@@ -147,6 +147,8 @@ export function createAudioEngine(): AudioEngineApi {
   let useProceduralFallback = false;
   let mediaElementUnlocked = false;
   let lastPlayRejected = false;
+  let playInFlight = false;
+  let playRequestGen = 0;
   let pendingStartJingleAt = 0;
   let pendingEnableChirpAt = 0;
   const failedTracks = new Set<number>();
@@ -191,6 +193,7 @@ export function createAudioEngine(): AudioEngineApi {
     el.addEventListener('playing', () => {
       mediaElementUnlocked = true;
       lastPlayRejected = false;
+      playInFlight = false;
     });
     musicEl = el;
     return el;
@@ -277,7 +280,10 @@ export function createAudioEngine(): AudioEngineApi {
 
   function handleContextStateChange(): void {
     if (!isContextRunning()) return;
-    setSmoothGain(masterSumGain, enabled && !backgrounded ? 1.0 : 0.0001, 0.02);
+    const masterTarget = enabled && !backgrounded ? 1.0 : 0.0001;
+    if (masterSumGain && Math.abs(masterSumGain.gain.value - masterTarget) > 0.01) {
+      setSmoothGain(masterSumGain, masterTarget, 0.015);
+    }
 
     if (pendingEnableChirpAt > 0) {
       const ageMs = performance.now() - pendingEnableChirpAt;
@@ -298,10 +304,10 @@ export function createAudioEngine(): AudioEngineApi {
     if (shouldPlayMusic()) {
       if (musicFadeGain && (musicFadeTarget < 0.99 || musicFadeGain.gain.value < 0.99)) {
         musicFadeTarget = 1.0;
-        setSmoothGain(musicFadeGain, 1.0, 0.16);
+        setSmoothGain(musicFadeGain, 1.0, 0.03);
       }
       if (musicEl && (musicEl.paused || lastPlayRejected)) {
-        startMediaElementPlayback(0.16);
+        startMediaElementPlayback(0.03);
       }
     }
   }
@@ -310,34 +316,47 @@ export function createAudioEngine(): AudioEngineApi {
   // on the attract modal) with musicFadeGain at 0.0001 (inaudible, but NOT muted=true so WebKit
   // lifts the per-element unmuted autoplay restriction for the rest of the session).
   function primeMediaElement(): void {
-    if (mediaElementUnlocked || useProceduralFallback || shouldPlayMusic()) return;
+    clearPendingPause();
+    if (mediaElementUnlocked || useProceduralFallback || shouldPlayMusic() || playInFlight) return;
     const el = ensureMusicElement();
     if (!el || !el.paused) return;
-    clearPendingPause();
     musicFadeTarget = 0.0001;
     setSmoothGain(musicFadeGain, 0.0001, 0);
+    const reqGen = ++playRequestGen;
+    playInFlight = true;
     try {
       const playPromise = el.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
+            if (reqGen === playRequestGen) playInFlight = false;
             mediaElementUnlocked = true;
             lastPlayRejected = false;
-            if (!shouldPlayMusic()) {
+            if (reqGen === playRequestGen && !shouldPlayMusic()) {
               el.pause();
-              try {
-                el.currentTime = 0;
-              } catch {
-                // ignore seek error before metadata
+              // Avoid an unnecessary AVPlayer seek/re-buffer flush on iOS when already at track start
+              if (el.currentTime > 0.08) {
+                try {
+                  el.currentTime = 0;
+                } catch {
+                  // ignore seek error before metadata
+                }
               }
             }
           })
-          .catch(() => {
-            // Will retry on next valid user gesture
+          .catch((err: unknown) => {
+            if (reqGen === playRequestGen) playInFlight = false;
+            const name = err instanceof Error ? err.name : '';
+            if (name !== 'AbortError') {
+              lastPlayRejected = true;
+            }
           });
+      } else {
+        playInFlight = false;
       }
     } catch {
-      // Ignore synchronous play rejection
+      playInFlight = false;
+      lastPlayRejected = true;
     }
   }
 
@@ -359,31 +378,38 @@ export function createAudioEngine(): AudioEngineApi {
   function startMediaElementPlayback(fadeInSec: number): void {
     const el = ensureMusicElement();
     if (!el || !shouldPlayMusic()) return;
-    if (!el.paused && !lastPlayRejected && pauseTimerId === null && musicFadeTarget >= 0.99) {
+    clearPendingPause();
+    if (!el.paused && !lastPlayRejected && mediaElementUnlocked && musicFadeTarget >= 0.99) {
       return;
     }
-    clearPendingPause();
     musicFadeTarget = 1.0;
     setSmoothGain(musicFadeGain, 1.0, fadeInSec);
-    if (el.paused || lastPlayRejected) {
+    if (el.paused || lastPlayRejected || !mediaElementUnlocked) {
       lastPlayRejected = false;
+      const reqGen = ++playRequestGen;
+      playInFlight = true;
       try {
         const playPromise = el.play();
         if (playPromise && typeof playPromise.then === 'function') {
           playPromise
             .then(() => {
+              if (reqGen === playRequestGen) playInFlight = false;
               mediaElementUnlocked = true;
               lastPlayRejected = false;
             })
             .catch((err: unknown) => {
+              if (reqGen === playRequestGen) playInFlight = false;
               const name = err instanceof Error ? err.name : '';
               if (name !== 'AbortError') {
                 // Autoplay blocked until next valid activation event (e.g., touchend/pointerup)
                 lastPlayRejected = true;
               }
             });
+        } else {
+          playInFlight = false;
         }
       } catch {
+        playInFlight = false;
         lastPlayRejected = true;
       }
     }
@@ -391,15 +417,20 @@ export function createAudioEngine(): AudioEngineApi {
 
   function fadeOutAndPauseMedia(fadeSec: number): void {
     clearPendingPause();
+    playRequestGen++;
     musicFadeTarget = 0.0001;
     setSmoothGain(musicFadeGain, 0.0001, fadeSec);
-    if (!musicEl || musicEl.paused) return;
+    if (!musicEl || musicEl.paused) {
+      playInFlight = false;
+      return;
+    }
     const gen = ++pauseTimerGen;
     const delayMs = Math.max(20, Math.round(fadeSec * 1000) + 15);
     pauseTimerId = window.setTimeout(() => {
       if (gen !== pauseTimerGen) return;
       pauseTimerId = null;
       if (musicEl && !shouldPlayMusic()) {
+        playInFlight = false;
         musicEl.pause();
       }
     }, delayMs);
@@ -409,6 +440,8 @@ export function createAudioEngine(): AudioEngineApi {
     trackIdx = ((index % THEME_TRACKS.length) + THEME_TRACKS.length) % THEME_TRACKS.length;
     const el = ensureMusicElement();
     if (!el) return;
+    playRequestGen++;
+    playInFlight = false;
     const spec = THEME_TRACKS[trackIdx];
     el.src = spec.url;
     try {
@@ -417,7 +450,7 @@ export function createAudioEngine(): AudioEngineApi {
       // Ignore InvalidStateError while readyState === HAVE_NOTHING
     }
     if (autoPlay && shouldPlayMusic()) {
-      startMediaElementPlayback(0.08);
+      startMediaElementPlayback(0.04);
     }
   }
 
@@ -537,7 +570,11 @@ export function createAudioEngine(): AudioEngineApi {
     if (!actx) {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (Ctx) {
-        actx = new Ctx();
+        try {
+          actx = new Ctx({ latencyHint: 'interactive' });
+        } catch {
+          actx = new Ctx();
+        }
         buildAudioGraph(actx);
       }
     }
@@ -562,7 +599,7 @@ export function createAudioEngine(): AudioEngineApi {
       }
     }
     if (shouldPlayMusic()) {
-      startMediaElementPlayback(0.16);
+      startMediaElementPlayback(0.03);
     } else if (!backgrounded) {
       primeMediaElement();
     }
@@ -579,7 +616,7 @@ export function createAudioEngine(): AudioEngineApi {
 
     if (mode === 'playing') {
       if (shouldPlayMusic()) {
-        startMediaElementPlayback(prev === 'paused' ? 0.12 : 0.22);
+        startMediaElementPlayback(prev === 'paused' ? 0.035 : 0.03);
       }
     } else if (backgrounded) {
       clearPendingPause();
@@ -587,13 +624,13 @@ export function createAudioEngine(): AudioEngineApi {
       setSmoothGain(musicFadeGain, 0.0001, 0);
       if (musicEl && !musicEl.paused) musicEl.pause();
     } else if (mode === 'paused') {
-      fadeOutAndPauseMedia(0.08);
+      fadeOutAndPauseMedia(0.06);
     } else if (mode === 'gameover') {
       fadeOutAndPauseMedia(0.45);
     } else if (mode === 'space') {
       fadeOutAndPauseMedia(1.1);
     } else {
-      fadeOutAndPauseMedia(0.06);
+      fadeOutAndPauseMedia(0.05);
     }
   }
 
@@ -609,7 +646,7 @@ export function createAudioEngine(): AudioEngineApi {
       setSmoothGain(musicFadeGain, 0.0001, 0);
       if (musicEl && !musicEl.paused) musicEl.pause();
     } else {
-      setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, 0.06);
+      setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, 0.03);
       if (shouldPlayMusic()) {
         if (actx && needsContextResume()) {
           actx.resume()
@@ -618,7 +655,7 @@ export function createAudioEngine(): AudioEngineApi {
             })
             .catch(() => {});
         }
-        startMediaElementPlayback(0.14);
+        startMediaElementPlayback(0.05);
       }
     }
   }
@@ -755,10 +792,10 @@ export function createAudioEngine(): AudioEngineApi {
       enabled = !enabled;
       if (enabled) {
         init();
-        setSmoothGain(masterSumGain, backgrounded ? 0.0001 : 1.0, 0.05);
+        setSmoothGain(masterSumGain, backgrounded ? 0.0001 : 1.0, 0.015);
         if (shouldPlayMusic()) {
           pendingEnableChirpAt = 0;
-          startMediaElementPlayback(0.14);
+          startMediaElementPlayback(0.03);
         } else if (!backgrounded) {
           if (isContextRunning()) {
             pendingEnableChirpAt = 0;
