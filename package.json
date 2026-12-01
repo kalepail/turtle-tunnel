@@ -9,10 +9,11 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p functions/tsconfig.json --noEmit",
     "verify": "node scripts/verify-seeds.ts",
+    "verify:cached": "node scripts/verify-seeds.ts --cached",
     "verify:deep": "node scripts/verify-seeds.ts --fuzz 25 --human-check --powerup-check",
     "icons": "node scripts/generate-icons.mjs",
     "check:browser": "node scripts/check-browser.mjs",
-    "deploy": "npm run typecheck && npm run build && npm run verify && wrangler pages deploy dist --project-name turtle-tunnel --branch main"
+    "deploy": "npm run typecheck && npm run build && npm run verify:cached && wrangler pages deploy dist --project-name turtle-tunnel --branch main"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",

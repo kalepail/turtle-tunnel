@@ -47,7 +47,8 @@ npm run dev           # Local Vite dev server with HMR
 npm run typecheck     # Strict TypeScript check across app, scripts, and Pages Functions
 npm run build         # Minified production bundle in dist/ + raw / gzip / brotli asset report
 npm run preview       # Preview the production dist/ build locally
-npm run verify        # Verify all 14 seeds in public/seeds.json to full Summit Clear (3,780m)
+npm run verify        # Verify all 14 seeds in public/seeds.json in parallel (3,780m Summit Clear)
+npm run verify:cached # Content-hash cached verify used by deploy (re-runs only on sim or seed changes)
 npm run verify:deep   # Also fuzz-test 25 random seeds end-to-end
 ```
 

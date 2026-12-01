@@ -13,6 +13,7 @@ wrangler.toml
 
 # Build output
 dist/
+.verify-cache.json
 
 # Dependencies & logs
 node_modules/
