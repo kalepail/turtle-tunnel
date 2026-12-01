@@ -485,15 +485,25 @@ public final class CabinetViewController: UIViewController {
         let topBarH: Double = (mode == .portrait) ? 46 : 36
         let controlsBarH: Double = 46
 
+        let maxPhoneDeckH: Double = 144.0
         if mode == .portrait {
             availH = max(180, availH - topBarH - 6)
-            targetRatio = (vw <= 430) ? 0.565 : 0.585
+            let baseRatio = (vw <= 430) ? 0.565 : 0.585
+            targetRatio = baseRatio
             let fullWidthCellW = availW / Double(SimConst.cols)
-            let fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
+            var fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
+            // Native full-screen iPhones lack browser toolbars; cap the thumb pad to ~144pt
+            // and reclaim surplus vertical room into a taller CRT down to classic 0.495 terminal proportions.
+            let targetCanvasH = availH - maxPhoneDeckH - 8
+            if targetCanvasH > fullWidthCanvasH {
+                let idealRatio = (fullWidthCellW * Double(SimConst.rows)) / targetCanvasH
+                targetRatio = max(0.495, min(baseRatio, idealRatio))
+                fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
+            }
             let remainingH = availH - fullWidthCanvasH
             if remainingH >= 54 {
                 showDeck = true
-                let deckReserve = min(220, max(54, remainingH - 8))
+                let deckReserve = min(maxPhoneDeckH, max(54, remainingH - 8))
                 availH = max(fullWidthCanvasH, availH - deckReserve)
             }
         } else if mode == .landscape {
@@ -552,19 +562,20 @@ public final class CabinetViewController: UIViewController {
             let contentW = (mode == .portrait) ? vw : min(vw, max(wellW + housingPadX * 2, 540))
             let deckH: Double
             if showDeck {
-                let extra = vh - housingPadY * 2 - topBarH - wellH - (mode == .tablet ? (controlsBarH + 14) : 6) - 8
-                deckH = min(220, max(54, extra))
+                let extra = vh - housingPadY * 2 - topBarH - wellH - (mode == .tablet ? (controlsBarH + 14) : 4) - 8
+                let maxDeck = (mode == .portrait) ? maxPhoneDeckH : 220.0
+                deckH = min(maxDeck, max(54, extra))
             } else {
                 deckH = 0
             }
             let totalH: Double
             if mode == .portrait {
-                totalH = vh
+                totalH = min(vh, housingPadY * 2 + topBarH + 4 + wellH + (showDeck ? deckH + 8 : 0))
             } else {
                 totalH = min(vh, housingPadY * 2 + topBarH + wellH + (showDeck ? deckH + 8 : 0) + controlsBarH + 14)
             }
             let hx = floor(Double(padLeft) + (vw - contentW) * 0.5)
-            let hy = floor((mode == .portrait) ? Double(padTop) : Double(padTop) + (vh - totalH) * 0.5)
+            let hy = floor(Double(padTop) + (vh - totalH) * 0.5)
             housingView.frame = CGRect(x: hx, y: hy, width: floor(contentW), height: floor(totalH))
 
             let innerW = Double(housingView.bounds.width) - housingPadX * 2
@@ -601,9 +612,7 @@ public final class CabinetViewController: UIViewController {
             if showDeck {
                 touchDeckView.isHidden = false
                 let deckW = (mode == .portrait) ? innerW : wellW
-                let actualDeckH = (mode == .portrait)
-                    ? max(54, Double(housingView.bounds.height) - nextY - housingPadY)
-                    : deckH
+                let actualDeckH = deckH
                 touchDeckView.frame = CGRect(x: floor((Double(housingView.bounds.width) - deckW) * 0.5), y: floor(nextY), width: floor(deckW), height: floor(actualDeckH))
                 touchDeckHint.frame = touchDeckView.bounds
                 nextY += floor(actualDeckH) + 8
