@@ -1,20 +1,85 @@
 import SwiftUI
 
+// =============================================================================
+// TERRAPIN TUNNEL — NATIVE iOS / iPadOS APP ENTRY
+// =============================================================================
+
+struct CabinetContainerRepresentable: UIViewControllerRepresentable {
+    let coordinator: GameCoordinator
+
+    func makeUIViewController(context: Context) -> CabinetViewController {
+        CabinetViewController(coordinator: coordinator)
+    }
+
+    func updateUIViewController(_ uiViewController: CabinetViewController, context: Context) {}
+}
+
+struct RootGameView: View {
+    @StateObject private var coordinator = GameCoordinator()
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var accentColor: Color {
+        let a = coordinator.chrome.palette.accent
+        return Color(red: Double(a.r), green: Double(a.g), blue: Double(a.b))
+    }
+
+    var body: some View {
+        ZStack {
+            CabinetContainerRepresentable(coordinator: coordinator)
+                .ignoresSafeArea()
+
+            if coordinator.chrome.settingsOpen {
+                SettingsModalView(
+                    accentColor: accentColor,
+                    activeSeedShort: coordinator.chrome.shortSeedTag,
+                    autoPlayEnabled: coordinator.chrome.autoPlayEnabled,
+                    phosphorLabel: coordinator.chrome.palette.label,
+                    sfxEnabled: coordinator.chrome.sfxEnabled,
+                    hapticsEnabled: coordinator.chrome.hapticsEnabled,
+                    perfHudVisible: coordinator.chrome.perfHudVisible,
+                    isPaused: coordinator.chrome.gameState == .paused,
+                    onCycleSeed: { coordinator.cycleSeed() },
+                    onToggleAuto: { coordinator.toggleAutoPlay() },
+                    onCyclePhosphor: { coordinator.cyclePhosphor() },
+                    onToggleSfx: { coordinator.toggleSfx() },
+                    onToggleHaptics: { coordinator.toggleHaptics() },
+                    onTogglePerfHud: { coordinator.togglePerfHud() },
+                    onClose: { coordinator.closeSettings() }
+                )
+                .transition(.opacity)
+            }
+
+            if coordinator.chrome.pendingHighScore {
+                InitialsModalView(
+                    accentColor: accentColor,
+                    score: coordinator.chrome.highScoreToSave,
+                    initialValue: coordinator.chrome.lastInitials,
+                    onSave: { coordinator.saveHighScore(initials: $0) },
+                    onCancel: { coordinator.cancelHighScorePrompt() }
+                )
+                .transition(.opacity)
+            }
+        }
+        .statusBarHidden(true)
+        .preferredColorScheme(.dark)
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                coordinator.setBackgrounded(false)
+            case .inactive, .background:
+                coordinator.setBackgrounded(true)
+            @unknown default:
+                break
+            }
+        }
+    }
+}
+
 @main
 struct TerrapinTunnelApp: App {
     var body: some Scene {
         WindowGroup {
-            ZStack {
-                Color(red: 0.031, green: 0.035, blue: 0.043).ignoresSafeArea()
-                VStack(spacing: 12) {
-                    Text("TT-84 // TERRAPIN TUNNEL")
-                        .font(.system(size: 18, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.30, green: 1.0, blue: 0.53))
-                    Text("PHASE 0 SCAFFOLD READY")
-                        .font(.system(size: 13, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.75))
-                }
-            }
+            RootGameView()
         }
     }
 }
