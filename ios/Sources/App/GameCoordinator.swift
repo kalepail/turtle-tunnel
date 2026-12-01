@@ -9,7 +9,8 @@ import UIKit
 //   - Driven by CADisplayLink (targetTimestamp deltas + CAFrameRateRange 60..120Hz,
 //     dropping cleanly to 15Hz when truly idle in PAUSED/GAMEOVER).
 //   - Exact web accumulator phase (starts/resets at FIXED_DT, steps while
-//     accumulator > FIXED_DT + 1e-6, neighbor-bounded snapFrameDt) -> ZERO extra
+//     accumulator > FIXED_DT + 1e-6, median-15 60/120Hz cadence lattice pin with
+//     residual conservation) -> ZERO extra tick latency and zero phase latch.
 //     tick of touch-to-photon latency.
 //   - Zero per-frame CoW copies: all FX collections live exclusively on frameState
 //     and are mutated in place; hot properties mirrored outside @Published chrome.
@@ -104,17 +105,23 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     // Fixed-timestep loop state (matches src/main.ts phase: accumulator starts at FIXED_DT)
     private var lastDisplayTargetTs: CFTimeInterval = 0
     private var accumulator: Double = SimConst.fixedDt
+    private var clockResidual: Double = 0
     private var pendingRenderAlpha: Double = 1.0
     private var renderDirty: Bool = true
     private var lastRenderedState: GameState = .attract
     private var probePublishCounter: Int = 0
     private var isBackgrounded: Bool = false
 
-    // Canonical display refresh periods for neighbor-bounded dt snapping (matches src/main.ts)
-    private static let refreshPeriods: [Double] = [
-        1.0 / 60.0, 1.0 / 75.0, 1.0 / 85.0, 1.0 / 90.0, 1.0 / 100.0,
-        1.0 / 120.0, 1.0 / 144.0, 1.0 / 160.0, 1.0 / 165.0, 1.0 / 180.0, 1.0 / 240.0,
-    ]
+    // Display cadence detector (matches src/main.ts): lock to 60 Hz or 120 Hz from the median
+    // of the last 15 active CADisplayLink intervals (kept across run resets) so dropped frames
+    // on 120 Hz ProMotion (16.7 ms) never mis-snap to 60 Hz and post-hitch accumulator phase
+    // recovers cleanly without latching 1 tick behind.
+    private static let cadenceWindow = 15
+    private var cadenceRing: [Double] = Array(repeating: 0, count: 15)
+    private var cadenceSort: [Double] = Array(repeating: 0, count: 15)
+    private var cadenceIdx: Int = 0
+    private var cadenceCount: Int = 0
+    private var lockedCadence: Double = 0
 
     // Run / modal / high-score state
     private var verifiedSeeds: [String]
@@ -307,6 +314,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 20, preferred: 15)
         } else {
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            lastDisplayTargetTs = 0
+            clockResidual = 0
         }
     }
 
@@ -371,6 +380,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         } else {
             lastDisplayTargetTs = 0
             accumulator = SimConst.fixedDt
+            clockResidual = 0
             displayLink?.isPaused = false
             syncFlightChrome()
             markRenderDirty()
@@ -594,6 +604,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         runUsedPreview = false
         runUsedAutoPlay = isAutoPlay
         accumulator = SimConst.fixedDt
+        clockResidual = 0
 
         sim.reset(targetState: targetState, seedOverride: seed)
         autopilot.reset()
@@ -919,26 +930,38 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     // MARK: - CADisplayLink & MTKViewDelegate (Exact V3 Fixed-Step Loop)
 
-    private static func snapFrameDt(_ dt: Double) -> Double {
-        var bestIdx = -1
-        var bestDiff = Double.infinity
-        for i in 0..<refreshPeriods.count {
-            let d = abs(dt - refreshPeriods[i])
-            if d < bestDiff {
-                bestDiff = d
-                bestIdx = i
+    private func sampleDisplayCadence(_ realDtMs: Double) -> Double {
+        if !displayLinkIdleMode && realDtMs > 0 && realDtMs < 100 {
+            cadenceRing[cadenceIdx] = realDtMs
+            cadenceIdx = (cadenceIdx + 1) % Self.cadenceWindow
+            if cadenceCount < Self.cadenceWindow { cadenceCount += 1 }
+        }
+        guard cadenceCount >= 9 else { return 0 }
+        for i in 0..<cadenceCount {
+            let v = cadenceRing[i]
+            var j = i - 1
+            while j >= 0 && cadenceSort[j] > v {
+                cadenceSort[j + 1] = cadenceSort[j]
+                j -= 1
             }
+            cadenceSort[j + 1] = v
         }
-        guard bestIdx >= 0 else { return dt }
-        let p = refreshPeriods[bestIdx]
-        var sideGap = 0.004
-        if dt > p && bestIdx > 0 {
-            sideGap = refreshPeriods[bestIdx - 1] - p
-        } else if dt < p && bestIdx + 1 < refreshPeriods.count {
-            sideGap = p - refreshPeriods[bestIdx + 1]
+        let medianSec = cadenceSort[cadenceCount >> 1] / 1000.0
+        let p60 = 1.0 / 60.0
+        let p120 = 1.0 / 120.0
+        if lockedCadence == p60 {
+            if abs(medianSec - p60) <= 0.001 { return p60 }
+        } else if lockedCadence == p120 {
+            if abs(medianSec - p120) <= 0.00085 { return p120 }
         }
-        let maxTol = min(0.00072, sideGap * 0.42)
-        return bestDiff <= maxTol ? p : dt
+        if abs(medianSec - p60) <= 0.0006 {
+            lockedCadence = p60
+        } else if abs(medianSec - p120) <= 0.00045 {
+            lockedCadence = p120
+        } else {
+            lockedCadence = 0
+        }
+        return lockedCadence
     }
 
     @objc private func handleDisplayLink(_ link: CADisplayLink) {
@@ -955,8 +978,24 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             perf.recordFrameDtMs(realDtSec * 1000.0)
         }
 
-        let snappedDt = Self.snapFrameDt(min(0.1, realDtSec))
-        accumulator += snappedDt
+        let dtSec = min(0.1, realDtSec)
+        let cadencePeriod = sampleDisplayCadence(realDtSec * 1000.0)
+        // Residual-conserving lattice pin on 60/120 Hz displays with ±0.75*P hysteresis
+        // (exact match with src/main.ts): clears post-hitch phase latch on the next vsync
+        // without 0/2-step rounding chatter or wall-clock drift.
+        let proposed = accumulator + dtSec + clockResidual
+        if !displayLinkIdleMode && cadencePeriod > 0 {
+            let whole = max(1.0, (dtSec / cadencePeriod).rounded())
+            var chosen = ((accumulator / cadencePeriod).rounded() + whole) * cadencePeriod
+            if abs(proposed - chosen) > 0.75 * cadencePeriod {
+                chosen = (proposed / cadencePeriod).rounded() * cadencePeriod
+            }
+            clockResidual = proposed - chosen
+            accumulator = chosen
+        } else {
+            clockResidual = 0
+            accumulator = proposed
+        }
 
         // Exact web phase: accumulator starts at FIXED_DT and steps while > FIXED_DT + 1e-6,
         // so at 60 Hz every single frame runs 1 step and displays alpha == 1.0 (0 extra tick latency!).
@@ -978,7 +1017,10 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             accumulator = max(0, accumulator - SimConst.fixedDt)
             steps += 1
         }
-        if steps >= 6 { accumulator = SimConst.fixedDt }
+        if steps >= 6 {
+            accumulator = SimConst.fixedDt
+            clockResidual = 0
+        }
 
         // Keep full frame rate while crash debris, float texts, flash, shake, or touch reticle animate
         let isTrulyIdle = (sim.state == .paused || sim.state == .gameOver) &&
