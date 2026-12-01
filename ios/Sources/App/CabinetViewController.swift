@@ -109,6 +109,14 @@ final class CabinetButton: UIButton {
     }
 }
 
+final class HitSlopButton: UIButton {
+    var hitSlop = UIEdgeInsets(top: -10, left: -6, bottom: -10, right: -6)
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.inset(by: hitSlop).contains(point)
+    }
+}
+
 public final class CabinetViewController: UIViewController {
     private let coordinator: GameCoordinator
     private var cancellables: Set<AnyCancellable> = []
@@ -119,18 +127,20 @@ public final class CabinetViewController: UIViewController {
     private let stageView = TouchStageView()
     private let housingView = UIView()
     private let topBarView = UIView()
+    private let topBarHairline = UIView()
     private let brandBadge = UILabel()
     private let brandTitle = UILabel()
     private let seedLabel = UILabel()
     private let powerLed = UIView()
-    private let quickPauseBtn = UIButton(type: .system)
-    private let sysBtn = UIButton(type: .system)
+    private let quickPauseBtn = HitSlopButton(type: .system)
+    private let sysBtn = HitSlopButton(type: .system)
 
     private let wellView = UIView()
     private let crtScreenView = UIView()
     private let mtkView = MTKView()
 
     private let touchDeckView = UIView()
+    private let touchDeckHairline = UIView()
     private let touchDeckHint = UILabel()
     private let deckAnchorView = UIView()
     private let deckPuckView = UIView()
@@ -161,7 +171,7 @@ public final class CabinetViewController: UIViewController {
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 8.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, alpha: 1.0)
+        view.backgroundColor = UIColor(red: 4.0 / 255.0, green: 7.0 / 255.0, blue: 6.0 / 255.0, alpha: 1.0)
         setupHierarchy()
         bindCoordinator()
         coordinator.attachMetalView(mtkView)
@@ -171,6 +181,19 @@ public final class CabinetViewController: UIViewController {
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+    }
+
+    public override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        layoutCabinet()
+    }
+
+    public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { _ in
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+        })
     }
 
     public override func viewDidLayoutSubviews() {
@@ -255,29 +278,30 @@ public final class CabinetViewController: UIViewController {
         stageView.accessibilityIdentifier = "cabinetStage"
         view.addSubview(stageView)
 
-        housingView.backgroundColor = UIColor(red: 0.095, green: 0.105, blue: 0.125, alpha: 1.0)
-        housingView.layer.cornerRadius = 18
-        housingView.layer.borderWidth = 1
-        housingView.layer.borderColor = UIColor(red: 0.21, green: 0.23, blue: 0.27, alpha: 1.0).cgColor
-        housingView.layer.shadowColor = UIColor.black.cgColor
-        housingView.layer.shadowOpacity = 0.85
-        housingView.layer.shadowRadius = 24
-        housingView.layer.shadowOffset = CGSize(width: 0, height: 12)
+        // Frameless, edge-to-edge full-bleed cabinet surface (no floating outer box or dead borders)
+        housingView.backgroundColor = .clear
+        housingView.layer.cornerRadius = 0
+        housingView.layer.borderWidth = 0
+        housingView.layer.shadowOpacity = 0
         housingView.isMultipleTouchEnabled = true
         housingView.isUserInteractionEnabled = true
         stageView.addSubview(housingView)
 
-        topBarView.backgroundColor = .clear
+        topBarView.backgroundColor = UIColor(red: 11.0 / 255.0, green: 14.0 / 255.0, blue: 17.0 / 255.0, alpha: 0.96)
         topBarView.isMultipleTouchEnabled = true
         housingView.addSubview(topBarView)
+
+        topBarHairline.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        topBarHairline.isUserInteractionEnabled = false
+        topBarView.addSubview(topBarHairline)
 
         brandBadge.text = "TT-84"
         brandBadge.font = UIFont.monospacedSystemFont(ofSize: 10, weight: .bold)
         brandBadge.textAlignment = .center
-        brandBadge.backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
+        brandBadge.backgroundColor = UIColor(red: 0.06, green: 0.075, blue: 0.095, alpha: 1.0)
         brandBadge.layer.cornerRadius = 4
         brandBadge.layer.borderWidth = 1
-        brandBadge.layer.borderColor = UIColor(red: 0.23, green: 0.26, blue: 0.30, alpha: 1.0).cgColor
+        brandBadge.layer.borderColor = UIColor(red: 0.22, green: 0.25, blue: 0.29, alpha: 1.0).cgColor
         brandBadge.clipsToBounds = true
         topBarView.addSubview(brandBadge)
 
@@ -291,7 +315,7 @@ public final class CabinetViewController: UIViewController {
         seedLabel.textAlignment = .right
         topBarView.addSubview(seedLabel)
 
-        powerLed.layer.cornerRadius = 4
+        powerLed.layer.cornerRadius = 3.5
         topBarView.addSubview(powerLed)
 
         configureQuickButton(quickPauseBtn, title: "||", identifier: "btnQuickPause")
@@ -302,16 +326,16 @@ public final class CabinetViewController: UIViewController {
         sysBtn.addTarget(self, action: #selector(handleOpenSettings), for: .touchUpInside)
         topBarView.addSubview(sysBtn)
 
-        wellView.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, alpha: 1.0)
-        wellView.layer.cornerRadius = 14
-        wellView.layer.borderWidth = 1.5
-        wellView.layer.borderColor = UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0).cgColor
+        wellView.backgroundColor = UIColor(red: 4.0 / 255.0, green: 7.0 / 255.0, blue: 6.0 / 255.0, alpha: 1.0)
+        wellView.layer.cornerRadius = 0
+        wellView.layer.borderWidth = 0
         wellView.isUserInteractionEnabled = false
         housingView.addSubview(wellView)
 
+        // Avoid offscreen rounded-corner clipping over the live MTKView (zero extra compositor pass)
         crtScreenView.backgroundColor = UIColor(red: 4.0 / 255.0, green: 7.0 / 255.0, blue: 6.0 / 255.0, alpha: 1.0)
-        crtScreenView.layer.cornerRadius = 8
-        crtScreenView.clipsToBounds = true
+        crtScreenView.layer.cornerRadius = 0
+        crtScreenView.clipsToBounds = false
         crtScreenView.isUserInteractionEnabled = false
         wellView.addSubview(crtScreenView)
 
@@ -319,14 +343,17 @@ public final class CabinetViewController: UIViewController {
         mtkView.accessibilityIdentifier = "crtCanvas"
         crtScreenView.addSubview(mtkView)
 
-        touchDeckView.backgroundColor = UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0, alpha: 0.92)
-        touchDeckView.layer.cornerRadius = 12
-        touchDeckView.layer.borderWidth = 1
-        touchDeckView.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
+        touchDeckView.backgroundColor = UIColor(red: 10.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1.0)
+        touchDeckView.layer.cornerRadius = 0
+        touchDeckView.layer.borderWidth = 0
         touchDeckView.clipsToBounds = true
         touchDeckView.isUserInteractionEnabled = false
         touchDeckView.accessibilityIdentifier = "touchDeck"
         housingView.addSubview(touchDeckView)
+
+        touchDeckHairline.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        touchDeckHairline.isUserInteractionEnabled = false
+        touchDeckView.addSubview(touchDeckHairline)
 
         touchDeckHint.text = "DRAG TO STEER"
         touchDeckHint.font = UIFont.monospacedSystemFont(ofSize: 10, weight: .semibold)
@@ -433,6 +460,8 @@ public final class CabinetViewController: UIViewController {
         powerLed.layer.shadowOpacity = 0.9
         powerLed.layer.shadowRadius = 6
         powerLed.layer.shadowOffset = .zero
+        view.backgroundColor = crtBg
+        wellView.backgroundColor = crtBg
         crtScreenView.backgroundColor = crtBg
         deckAnchorView.layer.borderColor = accent.cgColor
         deckPuckView.layer.borderColor = accent.cgColor
@@ -454,183 +483,481 @@ public final class CabinetViewController: UIViewController {
         touchDeckHint.alpha = (s.gameState == .playing) ? 0.22 : 0.52
     }
 
-    // MARK: - Adaptive Layout (Phone Portrait, Short Landscape, iPad Portrait & Landscape)
+    // MARK: - Unified Frameless, Edgeless Adaptive Layout (Phones, Tablets & iPhone Duo)
 
-    private func layoutCabinet() {
-        let safe = view.safeAreaInsets
-        let fullBounds = view.bounds
-        guard fullBounds.width > 100, fullBounds.height > 100 else { return }
+    private struct DisplayRegions {
+        let occlusions: [CGRect]
+        let activeDivision: CGRect?
+    }
 
-        stageView.frame = fullBounds
-        let padTop = max(14, safe.top)
-        let padBottom = max(10, safe.bottom)
-        let padLeft = max(8, safe.left)
-        let padRight = max(8, safe.right)
+    private func resolveDisplayRegions(bounds: CGRect, safe: UIEdgeInsets) -> DisplayRegions {
+        var occlusions: [CGRect] = []
+        var activeDivision: CGRect? = nil
 
-        let vw = Double(fullBounds.width - padLeft - padRight)
-        let vh = Double(fullBounds.height - padTop - padBottom)
+        if #available(iOS 27.1, *) {
+            occlusions = view.reservedRegions(kind: .occlusion)
+                .filter(\.isActive)
+                .map(\.frame)
+                .filter { $0.width > 1 && $0.height > 1 }
+            activeDivision = view.reservedRegions(kind: .division)
+                .first(where: \.isActive)?
+                .frame
+        }
 
-        let isShortLandscape = (vh < 635) && (vw > vh * 1.15)
-        let isCompactPortrait = (vw < 680) && !isShortLandscape
-        let mode: LayoutMode = isShortLandscape ? .landscape : (isCompactPortrait ? .portrait : .tablet)
-
-        let housingPadX: Double = (mode == .portrait || mode == .landscape) ? 6 : 14
-        let housingPadY: Double = (mode == .portrait || mode == .landscape) ? 6 : 12
-        let wellPad: Double = (mode == .portrait || mode == .landscape) ? 3 : 6
-
-        var availW = max(200, vw - (housingPadX + wellPad) * 2)
-        var availH = max(180, vh - (housingPadY + wellPad) * 2)
-        var targetRatio = 0.605
-        var showDeck = false
-        let topBarH: Double = (mode == .portrait) ? 46 : 36
-        let controlsBarH: Double = 46
-
-        let maxPhoneDeckH: Double = 144.0
-        if mode == .portrait {
-            availH = max(180, availH - topBarH - 6)
-            let baseRatio = (vw <= 430) ? 0.565 : 0.585
-            targetRatio = baseRatio
-            let fullWidthCellW = availW / Double(SimConst.cols)
-            var fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
-            // Native full-screen iPhones lack browser toolbars; cap the thumb pad to ~144pt
-            // and reclaim surplus vertical room into a taller CRT down to classic 0.495 terminal proportions.
-            let targetCanvasH = availH - maxPhoneDeckH - 8
-            if targetCanvasH > fullWidthCanvasH {
-                let idealRatio = (fullWidthCellW * Double(SimConst.rows)) / targetCanvasH
-                targetRatio = max(0.495, min(baseRatio, idealRatio))
-                fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
-            }
-            let remainingH = availH - fullWidthCanvasH
-            if remainingH >= 54 {
-                showDeck = true
-                let deckReserve = min(maxPhoneDeckH, max(54, remainingH - 8))
-                availH = max(fullWidthCanvasH, availH - deckReserve)
-            }
-        } else if mode == .landscape {
-            let railW = min(130, max(86, floor(vw * 0.145)))
-            availW = max(180, availW - railW * 2 - 12)
-            targetRatio = 0.605
-        } else {
-            let topAndBot = topBarH + controlsBarH + 14
-            availH = max(220, availH - topAndBot)
-            targetRatio = 0.605
-            if vh > vw * 1.1 {
-                let fullWidthCellW = availW / Double(SimConst.cols)
-                let fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
-                let remainingH = availH - fullWidthCanvasH
-                if remainingH >= 96 {
-                    showDeck = true
-                    let deckReserve = min(180, max(84, remainingH - 10))
-                    availH = max(fullWidthCanvasH, availH - deckReserve)
+        // Fallback occlusion inference on iOS 17–26 (or runtimes that don't emit .occlusion regions)
+        if occlusions.isEmpty {
+            let w = bounds.width
+            let h = bounds.height
+            if h >= w && safe.top >= 40 {
+                // Notch (safe.top ~44-50pt) vs Dynamic Island (safe.top ~54-62pt)
+                let isIsland = safe.top >= 54
+                let occW: CGFloat = isIsland ? 126 : 166
+                let occH: CGFloat = isIsland ? 37 : 34
+                let occY: CGFloat = isIsland ? 11 : 0
+                occlusions.append(CGRect(x: (w - occW) * 0.5, y: occY, width: occW, height: occH))
+            } else if w > h {
+                if safe.left >= 40 {
+                    occlusions.append(CGRect(x: 0, y: (h - 166) * 0.5, width: safe.left, height: 166))
+                }
+                if safe.right >= 40 {
+                    occlusions.append(CGRect(x: w - safe.right, y: (h - 166) * 0.5, width: safe.right, height: 166))
                 }
             }
         }
 
-        let cellH = min(availH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
-        let cellW = cellH * targetRatio
-        let cssW = max(162, floor(cellW * Double(SimConst.cols)))
-        let cssH = max(152, floor(cellH * Double(SimConst.rows)))
+        return DisplayRegions(occlusions: occlusions, activeDivision: activeDivision)
+    }
 
-        let wellW = cssW + wellPad * 2
-        let wellH = cssH + wellPad * 2
+    private func layoutCabinet() {
+        let safe = view.safeAreaInsets
+        let fullBounds = view.bounds
+        let W = Double(fullBounds.width)
+        let H = Double(fullBounds.height)
+        guard W > 100, H > 100 else { return }
 
-        if mode == .landscape {
-            let housingW = vw
-            let housingH = vh
-            housingView.frame = CGRect(x: floor(Double(padLeft)), y: floor(Double(padTop)), width: floor(housingW), height: floor(housingH))
-            let railW = (housingW - wellW - housingPadX * 2 - 12) * 0.5
-            topBarView.frame = CGRect(x: housingPadX, y: housingPadY, width: max(78, railW), height: housingH - housingPadY * 2)
-            brandBadge.frame = CGRect(x: (topBarView.bounds.width - 54) * 0.5, y: 4, width: 54, height: 22)
-            seedLabel.frame = CGRect(x: 2, y: 32, width: topBarView.bounds.width - 4, height: 18)
-            seedLabel.textAlignment = .center
-            powerLed.frame = CGRect(x: (topBarView.bounds.width - 8) * 0.5, y: 54, width: 8, height: 8)
-            quickPauseBtn.isHidden = false
-            sysBtn.isHidden = false
-            let btnW = min(92, topBarView.bounds.width - 8)
-            quickPauseBtn.frame = CGRect(x: (topBarView.bounds.width - btnW) * 0.5, y: topBarView.bounds.height - 96, width: btnW, height: 42)
-            sysBtn.frame = CGRect(x: (topBarView.bounds.width - btnW) * 0.5, y: topBarView.bounds.height - 46, width: btnW, height: 42)
+        stageView.frame = fullBounds
+        housingView.frame = fullBounds
 
-            wellView.frame = CGRect(
-                x: floor((housingW - wellW) * 0.5),
-                y: floor((housingH - wellH) * 0.5),
-                width: wellW,
-                height: wellH
-            )
-            touchDeckView.isHidden = true
-            controlsBar.isHidden = true
-        } else {
-            let contentW = (mode == .portrait) ? vw : min(vw, max(wellW + housingPadX * 2, 540))
-            let deckH: Double
-            if showDeck {
-                let extra = vh - housingPadY * 2 - topBarH - wellH - (mode == .tablet ? (controlsBarH + 14) : 4) - 8
-                let maxDeck = (mode == .portrait) ? maxPhoneDeckH : 220.0
-                deckH = min(maxDeck, max(54, extra))
-            } else {
-                deckH = 0
-            }
-            let totalH: Double
-            if mode == .portrait {
-                totalH = min(vh, housingPadY * 2 + topBarH + 4 + wellH + (showDeck ? deckH + 8 : 0))
-            } else {
-                totalH = min(vh, housingPadY * 2 + topBarH + wellH + (showDeck ? deckH + 8 : 0) + controlsBarH + 14)
-            }
-            let hx = floor(Double(padLeft) + (vw - contentW) * 0.5)
-            let hy = floor(Double(padTop) + (vh - totalH) * 0.5)
-            housingView.frame = CGRect(x: hx, y: hy, width: floor(contentW), height: floor(totalH))
+        let regions = resolveDisplayRegions(bounds: fullBounds, safe: safe)
+        let safeTop = Double(safe.top)
+        let safeBottom = Double(safe.bottom)
+        let hairlineH: Double = 1.0 / Double(max(1.0, view.window?.screen.scale ?? UIScreen.main.scale))
 
-            let innerW = Double(housingView.bounds.width) - housingPadX * 2
-            topBarView.frame = CGRect(x: housingPadX, y: housingPadY, width: innerW, height: topBarH)
-            brandBadge.frame = CGRect(x: 2, y: (topBarH - 22) * 0.5, width: 52, height: 22)
-            brandTitle.frame = CGRect(x: 62, y: 0, width: 180, height: topBarH)
-
-            if mode == .portrait {
-                quickPauseBtn.isHidden = false
-                sysBtn.isHidden = false
-                sysBtn.frame = CGRect(x: innerW - 50, y: (topBarH - 42) * 0.5, width: 50, height: 42)
-                quickPauseBtn.frame = CGRect(x: innerW - 104, y: (topBarH - 42) * 0.5, width: 48, height: 42)
-                powerLed.frame = CGRect(x: 62, y: (topBarH - 8) * 0.5, width: 8, height: 8)
-                seedLabel.frame = CGRect(x: 76, y: 0, width: innerW - 188, height: topBarH)
-                seedLabel.textAlignment = .left
-            } else {
-                quickPauseBtn.isHidden = true
-                sysBtn.isHidden = false
-                sysBtn.frame = CGRect(x: innerW - 52, y: (topBarH - 32) * 0.5, width: 52, height: 32)
-                powerLed.frame = CGRect(x: innerW - 68, y: (topBarH - 8) * 0.5, width: 8, height: 8)
-                seedLabel.frame = CGRect(x: 246, y: 0, width: max(80, innerW - 322), height: topBarH)
-                seedLabel.textAlignment = .right
-            }
-
-            let wellY = floor(housingPadY + topBarH + 4)
-            wellView.frame = CGRect(
-                x: floor((Double(housingView.bounds.width) - wellW) * 0.5),
-                y: wellY,
-                width: wellW,
-                height: wellH
-            )
-
-            var nextY = wellY + wellH + 8
-            if showDeck {
-                touchDeckView.isHidden = false
-                let deckW = (mode == .portrait) ? innerW : wellW
-                let actualDeckH = deckH
-                touchDeckView.frame = CGRect(x: floor((Double(housingView.bounds.width) - deckW) * 0.5), y: floor(nextY), width: floor(deckW), height: floor(actualDeckH))
-                touchDeckHint.frame = touchDeckView.bounds
-                nextY += floor(actualDeckH) + 8
-            } else {
-                touchDeckView.isHidden = true
-            }
-
-            if mode == .tablet {
-                controlsBar.isHidden = false
-                let barW = min(innerW, max(wellW, 500))
-                controlsBar.frame = CGRect(x: floor((Double(housingView.bounds.width) - barW) * 0.5), y: floor(nextY), width: floor(barW), height: controlsBarH)
-            } else {
-                controlsBar.isHidden = true
-            }
+        // Active fold layout (iPhone Duo Tabletop / Book pose via UIView.ReservedRegion.Kind.division)
+        if let div = regions.activeDivision, div.width > 1, div.height > 1 {
+            layoutFoldedCabinet(W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
+            return
         }
 
-        housingView.layer.shadowPath = UIBezierPath(roundedRect: housingView.bounds, cornerRadius: housingView.layer.cornerRadius).cgPath
-        crtScreenView.frame = CGRect(x: wellPad, y: wellPad, width: cssW, height: cssH)
+        // Determine unified layout mode from FULL edge-to-edge bounds (never shrinking by iPhone Duo's
+        // 84pt empty side-bar safeAreaInset when status bar is hidden!)
+        let isShortLandscape = (H < 635) && (W > H * 1.15)
+        let isCompactPortrait = (W < 680) && !isShortLandscape
+        let mode: LayoutMode = isShortLandscape ? .landscape : (isCompactPortrait ? .portrait : .tablet)
+
+        var cssW: Double = 320
+        var cssH: Double = 400
+        var showDeck = false
+
+        if mode == .landscape {
+            // Full-bleed landscape: home-indicator-safe CRT flanked by occlusion-safe control & steering rails
+            var leftOcc: Double = 0
+            var rightOcc: Double = 0
+            for r in regions.occlusions {
+                if Double(r.midX) < W * 0.35 { leftOcc = max(leftOcc, Double(r.maxX)) }
+                if Double(r.midX) > W * 0.65 { rightOcc = max(rightOcc, W - Double(r.minX)) }
+            }
+            let leftRailPad = max(10, leftOcc + 6)
+            let rightRailPad = max(10, rightOcc + 6)
+            let targetRatio = 0.605
+            let topSafe = max(4, safeTop * 0.5)
+            let botSafe = max(6, safeBottom)
+            let availH = max(160, H - topSafe - botSafe)
+            let minRailInnerW = 68.0
+            let availW = max(180, W - (leftRailPad + minRailInnerW + 6) - (rightRailPad + minRailInnerW + 6))
+
+            let cellH = min(availH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
+            let cellW = cellH * targetRatio
+            cssW = max(162, floor(cellW * Double(SimConst.cols)))
+            cssH = max(152, floor(cellH * Double(SimConst.rows)))
+
+            // Keep CRT centered when symmetrical, but never crowd the left control rail past its buttons
+            let minWellX = ceil(leftRailPad + minRailInnerW + 6)
+            let maxWellX = floor(W - rightRailPad - minRailInnerW - 6 - cssW)
+            let centeredWellX = floor((W - cssW) * 0.5)
+            let wellX = max(minWellX, min(max(minWellX, maxWellX), centeredWellX))
+            let wellY = floor(topSafe + (availH - cssH) * 0.5)
+            wellView.frame = CGRect(x: wellX, y: wellY, width: cssW, height: cssH)
+            crtScreenView.frame = wellView.bounds
+
+            topBarView.frame = CGRect(x: 0, y: 0, width: wellX, height: H)
+            topBarHairline.frame = CGRect(x: wellX - hairlineH, y: 0, width: hairlineH, height: H)
+
+            let rx = leftRailPad
+            let railW = max(44, wellX - leftRailPad - 6)
+            brandBadge.frame = CGRect(x: rx + max(0, (railW - min(54, railW)) * 0.5), y: max(14, safeTop + 8), width: min(54, railW), height: 22)
+            seedLabel.frame = CGRect(x: rx, y: brandBadge.frame.maxY + 6, width: railW, height: 18)
+            seedLabel.textAlignment = .center
+            powerLed.frame = CGRect(x: rx + (railW - 7) * 0.5, y: seedLabel.frame.maxY + 4, width: 7, height: 7)
+
+            quickPauseBtn.isHidden = false
+            sysBtn.isHidden = false
+            quickPauseBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -3, right: -8)
+            sysBtn.hitSlop = UIEdgeInsets(top: -3, left: -8, bottom: -10, right: -8)
+            let btnW = min(84, railW)
+            let botPad = max(14, safeBottom + 6)
+            sysBtn.frame = CGRect(x: rx + (railW - btnW) * 0.5, y: H - botPad - 40, width: btnW, height: 40)
+            quickPauseBtn.frame = CGRect(x: rx + (railW - btnW) * 0.5, y: sysBtn.frame.minY - 48, width: btnW, height: 40)
+
+            touchDeckView.isHidden = true
+            controlsBar.isHidden = true
+        } else if mode == .portrait {
+            // Portrait Full-Bleed: phones (SE, Notch, Dynamic Island) + iPhone Duo Outer Portrait
+            let topBandOcclusions = regions.occlusions.filter { Double($0.minY) < 64 && Double($0.maxY) > 2 }
+            let centerOcc = topBandOcclusions.first { occ in
+                let midDiff = abs(Double(occ.midX) - W * 0.5)
+                let leftEar = Double(occ.minX)
+                let rightEar = W - Double(occ.maxX)
+                return midDiff < 30 && leftEar >= 84 && rightEar >= 84
+            }
+
+            let topBarH: Double
+            quickPauseBtn.isHidden = false
+            sysBtn.isHidden = false
+            // Non-overlapping horizontal hit slops so Pause and SYS never steal taps across their gap
+            quickPauseBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -10, right: -2)
+            sysBtn.hitSlop = UIEdgeInsets(top: -10, left: -2, bottom: -10, right: -10)
+
+            if let occ = centerOcc {
+                // Ear-Integrated Top Bar: rides directly beside Notch / Dynamic Island (0 dead top gap!)
+                topBarH = max(50, ceil(max(safeTop, Double(occ.maxY) + 4)))
+                topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
+                topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
+
+                let isDynamicIsland = Double(occ.minY) >= 6
+                // On 55-62pt Dynamic Island curved corners, nudge down + inward (edgeInset 20pt) so outer corners never clip
+                let earCenterY = isDynamicIsland
+                    ? min(topBarH - 16, max(28, Double(occ.midY) + 3))
+                    : (topBarH - 18)
+                let edgeInset = isDynamicIsland ? 20.0 : 14.0
+                let leftEarRight = Double(occ.minX) - 6
+                let rightEarLeft = Double(occ.maxX) + 6
+
+                // Left ear: compact TT-84 pill + power LED + short seed
+                let badgeW = min(42.0, max(36.0, leftEarRight - edgeInset - 40))
+                brandBadge.frame = CGRect(x: edgeInset, y: earCenterY - 11, width: badgeW, height: 22)
+                powerLed.frame = CGRect(x: brandBadge.frame.maxX + 5, y: earCenterY - 3.5, width: 7, height: 7)
+                let seedX = Double(powerLed.frame.maxX) + 4
+                seedLabel.frame = CGRect(x: seedX, y: earCenterY - 11, width: max(22, leftEarRight - seedX), height: 22)
+                seedLabel.textAlignment = .left
+
+                // Right ear: compact || and SYS pills (HitSlopButton gives 44pt+ vertical tap area)
+                let rightAvail = max(72, (W - edgeInset) - rightEarLeft)
+                let btnH = 28.0
+                let sysW = min(44.0, floor(rightAvail * 0.52))
+                let pauseW = min(36.0, floor(rightAvail - sysW - 4))
+                sysBtn.frame = CGRect(x: W - edgeInset - sysW, y: earCenterY - btnH * 0.5, width: sysW, height: btnH)
+                quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 4 - pauseW, y: earCenterY - btnH * 0.5, width: pauseW, height: btnH)
+            } else {
+                // Slim Full-Bleed Top Bar (iPhone SE, iPhone Duo Outer Portrait, narrow Split View)
+                let topPad = (safeTop > 0 && safeTop < 36) ? safeTop : 4.0
+                let rowH = 40.0
+                // Ensure the CRT starts strictly below any top-band hardware occlusion (e.g. Duo corner camera)
+                let topOccMaxY = topBandOcclusions.map { Double($0.maxY) }.max() ?? 0.0
+                topBarH = max(topPad + rowH, topOccMaxY > 0 ? ceil(topOccMaxY) + 4.0 : 0.0)
+                topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
+                topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
+
+                // Clear any non-centered top-corner occlusion (e.g., iPhone Duo outer corner camera)
+                var leftClear = 12.0
+                var rightClear = 12.0
+                for occ in topBandOcclusions {
+                    if Double(occ.midX) < W * 0.5 {
+                        leftClear = max(leftClear, Double(occ.maxX) + 8)
+                    } else {
+                        rightClear = max(rightClear, (W - Double(occ.minX)) + 8)
+                    }
+                }
+                // Extra corner clearance on curved wide outer displays (e.g., iPhone Duo 59pt right corner)
+                if Double(safe.right) >= 40 && rightClear < 22 {
+                    rightClear = 22
+                }
+
+                let cy = (topOccMaxY > 0)
+                    ? min(topBarH - 20.0, max(topPad + 18.0, topBarH * 0.5))
+                    : (topPad + rowH * 0.5)
+                brandBadge.frame = CGRect(x: leftClear, y: cy - 11, width: 48, height: 22)
+                powerLed.frame = CGRect(x: Double(brandBadge.frame.maxX) + 7, y: cy - 3.5, width: 7, height: 7)
+                sysBtn.frame = CGRect(x: W - rightClear - 48, y: cy - 17, width: 48, height: 34)
+                quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 6 - 44, y: cy - 17, width: 44, height: 34)
+                let seedX = Double(powerLed.frame.maxX) + 6
+                seedLabel.frame = CGRect(x: seedX, y: cy - 11, width: max(36, Double(quickPauseBtn.frame.minX) - seedX - 6), height: 22)
+                seedLabel.textAlignment = .left
+            }
+
+            // Full-Bleed Edge-to-Edge CRT + Seamless Full-Bleed Touch Deck (0 dead black gaps!)
+            let crtTopY = topBarH
+            let availW = W
+            let availH = max(180, H - crtTopY)
+
+            let baseRatio = (W <= 430) ? 0.565 : 0.585
+            var targetRatio = baseRatio
+            let maxDeckAboveHome = 136.0
+            let minDeckAboveHome = 84.0
+            let maxDeckTotal = maxDeckAboveHome + safeBottom
+            let minDeckTotal = minDeckAboveHome + safeBottom
+
+            let fullWidthCellW = availW / Double(SimConst.cols)
+            var fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
+
+            // Reclaim tall full-screen height into a taller CRT down to classic 0.485 VGA/terminal proportions
+            let targetCrtH = availH - maxDeckTotal
+            if targetCrtH > fullWidthCanvasH {
+                let idealRatio = (fullWidthCellW * Double(SimConst.rows)) / targetCrtH
+                targetRatio = max(0.485, min(baseRatio, idealRatio))
+                fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
+            }
+
+            var crtAvailH = max(152, availH - safeBottom)
+            if availH - fullWidthCanvasH >= 54 {
+                showDeck = true
+                // Always reserve at least minDeckTotal (84pt above home indicator) so Split View & Duo Outer stay comfortable
+                let deckReserve = min(maxDeckTotal, max(minDeckTotal, availH - fullWidthCanvasH))
+                crtAvailH = max(152, availH - deckReserve)
+            } else if availH >= 420 + minDeckTotal {
+                // Wide/short portrait like iPhone Duo Outer (466x678): keep a clean 84pt+ thumb pad
+                showDeck = true
+                crtAvailH = availH - minDeckTotal
+            }
+
+            let cellH = min(crtAvailH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
+            let cellW = cellH * targetRatio
+            cssW = max(162, floor(cellW * Double(SimConst.cols)))
+            cssH = max(152, floor(cellH * Double(SimConst.rows)))
+
+            wellView.frame = CGRect(x: 0, y: crtTopY, width: W, height: cssH)
+            crtScreenView.frame = CGRect(x: floor((W - cssW) * 0.5), y: 0, width: cssW, height: cssH)
+
+            let deckY = crtTopY + cssH
+            let deckH = max(0, H - deckY)
+            if showDeck && deckH >= 48 {
+                touchDeckView.isHidden = false
+                touchDeckView.frame = CGRect(x: 0, y: deckY, width: W, height: deckH)
+                touchDeckHairline.frame = CGRect(x: 0, y: 0, width: W, height: hairlineH)
+                // Center hint cleanly in the active thumb zone above the home indicator
+                let hintAreaH = max(24, deckH - safeBottom)
+                touchDeckHint.frame = CGRect(x: 0, y: 0, width: W, height: hintAreaH)
+            } else {
+                showDeck = false
+                touchDeckView.isHidden = true
+            }
+            controlsBar.isHidden = true
+        } else {
+            // Wide / Tablet / iPhone Duo Inner Flat: Full-Bleed Edge-to-Edge Arcade Cabinet
+            let topPad = max(10, safeTop)
+            let topRowH = 38.0
+            let topBarH = topPad + topRowH
+            let botPad = max(10, safeBottom)
+            let controlsBarH = 44.0
+            let sidePad = 14.0
+
+            topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
+            topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
+
+            let cy = topPad + topRowH * 0.5
+            brandBadge.frame = CGRect(x: sidePad, y: cy - 11, width: 52, height: 22)
+            brandTitle.frame = CGRect(x: Double(brandBadge.frame.maxX) + 10, y: topPad, width: 190, height: topRowH)
+            quickPauseBtn.isHidden = true
+            sysBtn.isHidden = false
+            sysBtn.frame = CGRect(x: W - sidePad - 54, y: cy - 16, width: 54, height: 32)
+            powerLed.frame = CGRect(x: Double(sysBtn.frame.minX) - 16, y: cy - 3.5, width: 7, height: 7)
+            let seedLeft = Double(brandTitle.frame.maxX) + 8
+            seedLabel.frame = CGRect(x: seedLeft, y: topPad, width: max(80, Double(powerLed.frame.minX) - seedLeft - 8), height: topRowH)
+            seedLabel.textAlignment = .right
+
+            let controlsY = H - botPad - controlsBarH
+            let availW = max(240, W - 8)
+            var availH = max(220, controlsY - topBarH - 8)
+            let targetRatio = 0.605
+
+            var maxTabletDeckH = 0.0
+            if H > W * 1.1 {
+                let fullWidthCellW = availW / Double(SimConst.cols)
+                let fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
+                let remainingH = availH - fullWidthCanvasH
+                if remainingH >= 80 {
+                    showDeck = true
+                    maxTabletDeckH = min(144, max(80, remainingH - 8))
+                    availH = max(fullWidthCanvasH, availH - maxTabletDeckH - 8)
+                }
+            }
+
+            let cellH = min(availH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
+            let cellW = cellH * targetRatio
+            cssW = max(162, floor(cellW * Double(SimConst.cols)))
+            cssH = max(152, floor(cellH * Double(SimConst.rows)))
+
+            let middleSpace = controlsY - topBarH
+            if showDeck {
+                let deckH = min(144, max(64, middleSpace - cssH - 8))
+                let wellY = topBarH + floor(max(0, (middleSpace - cssH - deckH - 8) * 0.5))
+                wellView.frame = CGRect(x: 0, y: wellY, width: W, height: cssH)
+                crtScreenView.frame = CGRect(x: floor((W - cssW) * 0.5), y: 0, width: cssW, height: cssH)
+
+                let deckY = wellY + cssH + 4
+                touchDeckView.isHidden = false
+                touchDeckView.frame = CGRect(x: 0, y: deckY, width: W, height: deckH)
+                touchDeckHairline.frame = CGRect(x: 0, y: 0, width: W, height: hairlineH)
+                touchDeckHint.frame = touchDeckView.bounds
+            } else {
+                touchDeckView.isHidden = true
+                let wellY = topBarH + floor(max(0, (middleSpace - cssH) * 0.5))
+                wellView.frame = CGRect(x: 0, y: wellY, width: W, height: cssH)
+                crtScreenView.frame = CGRect(x: floor((W - cssW) * 0.5), y: 0, width: cssW, height: cssH)
+            }
+
+            controlsBar.isHidden = false
+            let barW = min(W - sidePad * 2, max(cssW, 560))
+            controlsBar.frame = CGRect(x: floor((W - barW) * 0.5), y: controlsY, width: barW, height: controlsBarH)
+        }
+
+        finishMetalLayout(cssW: cssW, cssH: cssH, mode: mode, showDeck: showDeck)
+    }
+
+    private func layoutFoldedCabinet(
+        W: Double,
+        H: Double,
+        safeTop: Double,
+        safeBottom: Double,
+        hairlineH: Double,
+        division: CGRect,
+        occlusions: [CGRect]
+    ) {
+        let isHorizontalFold = division.width > division.height
+        let targetRatio = 0.605
+        let botPad = max(10, safeBottom)
+        let controlsBarH = 44.0
+
+        if isHorizontalFold {
+            // Tabletop / Clamshell: Upper pane = pure unobstructed CRT, Lower pane = Touch Deck + Hardware Console
+            let topPaneH = max(160, Double(division.minY))
+            let topPad = max(14, safeTop)
+            let topRowH = 34.0
+            let topBandOccs = occlusions.filter { Double($0.minY) < topPad + topRowH + 8 }
+            let topOccMaxY = topBandOccs.map { Double($0.maxY) }.max() ?? 0.0
+            let topBarH = max(topPad + topRowH, topOccMaxY > 0 ? ceil(topOccMaxY) + 4.0 : 0.0)
+            // 24pt side inset clears iPhone Duo Inner's 59pt symmetric top corners
+            var leftPad = 24.0
+            var rightPad = 24.0
+            for occ in topBandOccs {
+                if Double(occ.midX) < W * 0.5 { leftPad = max(leftPad, Double(occ.maxX) + 8) }
+                else { rightPad = max(rightPad, (W - Double(occ.minX)) + 8) }
+            }
+
+            topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
+            topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
+            let cy = topBarH - topRowH * 0.5
+            brandBadge.frame = CGRect(x: leftPad, y: cy - 11, width: 52, height: 22)
+            brandTitle.frame = CGRect(x: Double(brandBadge.frame.maxX) + 10, y: cy - topRowH * 0.5, width: 180, height: topRowH)
+            quickPauseBtn.isHidden = true
+            sysBtn.isHidden = false
+            sysBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -10, right: -10)
+            sysBtn.frame = CGRect(x: W - rightPad - 52, y: cy - 15, width: 52, height: 30)
+            powerLed.frame = CGRect(x: Double(sysBtn.frame.minX) - 14, y: cy - 3.5, width: 7, height: 7)
+            let seedX = Double(brandTitle.frame.maxX) + 8
+            seedLabel.frame = CGRect(x: seedX, y: cy - topRowH * 0.5, width: max(80, Double(powerLed.frame.minX) - seedX - 8), height: topRowH)
+            seedLabel.textAlignment = .right
+
+            let availH = max(140, topPaneH - topBarH - 4)
+            let availW = max(180, W - 8)
+            let cellH = min(availH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
+            let cellW = cellH * targetRatio
+            let cssW = max(162, floor(cellW * Double(SimConst.cols)))
+            let cssH = max(152, floor(cellH * Double(SimConst.rows)))
+
+            wellView.frame = CGRect(x: 0, y: topBarH + floor((availH - cssH) * 0.5), width: W, height: cssH)
+            crtScreenView.frame = CGRect(x: floor((W - cssW) * 0.5), y: 0, width: cssW, height: cssH)
+
+            let lowerY = Double(division.maxY)
+            let controlsY = H - botPad - controlsBarH
+            let deckH = max(48, controlsY - lowerY - 8)
+            touchDeckView.isHidden = false
+            touchDeckView.frame = CGRect(x: 0, y: lowerY, width: W, height: deckH)
+            touchDeckHairline.frame = CGRect(x: 0, y: 0, width: W, height: hairlineH)
+            touchDeckHint.frame = touchDeckView.bounds
+
+            controlsBar.isHidden = false
+            let barW = min(W - 48, 680)
+            controlsBar.frame = CGRect(x: floor((W - barW) * 0.5), y: controlsY, width: barW, height: controlsBarH)
+
+            let modalRect = CGRect(x: 0, y: lowerY, width: W, height: max(120, H - lowerY))
+            finishMetalLayout(cssW: cssW, cssH: cssH, mode: .tablet, showDeck: true, modalHostRect: modalRect)
+        } else {
+            // Book Pose (Vertical Fold): Left pane = full CRT, Right pane = Touch Deck + Controls
+            let leftPaneW = max(180, Double(division.minX))
+            let rightPaneX = Double(division.maxX)
+            let rightPaneW = max(160, W - rightPaneX)
+
+            let topPad = max(14, safeTop)
+            let rowH = 38.0
+            let rightTopOccs = occlusions.filter { Double($0.minY) < topPad + rowH + 8 && Double($0.maxX) > rightPaneX }
+            let rightOccMaxY = rightTopOccs.map { Double($0.maxY) }.max() ?? 0.0
+            let topBarH = max(topPad + rowH, rightOccMaxY > 0 ? ceil(rightOccMaxY) + 4.0 : 0.0)
+            var rightPad = 24.0
+            for occ in rightTopOccs {
+                rightPad = max(rightPad, (W - Double(occ.minX)) + 8)
+            }
+
+            topBarView.frame = CGRect(x: rightPaneX, y: 0, width: rightPaneW, height: topBarH)
+            topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: rightPaneW, height: hairlineH)
+            let cy = topBarH - rowH * 0.5
+            brandBadge.frame = CGRect(x: 12, y: cy - 11, width: 48, height: 22)
+            powerLed.frame = CGRect(x: 66, y: cy - 3.5, width: 7, height: 7)
+            quickPauseBtn.isHidden = false
+            sysBtn.isHidden = false
+            quickPauseBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -10, right: -2)
+            sysBtn.hitSlop = UIEdgeInsets(top: -10, left: -2, bottom: -10, right: -10)
+            sysBtn.frame = CGRect(x: rightPaneW - rightPad - 48, y: cy - 17, width: 48, height: 34)
+            quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 6 - 42, y: cy - 17, width: 42, height: 34)
+            seedLabel.frame = CGRect(x: 78, y: cy - 11, width: max(36, Double(quickPauseBtn.frame.minX) - 84), height: 22)
+            seedLabel.textAlignment = .left
+
+            let leftTopOccMaxY = occlusions
+                .filter { Double($0.minX) < leftPaneW && Double($0.minY) < 64 }
+                .map { Double($0.maxY) }
+                .max() ?? 0.0
+            let leftTopSafe = max(max(12, safeTop), leftTopOccMaxY > 0 ? ceil(leftTopOccMaxY) + 4.0 : 0.0)
+            let leftBotSafe = max(12, safeBottom)
+            let availW = leftPaneW - 4
+            let availH = max(180, H - leftTopSafe - leftBotSafe)
+            let cellH = min(availH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
+            let cellW = cellH * targetRatio
+            let cssW = max(162, floor(cellW * Double(SimConst.cols)))
+            let cssH = max(152, floor(cellH * Double(SimConst.rows)))
+
+            wellView.frame = CGRect(x: 0, y: leftTopSafe + floor((availH - cssH) * 0.5), width: leftPaneW, height: cssH)
+            crtScreenView.frame = CGRect(x: floor((leftPaneW - cssW) * 0.5), y: 0, width: cssW, height: cssH)
+
+            let deckY = topBarH
+            let deckH = max(60, H - deckY)
+            touchDeckView.isHidden = false
+            touchDeckView.frame = CGRect(x: rightPaneX, y: deckY, width: rightPaneW, height: deckH)
+            touchDeckHairline.frame = CGRect(x: 0, y: 0, width: rightPaneW, height: hairlineH)
+            touchDeckHint.frame = CGRect(x: 0, y: 0, width: rightPaneW, height: max(24, deckH - safeBottom))
+            controlsBar.isHidden = true
+
+            let modalRect = CGRect(x: rightPaneX, y: 0, width: rightPaneW, height: H)
+            finishMetalLayout(cssW: cssW, cssH: cssH, mode: .portrait, showDeck: true, modalHostRect: modalRect)
+        }
+    }
+
+    private func finishMetalLayout(
+        cssW: Double,
+        cssH: Double,
+        mode: LayoutMode,
+        showDeck: Bool,
+        modalHostRect: CGRect = .zero
+    ) {
         mtkView.frame = crtScreenView.bounds
 
         let scale = Double(view.window?.screen.scale ?? UIScreen.main.scale)
@@ -654,7 +981,8 @@ public final class CabinetViewController: UIViewController {
             layoutMode: mode,
             touchDeckVisible: showDeck,
             canvasFrameInStage: canvasInStage,
-            touchDeckFrameInStage: deckInStage
+            touchDeckFrameInStage: deckInStage,
+            modalHostRect: modalHostRect
         )
     }
 

@@ -431,7 +431,7 @@ function resizeCanvas() {
     const targetCanvasH = availH - maxPhoneDeckH - 6;
     if (targetCanvasH > fullWidthCanvasH) {
       const idealRatio = (fullWidthCellW * ROWS) / targetCanvasH;
-      targetRatio = Math.max(0.495, Math.min(baseRatio, idealRatio));
+      targetRatio = Math.max(0.485, Math.min(baseRatio, idealRatio));
       fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
     }
     const remainingH = availH - fullWidthCanvasH;

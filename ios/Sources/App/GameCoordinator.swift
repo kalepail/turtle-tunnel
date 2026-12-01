@@ -34,6 +34,7 @@ public struct CabinetChromeState: Equatable {
     public var lastInitials: String = "AAA"
     public var layoutMode: LayoutMode = .tablet
     public var touchDeckVisible: Bool = false
+    public var modalHostRect: CGRect = .zero
 
     public var palette: PhosphorPalette {
         Palettes.modes[phosphorIdx % Palettes.modes.count]
@@ -326,7 +327,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         layoutMode: LayoutMode,
         touchDeckVisible: Bool,
         canvasFrameInStage: CGRect,
-        touchDeckFrameInStage: CGRect
+        touchDeckFrameInStage: CGRect,
+        modalHostRect: CGRect = .zero
     ) {
         let prevLayout = self.layoutMode
         let prevW = self.canvasCssW
@@ -345,6 +347,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
         if chrome.layoutMode != layoutMode { chrome.layoutMode = layoutMode }
         if chrome.touchDeckVisible != touchDeckVisible { chrome.touchDeckVisible = touchDeckVisible }
+        if chrome.modalHostRect != modalHostRect { chrome.modalHostRect = modalHostRect }
 
         // Auto-pause cleanly if orientation / layout mode shifts mid-flight
         if prevW > 0 && sim.state == .playing && !isAutoPlay &&

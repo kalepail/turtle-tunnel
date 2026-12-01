@@ -633,11 +633,11 @@ final class RenderTests: XCTestCase {
 
         // Verify MTKView releases its cached _currentDrawable between explicit view.draw() calls
         final class DrawableCaptureDelegate: NSObject, MTKViewDelegate {
-            var seenDrawables: [ObjectIdentifier] = []
+            var retainedDrawables: [CAMetalDrawable] = []
             func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
             func draw(in view: MTKView) {
                 if let drawable = view.currentDrawable {
-                    seenDrawables.append(ObjectIdentifier(drawable))
+                    retainedDrawables.append(drawable)
                 }
             }
         }
@@ -650,10 +650,9 @@ final class RenderTests: XCTestCase {
 
         probeView.draw()
         probeView.draw()
-        XCTAssertEqual(probeDelegate.seenDrawables.count, 2)
-        XCTAssertNotEqual(
-            probeDelegate.seenDrawables[0],
-            probeDelegate.seenDrawables[1],
+        XCTAssertEqual(probeDelegate.retainedDrawables.count, 2)
+        XCTAssertFalse(
+            probeDelegate.retainedDrawables[0] === probeDelegate.retainedDrawables[1],
             "Consecutive MTKView.draw() calls must acquire distinct CAMetalDrawable instances to prevent Apple Silicon IOFence deadlocks"
         )
     }

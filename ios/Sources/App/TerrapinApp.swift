@@ -30,40 +30,60 @@ struct RootGameView: View {
         return (st == .playing || st == .freeSky) && !coordinator.chrome.settingsOpen && !coordinator.chrome.pendingHighScore
     }
 
+    @ViewBuilder
+    private func hostModal<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let rect = coordinator.chrome.modalHostRect
+        if rect.width > 120 && rect.height > 120 {
+            ZStack {
+                Color.black.opacity(0.45).ignoresSafeArea()
+                content()
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
+            .ignoresSafeArea()
+        } else {
+            content()
+        }
+    }
+
     var body: some View {
         ZStack {
             CabinetContainerRepresentable(coordinator: coordinator)
                 .ignoresSafeArea()
 
             if coordinator.chrome.settingsOpen {
-                SettingsModalView(
-                    accentColor: accentColor,
-                    activeSeedShort: coordinator.chrome.shortSeedTag,
-                    autoPlayEnabled: coordinator.chrome.autoPlayEnabled,
-                    phosphorLabel: coordinator.chrome.palette.label,
-                    sfxEnabled: coordinator.chrome.sfxEnabled,
-                    hapticsEnabled: coordinator.chrome.hapticsEnabled,
-                    perfHudVisible: coordinator.chrome.perfHudVisible,
-                    isPaused: coordinator.chrome.gameState == .paused,
-                    onCycleSeed: { coordinator.cycleSeed() },
-                    onToggleAuto: { coordinator.toggleAutoPlay() },
-                    onCyclePhosphor: { coordinator.cyclePhosphor() },
-                    onToggleSfx: { coordinator.toggleSfx() },
-                    onToggleHaptics: { coordinator.toggleHaptics() },
-                    onTogglePerfHud: { coordinator.togglePerfHud() },
-                    onClose: { coordinator.closeSettings() }
-                )
+                hostModal {
+                    SettingsModalView(
+                        accentColor: accentColor,
+                        activeSeedShort: coordinator.chrome.shortSeedTag,
+                        autoPlayEnabled: coordinator.chrome.autoPlayEnabled,
+                        phosphorLabel: coordinator.chrome.palette.label,
+                        sfxEnabled: coordinator.chrome.sfxEnabled,
+                        hapticsEnabled: coordinator.chrome.hapticsEnabled,
+                        perfHudVisible: coordinator.chrome.perfHudVisible,
+                        isPaused: coordinator.chrome.gameState == .paused,
+                        onCycleSeed: { coordinator.cycleSeed() },
+                        onToggleAuto: { coordinator.toggleAutoPlay() },
+                        onCyclePhosphor: { coordinator.cyclePhosphor() },
+                        onToggleSfx: { coordinator.toggleSfx() },
+                        onToggleHaptics: { coordinator.toggleHaptics() },
+                        onTogglePerfHud: { coordinator.togglePerfHud() },
+                        onClose: { coordinator.closeSettings() }
+                    )
+                }
                 .transition(.opacity)
             }
 
             if coordinator.chrome.pendingHighScore {
-                InitialsModalView(
-                    accentColor: accentColor,
-                    score: coordinator.chrome.highScoreToSave,
-                    initialValue: coordinator.chrome.lastInitials,
-                    onSave: { coordinator.saveHighScore(initials: $0) },
-                    onCancel: { coordinator.cancelHighScorePrompt() }
-                )
+                hostModal {
+                    InitialsModalView(
+                        accentColor: accentColor,
+                        score: coordinator.chrome.highScoreToSave,
+                        initialValue: coordinator.chrome.lastInitials,
+                        onSave: { coordinator.saveHighScore(initials: $0) },
+                        onCancel: { coordinator.cancelHighScorePrompt() }
+                    )
+                }
                 .transition(.opacity)
             }
         }
