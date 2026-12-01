@@ -456,10 +456,6 @@ html, body {
     inset 0 0 2px var(--ambient-glow);
 }
 
-.crt-screen.no-crt .crt-overlay {
-  opacity: 0;
-}
-
 /* When WebGL2 GPU CRT shader is active, disable CSS DOM scanline/vignette/roll overlays completely */
 .crt-screen.webgl-crt .crt-overlay,
 .crt-screen.webgl-crt .crt-roll {
@@ -482,10 +478,6 @@ html, body {
     transparent 100%
   );
   animation: scanRoll 7.5s linear infinite;
-}
-
-.crt-screen.no-crt .crt-roll {
-  display: none;
 }
 
 @keyframes scanRoll {
@@ -784,6 +776,7 @@ html, body {
   text-shadow: 0 0 8px var(--accent);
 }
 
+#btnMobTouchMode,
 #btnMobFullscreen {
   grid-column: 1 / -1;
 }

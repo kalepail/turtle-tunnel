@@ -161,10 +161,8 @@ const btnSeed = byId<HTMLButtonElement>('btnSeed');
 const btnAuto = byId<HTMLButtonElement>('btnAuto');
 const btnPhosphor = byId<HTMLButtonElement>('btnPhosphor');
 const btnSfx = byId<HTMLButtonElement>('btnSfx');
-const btnScan = byId<HTMLButtonElement>('btnScan');
 const btnPause = byId<HTMLButtonElement>('btnPause');
 const btnTouchMode = byId<HTMLButtonElement>('btnTouchMode');
-const btnSens = byId<HTMLButtonElement>('btnSens');
 const btnFullscreen = byId<HTMLButtonElement>('btnFullscreen');
 const btnQuickPause = byId<HTMLButtonElement>('btnQuickPause');
 const btnSettings = byId<HTMLButtonElement>('btnSettings');
@@ -177,10 +175,7 @@ const btnMobSeed = byId<HTMLButtonElement>('btnMobSeed');
 const btnMobAuto = byId<HTMLButtonElement>('btnMobAuto');
 const btnMobPhosphor = byId<HTMLButtonElement>('btnMobPhosphor');
 const btnMobSfx = byId<HTMLButtonElement>('btnMobSfx');
-const btnMobScan = byId<HTMLButtonElement>('btnMobScan');
 const btnMobTouchMode = byId<HTMLButtonElement>('btnMobTouchMode');
-const btnMobSens = byId<HTMLButtonElement>('btnMobSens');
-const btnMobGuide = byId<HTMLButtonElement>('btnMobGuide');
 const btnMobFullscreen = byId<HTMLButtonElement>('btnMobFullscreen');
 const btnMobClose = byId<HTMLButtonElement>('btnMobClose');
 const initialsOverlay = byId<HTMLDivElement>('initialsOverlay');
@@ -221,11 +216,8 @@ let chromeReady = false;
 let touchDeckVisible = false;
 let canvasRect: DOMRect | null = null;
 let touchDeckRect: DOMRect | null = null;
-let crtEffectsOn = true;
-let userToggledScan = false;
-let perfWatchdogStage: 0 | 1 | 2 = 0;
+let perfWatchdogStage: 0 | 1 = 0;
 let perfWatchdogTripped = false;
-let watchdogCrtShed = false;
 let watchdogDprStepped = false;
 let watchdogDprCap = Infinity;
 
@@ -238,25 +230,13 @@ function markRenderDirty(): void {
 }
 
 // Touch & UX preferences persisted locally
-const TOUCH_SENS_PRESETS = [0.85, 1.0, 1.15, 1.3, 1.5];
-let touchSensIdx = 1; // default 1.0x locked-anchor gain on phones (1.05x comfort boost on wide tablets)
 let touchMode: TouchMode = 'relative'; // 'relative' (locked-anchor drag) | 'offset' (Sky Force offset-follow)
-let touchGuideOn = true;
 let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
 try {
-  const rawSens = localStorage.getItem('terrapin_touch_sens_v3');
-  if (rawSens !== null) {
-    const savedSens = Number(rawSens);
-    if (Number.isInteger(savedSens) && savedSens >= 0 && savedSens < TOUCH_SENS_PRESETS.length) {
-      touchSensIdx = savedSens;
-    }
-  }
   const savedMode = localStorage.getItem('terrapin_touch_mode');
   if (savedMode === 'relative' || savedMode === 'offset') {
     touchMode = savedMode;
   }
-  const savedGuide = localStorage.getItem('terrapin_touch_guide');
-  if (savedGuide === '0') touchGuideOn = false;
 } catch {
   // ignore storage errors
 }
@@ -272,7 +252,6 @@ if (fullscreenSupported) {
 }
 if (hasSeenTouch) {
   btnTouchMode.classList.remove('hidden-cap');
-  btnSens.classList.remove('hidden-cap');
 }
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
@@ -323,22 +302,11 @@ function updateTouchPrefsChrome() {
   const modeHtml = `<span class="dot" aria-hidden="true"></span>STEER: ${isOffset ? 'OFFSET' : 'REL'}`;
   btnTouchMode.innerHTML = modeHtml;
   btnMobTouchMode.innerHTML = modeHtml;
-  const sensVal = TOUCH_SENS_PRESETS[touchSensIdx];
-  const sensText = isOffset ? 'SENS: 1:1' : `SENS: ${sensVal.toFixed(sensVal % 1 === 0 ? 1 : 2)}x`;
-  const sensHtml = `<span class="dot" aria-hidden="true"></span>${sensText}`;
-  btnSens.innerHTML = sensHtml;
-  btnMobSens.innerHTML = sensHtml;
-  btnSens.classList.toggle('off', isOffset);
-  btnMobSens.classList.toggle('off', isOffset);
-  btnMobGuide.innerHTML = `<span class="dot" aria-hidden="true"></span>GUIDE: ${touchGuideOn ? 'ON' : 'OFF'}`;
-  btnMobGuide.classList.toggle('off', !touchGuideOn);
-  btnMobGuide.setAttribute('aria-pressed', String(touchGuideOn));
   if (touchDeckHint) {
     touchDeckHint.textContent = isOffset ? 'STEER PAD' : 'DRAG TO STEER';
   }
   if (hasSeenTouch) {
     btnTouchMode.classList.remove('hidden-cap');
-    btnSens.classList.remove('hidden-cap');
   }
   markRenderDirty();
 }
@@ -1180,10 +1148,8 @@ function getPlayBounds() {
 
 function getEffectivePointerGain(pointerType: string): number {
   if (pointerType !== 'touch') return 1.0;
-  const base = TOUCH_SENS_PRESETS[touchSensIdx] || 1.0;
   // Gentle 1.05x comfort boost only on wide tablets so default phone sensitivity is true 1.0x
-  const tabletBoost = (layoutMode === 'tablet' && canvasCssW >= 700) ? 1.05 : 1.0;
-  return Number((base * tabletBoost).toFixed(3));
+  return (layoutMode === 'tablet' && canvasCssW >= 700) ? 1.05 : 1.0;
 }
 
 function getCanvasBounds(): DOMRect {
@@ -1224,7 +1190,7 @@ function computeOffsetTarget(clientX: number, clientY: number): { tx: number; ty
 // Zero-reflow deck puck renderer: reads ONLY cached touchDeckRect, called once per rAF inside render()
 function flushDeckPuckVisual(): void {
   const dr = touchDeckRect;
-  const show = deckPuckShouldShow && touchDeckVisible && touchGuideOn && lastPointerType === 'touch' && dr !== null;
+  const show = deckPuckShouldShow && touchDeckVisible && lastPointerType === 'touch' && dr !== null;
   if (!show || !dr) {
     if (deckPuckLastActive) {
       touchDeckPuck.classList.remove('active');
@@ -1319,7 +1285,6 @@ function anchorRelativePointer(
   if (lastPointerType === 'touch') {
     hasSeenTouch = true;
     btnTouchMode.classList.remove('hidden-cap');
-    btnSens.classList.remove('hidden-cap');
     touchVisualAlpha = 1.0;
   }
   updateDeckPuckVisual(true);
@@ -1679,7 +1644,6 @@ const frameStateScratch: RenderFrameState = {
   canvasRect,
   glyphFont,
   glowScale,
-  crtEffectsOn,
   shakeAmp,
   shakeTimer,
   flashColor,
@@ -1697,7 +1661,6 @@ const frameStateScratch: RenderFrameState = {
   hasSeenTouch,
   layoutMode,
   touchMode,
-  touchGuideOn,
   touchVisualAlpha,
   lastPointerType,
   activeGestureMode,
@@ -1735,7 +1698,6 @@ function render(alpha = 1): void {
   frameStateScratch.canvasRect = canvasRect;
   frameStateScratch.glyphFont = glyphFont;
   frameStateScratch.glowScale = glowScale;
-  frameStateScratch.crtEffectsOn = crtEffectsOn;
   frameStateScratch.shakeAmp = shakeAmp;
   frameStateScratch.shakeTimer = shakeTimer;
   frameStateScratch.flashColor = flashColor;
@@ -1753,7 +1715,6 @@ function render(alpha = 1): void {
   frameStateScratch.hasSeenTouch = hasSeenTouch;
   frameStateScratch.layoutMode = layoutMode;
   frameStateScratch.touchMode = touchMode;
-  frameStateScratch.touchGuideOn = touchGuideOn;
   frameStateScratch.touchVisualAlpha = touchVisualAlpha;
   frameStateScratch.lastPointerType = lastPointerType;
   frameStateScratch.activeGestureMode = activeGestureMode;
@@ -1974,24 +1935,6 @@ function toggleSfx() {
   btnMobSfx.setAttribute('aria-pressed', String(on));
 }
 
-function setCrtEffects(on: boolean): void {
-  crtEffectsOn = on;
-  crtScreen.classList.toggle('no-crt', !crtEffectsOn);
-  const html = `<span class="dot" aria-hidden="true"></span>SCAN: ${crtEffectsOn ? 'ON' : 'OFF'}`;
-  btnScan.innerHTML = html;
-  btnScan.classList.toggle('off', !crtEffectsOn);
-  btnScan.setAttribute('aria-pressed', String(crtEffectsOn));
-  btnMobScan.innerHTML = html;
-  btnMobScan.classList.toggle('off', !crtEffectsOn);
-  btnMobScan.setAttribute('aria-pressed', String(crtEffectsOn));
-  markRenderDirty();
-}
-
-function toggleScan() {
-  userToggledScan = true;
-  setCrtEffects(!crtEffectsOn);
-}
-
 function toggleTouchMode() {
   touchMode = touchMode === 'relative' ? 'offset' : 'relative';
   try { localStorage.setItem('terrapin_touch_mode', touchMode); } catch (_) {}
@@ -2002,22 +1945,6 @@ function toggleTouchMode() {
   offsetEaseY = 0;
   updateTouchPrefsChrome();
   if (pointerActive) reanchorActivePointerToTurtle();
-}
-
-function cycleTouchSens() {
-  if (touchMode === 'offset') return;
-  touchSensIdx = (touchSensIdx + 1) % TOUCH_SENS_PRESETS.length;
-  try { localStorage.setItem('terrapin_touch_sens_v3', String(touchSensIdx)); } catch (_) {}
-  pointerGain = getEffectivePointerGain(lastPointerType);
-  updateTouchPrefsChrome();
-  if (pointerActive) reanchorActivePointerToTurtle();
-}
-
-function toggleTouchGuide() {
-  touchGuideOn = !touchGuideOn;
-  try { localStorage.setItem('terrapin_touch_guide', touchGuideOn ? '1' : '0'); } catch (_) {}
-  updateTouchPrefsChrome();
-  if (!touchGuideOn) updateDeckPuckVisual(false);
 }
 
 async function toggleFullscreen(): Promise<void> {
@@ -2075,7 +2002,6 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'b') toggleAutoPlay();
   else if (k === 'c') cyclePhosphor();
   else if (k === 'm') toggleSfx();
-  else if (k === 'v') toggleScan();
   else if (k === 'f' && fullscreenSupported) toggleFullscreen();
 });
 
@@ -2111,7 +2037,6 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch') {
     hasSeenTouch = true;
     btnTouchMode.classList.remove('hidden-cap');
-    btnSens.classList.remove('hidden-cap');
   }
 
   const hitBtn = hitTestVictoryButton(e.clientX, e.clientY);
@@ -2280,10 +2205,8 @@ btnSeed.addEventListener('click', () => { cycleSeed(); btnSeed.blur(); });
 btnAuto.addEventListener('click', () => { toggleAutoPlay(); btnAuto.blur(); });
 btnPhosphor.addEventListener('click', () => { cyclePhosphor(); btnPhosphor.blur(); });
 btnSfx.addEventListener('click', () => { toggleSfx(); btnSfx.blur(); });
-btnScan.addEventListener('click', () => { toggleScan(); btnScan.blur(); });
 btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
 btnTouchMode.addEventListener('click', () => { toggleTouchMode(); btnTouchMode.blur(); });
-btnSens.addEventListener('click', () => { cycleTouchSens(); btnSens.blur(); });
 btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
 
 // Mobile quick bar + Settings drawer
@@ -2310,10 +2233,7 @@ btnMobSeed.addEventListener('click', () => { cycleSeed(); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
-btnMobScan.addEventListener('click', () => { toggleScan(); });
 btnMobTouchMode.addEventListener('click', () => { toggleTouchMode(); });
-btnMobSens.addEventListener('click', () => { cycleTouchSens(); });
-btnMobGuide.addEventListener('click', () => { toggleTouchGuide(); });
 btnMobFullscreen.addEventListener('click', () => { toggleFullscreen(); });
 btnMobClose.addEventListener('click', () => { closeSettings(); });
 
@@ -2391,81 +2311,38 @@ function getFrameDtStats(): { avg: number; p95: number; max: number; slow20: num
 }
 
 // Runtime frame-pacing watchdog (monitors active PLAYING frames only; ignores > 100ms pauses)
-const WATCHDOG_S1_WINDOW = 90;
-const WATCHDOG_S2_WINDOW = 120;
-const WATCHDOG_S1_WARMUP = 90;
-const WATCHDOG_S1_MS = 22;
-const WATCHDOG_S1_SLOW_RATIO = 0.35;
-const WATCHDOG_S1_P95_MIN_SLOW = WATCHDOG_S1_WINDOW - Math.floor(WATCHDOG_S1_WINDOW * 0.95); // exact p95 > 22ms threshold (5 of 90)
-const WATCHDOG_S1_P95_SUSTAIN_FRAMES = WATCHDOG_S1_WINDOW + 5; // > full window rotation so a single 5-frame hitch cannot trip
-const WATCHDOG_S2_MS = 24;
-const WATCHDOG_S2_SLOW_RATIO = 0.45;
+const WATCHDOG_WARMUP = 90;
+const WATCHDOG_WINDOW = 120;
+const WATCHDOG_SLOW_MS = 24;
+const WATCHDOG_SLOW_RATIO = 0.45;
 const WATCHDOG_MAX_SAMPLE_MS = 100;
 
-const watchdogRing = new Float64Array(WATCHDOG_S2_WINDOW);
+const watchdogRing = new Float64Array(WATCHDOG_WINDOW);
 let watchdogRingIdx = 0;
 let watchdogRingCount = 0;
 let watchdogPlayingFrames = 0;
-let watchdogPostS1Frames = 0;
-let watchdogP95HighStreak = 0;
 
 function recordPerfWatchdogSample(realDtMs: number, now: number): void {
   if (realDtMs <= 0 || realDtMs > WATCHDOG_MAX_SAMPLE_MS) return;
 
   watchdogRing[watchdogRingIdx] = realDtMs;
-  watchdogRingIdx = (watchdogRingIdx + 1) % WATCHDOG_S2_WINDOW;
-  if (watchdogRingCount < WATCHDOG_S2_WINDOW) watchdogRingCount++;
+  watchdogRingIdx = (watchdogRingIdx + 1) % WATCHDOG_WINDOW;
+  if (watchdogRingCount < WATCHDOG_WINDOW) watchdogRingCount++;
   watchdogPlayingFrames++;
 
-  // Stage 1: shed GPU/CSS CRT post-pass once if > 35% of last 90 active frames > 22ms (or sustained p95 > 22ms)
-  if (!watchdogCrtShed && crtEffectsOn && !userToggledScan && watchdogPlayingFrames > WATCHDOG_S1_WARMUP && watchdogRingCount >= WATCHDOG_S1_WINDOW) {
-    let slow22 = 0;
-    for (let i = 0; i < WATCHDOG_S1_WINDOW; i++) {
-      const idx = (watchdogRingIdx - 1 - i + WATCHDOG_S2_WINDOW) % WATCHDOG_S2_WINDOW;
-      if (watchdogRing[idx] > WATCHDOG_S1_MS) slow22++;
+  // Step DPR cap to 1.0 once if > 45% of last 120 active frames exceed 24ms with DPR > 1.25
+  if (!watchdogDprStepped && watchdogPlayingFrames > WATCHDOG_WARMUP && watchdogRingCount >= WATCHDOG_WINDOW && dpr > 1.25) {
+    let slow24 = 0;
+    for (let i = 0; i < WATCHDOG_WINDOW; i++) {
+      if (watchdogRing[i] > WATCHDOG_SLOW_MS) slow24++;
     }
-    if (slow22 >= WATCHDOG_S1_P95_MIN_SLOW) {
-      watchdogP95HighStreak++;
-    } else {
-      watchdogP95HighStreak = 0;
-    }
-    if (
-      (slow22 / WATCHDOG_S1_WINDOW) > WATCHDOG_S1_SLOW_RATIO ||
-      watchdogP95HighStreak >= WATCHDOG_S1_P95_SUSTAIN_FRAMES
-    ) {
-      watchdogCrtShed = true;
+    if ((slow24 / WATCHDOG_WINDOW) > WATCHDOG_SLOW_RATIO) {
+      watchdogDprStepped = true;
+      watchdogDprCap = 1.0;
       perfWatchdogTripped = true;
       perfWatchdogStage = 1;
-      watchdogPostS1Frames = 0;
-      watchdogRingCount = 0;
-      watchdogRingIdx = 0;
-      watchdogP95HighStreak = 0;
-      setCrtEffects(false);
+      resizeCanvas();
       updatePerfHud(now, true);
-      return;
-    }
-  }
-
-  // Stage 2: if SCAN is off for 120 active frames and > 45% still exceed 24ms with DPR > 1.25, step DPR cap to 1.0 once
-  if (!watchdogDprStepped) {
-    if (!crtEffectsOn && (watchdogCrtShed || watchdogPlayingFrames > WATCHDOG_S1_WARMUP)) {
-      watchdogPostS1Frames++;
-      if (watchdogPostS1Frames >= WATCHDOG_S2_WINDOW && watchdogRingCount >= WATCHDOG_S2_WINDOW && dpr > 1.25) {
-        let slow24 = 0;
-        for (let i = 0; i < WATCHDOG_S2_WINDOW; i++) {
-          if (watchdogRing[i] > WATCHDOG_S2_MS) slow24++;
-        }
-        if ((slow24 / WATCHDOG_S2_WINDOW) > WATCHDOG_S2_SLOW_RATIO) {
-          watchdogDprStepped = true;
-          watchdogDprCap = 1.0;
-          perfWatchdogTripped = true;
-          perfWatchdogStage = 2;
-          resizeCanvas();
-          updatePerfHud(now, true);
-        }
-      }
-    } else {
-      watchdogPostS1Frames = 0;
     }
   }
 }
@@ -2477,12 +2354,11 @@ function updatePerfHud(now: number, force = false): void {
   const dt = getFrameDtStats();
   const ren = getRenderMsStats();
   const fps = dt.avg > 0 ? 1000 / dt.avg : 0;
-  const scanText = crtEffectsOn ? 'ON' : 'OFF';
   const wdText = perfWatchdogTripped ? ` [WD${perfWatchdogStage}]` : '';
   const nextText =
     `${renderBackend} | ${fps.toFixed(1)} FPS | DPR ${dpr.toFixed(2)}\n` +
     `dt p95 ${dt.p95.toFixed(1)}ms s20:${dt.slow20} | ren p95 ${ren.p95.toFixed(2)}ms\n` +
-    `particles:${particles.length} | SCAN:${scanText}${wdText}`;
+    `particles:${particles.length}${wdText}`;
   if (nextText !== perfHudLastText) {
     perfHudEl.textContent = nextText;
     perfHudLastText = nextText;
@@ -2605,7 +2481,6 @@ window.__TERRAPIN__ = {
     activePointerCount: activePointers.size,
     touchMode,
     activeGestureMode,
-    touchSens: TOUCH_SENS_PRESETS[touchSensIdx],
     pointerGain,
     grabOffsetDx: Number((pointerTargetX - sim.turtle.x).toFixed(3)),
     grabOffsetDy: Number((pointerTargetY - sim.turtle.y).toFixed(3)),
@@ -2622,7 +2497,6 @@ window.__TERRAPIN__ = {
     cellH: Number(cellH.toFixed(2)),
     glyphFontSize: Number(glyphFontSize.toFixed(2)),
     dpr: Number(dpr.toFixed(3)),
-    crtEffectsOn,
     perfHudEnabled,
     perfWatchdogStage,
     perfWatchdogTripped,

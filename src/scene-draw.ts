@@ -1137,7 +1137,7 @@ export function renderScene(
     }
   }
 
-  if (f.touchGuideOn && f.touchVisualAlpha > 0.02 && f.lastPointerType === 'touch' &&
+  if (f.touchVisualAlpha > 0.02 && f.lastPointerType === 'touch' &&
       (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY)) {
     const rect = sink.getCanvasRect(f);
     const fx = f.touchCurrClientX - rect.left;

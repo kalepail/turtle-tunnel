@@ -112,7 +112,6 @@ export interface RenderFrameState {
   canvasRect: DOMRect | null;
   glyphFont: string;
   glowScale: number;
-  crtEffectsOn: boolean;
   shakeAmp: number;
   shakeTimer: number;
   flashColor: string;
@@ -130,7 +129,6 @@ export interface RenderFrameState {
   hasSeenTouch: boolean;
   layoutMode: LayoutMode;
   touchMode: TouchMode;
-  touchGuideOn: boolean;
   touchVisualAlpha: number;
   lastPointerType: string;
   activeGestureMode: TouchMode;
@@ -192,7 +190,6 @@ export function createRenderer(
   let cellH = 19;
   let dpr = 1;
   let glowScale = 1.0;
-  let crtEffectsOn = true;
   let currentAlpha = 1;
 
   // Tunnel wall row-strip ring-buffer cache: renders each TunnelRow ONCE into a GPU-backed
@@ -216,7 +213,7 @@ export function createRenderer(
     },
     drawGlyphPx(ch: string, centerX: number, centerY: number, color: string, glow: number): void {
       if (activeRowCtx) {
-        atlas.drawGlyph(activeRowCtx, ch, centerX, centerY, color, glow, crtEffectsOn);
+        atlas.drawGlyph(activeRowCtx, ch, centerX, centerY, color, glow);
       }
     },
   };
@@ -244,7 +241,7 @@ export function createRenderer(
     const nextPxW = Math.max(4, Math.ceil(cssW * dpr));
     const nextPxH = Math.max(4, Math.ceil((cellH + rowPadY * 2) * dpr));
     const geomKey = `${nextPxW}|${nextPxH}|${dpr.toFixed(2)}`;
-    const stateKey = `${paletteId}|${crtEffectsOn ? 1 : 0}|${seedLabel}`;
+    const stateKey = `${paletteId}|${seedLabel}`;
 
     if (geomKey !== rowCacheConfigKey || rowPages.length === 0) {
       disposeRowPages();
@@ -350,7 +347,7 @@ export function createRenderer(
       ctx.fillRect(x, y, w, h);
     },
     drawGlyphPx(ch, centerX, centerY, color, glow) {
-      atlas.drawGlyph(ctx, ch, centerX, centerY, color, glow, crtEffectsOn);
+      atlas.drawGlyph(ctx, ch, centerX, centerY, color, glow);
     },
     drawTunnelRow(row, screenRow, p) {
       const py = screenRow * cellH + cellH * 0.5;
@@ -418,7 +415,6 @@ export function createRenderer(
     cellH = f.cellH;
     dpr = f.dpr;
     glowScale = f.glowScale;
-    crtEffectsOn = f.crtEffectsOn;
 
     rectCache.syncFromFrame(f.canvasRect, f.canvasCssW, f.canvasCssH, canvas);
 

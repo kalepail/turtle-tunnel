@@ -183,8 +183,8 @@ export class GlyphAtlas {
    * Quantize continuous glow inputs into 3 crisp phosphor tiers (0 = none, 1 = soft 6px,
    * 2 = medium 10px, 3 = bright 15px in CSS px) so cache hit rate stays near 100%.
    */
-  private quantizeGlowTier(glow: number, crtEffectsOn: boolean): number {
-    if (!crtEffectsOn || glow <= 0) return 0;
+  private quantizeGlowTier(glow: number): number {
+    if (glow <= 0) return 0;
     if (glow <= 7) return 1;
     if (glow <= 12) return 2;
     return 3;
@@ -225,10 +225,9 @@ export class GlyphAtlas {
     centerY: number,
     color: string,
     glow: number,
-    crtEffectsOn: boolean,
   ): void {
     if (ch === ' ') return;
-    const tier = this.quantizeGlowTier(glow, crtEffectsOn);
+    const tier = this.quantizeGlowTier(glow);
     const slot = this.getSlot(ch, color, tier);
     if (!slot) return;
     ctx.drawImage(

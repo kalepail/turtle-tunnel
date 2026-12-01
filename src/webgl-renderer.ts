@@ -12,8 +12,7 @@
  *     scissor-shake, and painter-order parity with the Canvas2D fallback.
  *  4. Single-pass GPU CRT fragment shader replaces all CSS overlay DOM layers (scanlines,
  *     RGB aperture grille, subtle phosphor glass halation, rolling refresh beam, glass
- *     reflection, and vignette) with zero DOM compositor overhead. Bypasses FBO directly
- *     to screen when SCAN: OFF.
+ *     reflection, and vignette) with zero DOM compositor overhead.
  */
 
 import {
@@ -486,7 +485,6 @@ export function createWebGLRenderer(
   // Active frame state
   let cellW = 12;
   let cellH = 19;
-  let crtEffectsOn = true;
   let currentAlpha = 1;
   let activeCssW = 0;
   let activeCssH = 0;
@@ -737,7 +735,7 @@ export function createWebGLRenderer(
       overflowFlushes++;
       flushGlyphBatch();
     }
-    const glowNorm = (crtEffectsOn && glow > 0) ? Math.min(1, glow / 15) : 0;
+    const glowNorm = glow > 0 ? Math.min(1, glow / 15) : 0;
     const o = instanceCount * FLOATS_PER_INSTANCE;
     if (glowNorm > 0.001) {
       instanceData[o] = centerX - glyphHalfW;
@@ -947,7 +945,6 @@ export function createWebGLRenderer(
 
     cellW = f.cellW;
     cellH = f.cellH;
-    crtEffectsOn = f.crtEffectsOn;
     activeDpr = f.dpr;
     activeBufW = gl.drawingBufferWidth || canvas.width;
     activeBufH = gl.drawingBufferHeight || canvas.height;
@@ -955,8 +952,8 @@ export function createWebGLRenderer(
     rectCache.syncFromFrame(f.canvasRect, f.canvasCssW, f.canvasCssH, canvas);
 
     syncAtlas(cellW, cellH, activeDpr, f.glyphFont, f.glowScale);
-    if (crtEffectsOn) syncFbo(activeBufW, activeBufH);
-    activeUseCrtPass = crtEffectsOn && fboReady;
+    syncFbo(activeBufW, activeBufH);
+    activeUseCrtPass = fboReady;
 
     return renderScene(f, sink, sceneState);
   }

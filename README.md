@@ -4,7 +4,7 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
 
 ## Controls
 
-- **Keyboard:** `WASD` or Arrow keys to steer with V3 razor-sharp arcade kinematics (`46 cols/s` lateral, `30 rows/s` vertical, `~67ms` ramp, instant opposite-direction snap-reversal, and crisp stop-on-release), `Space`/`Enter` start or restart, `P` pause, `N` cycle verified seed, `B` toggle live AI solver, `C` phosphor palette, `M` audio, `V` CRT scanlines.
+- **Keyboard:** `WASD` or Arrow keys to steer with V3 razor-sharp arcade kinematics (`46 cols/s` lateral, `30 rows/s` vertical, `~67ms` ramp, instant opposite-direction snap-reversal, and crisp stop-on-release), `Space`/`Enter` start or restart, `P` pause, `N` cycle verified seed, `B` toggle live AI solver, `C` phosphor palette, `M` audio.
 - **Touch / Pointer:** Direct 1:1 locked-anchor relative drag by default (`STEER: REL`, `1.0x` sensitivity, zero acceleration inertia, persistent grab offset with zero regrabs, pixel-1 playfield-edge reversal, continuous multi-substep swept collision & collectible anti-tunneling, and multi-touch relay). Optional **Offset Follow** mode (`STEER: OFFSET` in `SYS` menu) tracks directly above your fingertip on canvas with automatic locked relative fallback in the bottom thumb deck / landscape rails.
 - **URL params:**
   - `?seed=TERRAPIN-07` — play a specific verified seed
@@ -23,7 +23,7 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
 | `src/game-core.ts` | Pure deterministic simulation (`TerrapinSim`, Mulberry32 PRNG, fixed `1/60s` step, V3 faster scroll curve up to `37.8 rows/s`, 8-biome × 3-loop escalation + Solar Corona finale up to `10,500m`, `FREE_SKY` transition, paired pincher spikes, burst wall turrets, brisk sweeping lasers, faster matador seekers, environmental currents, V3 snap-reversal keyboard & direct 1:1 swept-collision/pickup pointer physics, and kinematic safety invariants). Shared by browser and Node. |
 | `src/solver.ts` | Legal-input receding-horizon beam-search solver (`SkilledSolver`), smooth continuous-curve pointer autopilot (`HumanAutopilot`), and baseline bots (`CenterBot`, `GreedyShortBot`) for difficulty auditing. |
 | `src/scene-draw.ts` | Shared scene draw layer emitting backend-agnostic ASCII glyph, backdrop, HUD, overlay, and vector-line draw calls consumed by both the WebGL2 and Canvas2D backends. |
-| `src/webgl-renderer.ts` | Primary WebGL2 instanced GPU renderer (instanced glyph batching, vector line pass, and optional GPU CRT scanline/curvature post-pass). |
+| `src/webgl-renderer.ts` | Primary WebGL2 instanced GPU renderer (instanced glyph batching, vector line pass, and GPU CRT scanline/curvature post-pass). |
 | `src/glyph-atlas.ts` | Shared monospace glyph-atlas baker for the WebGL2 and Canvas2D rendering pipelines. |
 | `src/renderer.ts` | Canvas2D glyph-atlas fallback renderer with 44-row strip caching, phosphor glow scaling, and automatic fallback when WebGL2 is unavailable or disabled via `?renderer=2d`. |
 | `src/palettes.ts` | Phosphor CRT colorways (`RGB` Full Color, `P31` Classic Green, `P39` Amber CRT) and 9 biome palettes. |
