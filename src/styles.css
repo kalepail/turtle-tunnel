@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --room-bg: #040507;
+  --room-bg: #0c1015;
   --bezel-outer: #1a1d21;
   --bezel-inner: #101215;
   --bezel-edge: #2c3138;
@@ -14,6 +14,7 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-max-bottom: env(safe-area-max-inset-bottom, env(safe-area-inset-bottom, 0px));
   --safe-left: env(safe-area-inset-left, 0px);
 }
 
@@ -38,12 +39,20 @@ html, body {
   touch-action: none;
   background-color: var(--room-bg);
   background-image:
-    radial-gradient(circle at 50% 42%, #131920 0%, #090b0e 58%, #040507 100%);
+    radial-gradient(circle at 50% 42%, #131920 0%, #0c1015 58%, #080b0f 100%);
   color: #d7e2dc;
   font-family: 'SF Mono', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* On mobile viewports, keep the root canvas a uniform surface matching Safari 26/27 Liquid Glass
+   and Android edge-to-edge chrome so Dynamic Island / notch / bottom URL bars never show a black seam. */
+@media (max-width: 679px), (max-height: 670px) {
+  html, body {
+    background-image: none;
+  }
 }
 
 .cabinet-wrap {
@@ -1031,11 +1040,16 @@ html, body {
   padding:
     12px
     max(12px, var(--safe-right))
-    max(14px, var(--safe-bottom))
+    max(14px, var(--safe-max-bottom))
     max(12px, var(--safe-left));
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 0;
+  background-color: var(--room-bg);
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(77, 255, 136, 0.045) 0%, rgba(12, 16, 21, 0) 72%),
+    radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
   box-shadow: none;
 }
 

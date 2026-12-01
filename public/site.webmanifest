@@ -6,8 +6,8 @@
   "start_url": "/",
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
-  "background_color": "#040507",
-  "theme_color": "#040507",
+  "background_color": "#0c1015",
+  "theme_color": "#0c1015",
   "orientation": "any",
   "categories": ["games", "entertainment"],
   "icons": [
