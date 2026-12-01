@@ -832,6 +832,8 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   sim.reset(targetState, activeSeed);
   solver?.reset();
   mouseGrabbed = false;
+  mousePressActive = false;
+  mousePressMovedMax = 0;
   if (activePointers.size === 0) {
     pointerActive = false;
     activePointerId = null;
@@ -1064,6 +1066,13 @@ const activePointers = new Map<number, PointerRecord>();
 let activePointerId: number | null = null;
 let pointerActive = false;
 let mouseGrabbed = false;
+let mousePressActive = false;
+let mousePressStartX = 0;
+let mousePressStartY = 0;
+let mousePressStartTs = 0;
+let mousePressMovedMax = 0;
+const MOUSE_HOLD_MS = 260;
+const MOUSE_DRAG_PX = 22;
 let pendingReleaseFlush = false;
 let hasUnsteppedPointerMove = false;
 let lastPointerType = 'mouse';
@@ -1272,16 +1281,26 @@ function syncMouseGrabCursor(): void {
   }
 }
 
-function engageMouseGrab(clientX: number, clientY: number): void {
+function engageMouseGrab(clientX: number, clientY: number, pointerId?: number): void {
   mouseGrabbed = true;
   pointerActive = true;
   activePointerId = null;
   pendingReleaseFlush = false;
+  mousePressActive = true;
+  mousePressStartX = clientX;
+  mousePressStartY = clientY;
+  mousePressStartTs = performance.now();
+  mousePressMovedMax = 0;
   anchorRelativePointer(clientX, clientY, 'mouse');
+  if (pointerId !== undefined) {
+    try { cabinetWrap.setPointerCapture(pointerId); } catch (_) {}
+  }
   syncMouseGrabCursor();
 }
 
 function releaseMouseGrab(): void {
+  mousePressActive = false;
+  mousePressMovedMax = 0;
   if (!mouseGrabbed) return;
   mouseGrabbed = false;
   if (activePointers.size === 0) {
@@ -1339,6 +1358,8 @@ function clearAllInputs(): void {
   activePointerId = null;
   pointerActive = false;
   mouseGrabbed = false;
+  mousePressActive = false;
+  mousePressMovedMax = 0;
   pendingReleaseFlush = false;
   hasUnsteppedPointerMove = false;
   updateDeckPuckVisual(false);
@@ -2035,14 +2056,14 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // Desktop mouse: click-to-grab / click-to-ungrab toggle (no holding left button required)
+  // Desktop mouse hybrid: quick click toggles grab on/off; click-hold-drag releases on mouseup
   if (e.pointerType === 'mouse') {
     if (sim.state === STATES.GAMEOVER) {
       // Anti-accidental-restart guard: ignore click for 450ms immediately after crash -> Game Over
       if (performance.now() - gameOverEnteredAt < 450) return;
       startOrRestart();
       if (sim.state === STATES.PLAYING) {
-        engageMouseGrab(e.clientX, e.clientY);
+        engageMouseGrab(e.clientX, e.clientY, e.pointerId);
       }
       return;
     }
@@ -2050,7 +2071,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     if (sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED) {
       startOrRestart();
       if (sim.state === STATES.PLAYING) {
-        engageMouseGrab(e.clientX, e.clientY);
+        engageMouseGrab(e.clientX, e.clientY, e.pointerId);
       }
       return;
     }
@@ -2064,7 +2085,7 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
 
     if (autoPlayEnabled) toggleAutoPlay();
     if (activePointers.size === 0) {
-      engageMouseGrab(e.clientX, e.clientY);
+      engageMouseGrab(e.clientX, e.clientY, e.pointerId);
     }
     return;
   }
@@ -2131,7 +2152,13 @@ window.addEventListener('pointermove', (e) => {
       const samples = (coalesced && coalesced.length > 0) ? coalesced : [e];
       pointerMoveEventCount++;
       for (let i = 0; i < samples.length; i++) {
-        updateRelativePointer(samples[i].clientX, samples[i].clientY);
+        const sx = samples[i].clientX;
+        const sy = samples[i].clientY;
+        if (mousePressActive) {
+          const dist = Math.hypot(sx - mousePressStartX, sy - mousePressStartY);
+          if (dist > mousePressMovedMax) mousePressMovedMax = dist;
+        }
+        updateRelativePointer(sx, sy);
       }
     }
     return;
@@ -2174,8 +2201,32 @@ const endPointer = (e: PointerEvent): void => {
     return;
   }
   if (e.pointerType === 'mouse') {
-    if (e.type === 'pointercancel' && mouseGrabbed) {
+    if (e.type === 'pointercancel') {
       releaseMouseGrab();
+      return;
+    }
+    if (e.type === 'pointerup' && mousePressActive) {
+      mousePressActive = false;
+      if (!mouseGrabbed) return;
+      if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+        const dist = Math.hypot(e.clientX - mousePressStartX, e.clientY - mousePressStartY);
+        if (dist > mousePressMovedMax) mousePressMovedMax = dist;
+      }
+      const heldMs = performance.now() - mousePressStartTs;
+      const wasHoldOrDrag = heldMs >= MOUSE_HOLD_MS || mousePressMovedMax >= MOUSE_DRAG_PX;
+      if (wasHoldOrDrag) {
+        if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+          updateRelativePointer(e.clientX, e.clientY);
+        }
+        if (hasUnsteppedPointerMove) {
+          mouseGrabbed = false;
+          pendingReleaseFlush = true;
+          mousePressMovedMax = 0;
+          syncMouseGrabCursor();
+        } else {
+          releaseMouseGrab();
+        }
+      }
     }
     return;
   }
@@ -2231,8 +2282,8 @@ const endPointer = (e: PointerEvent): void => {
     updateDeckPuckVisual(false);
   }
 };
-cabinetWrap.addEventListener('pointerup', endPointer);
-cabinetWrap.addEventListener('pointercancel', endPointer);
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
 cabinetWrap.addEventListener('lostpointercapture', endPointer);
 
 // Prevent stuck keys/pointers and auto-pause cleanly on tab switch or phone interruption
