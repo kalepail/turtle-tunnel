@@ -495,7 +495,7 @@ function renderHud(sink: SceneDrawSink, f: RenderFrameState, p: PhosphorPalette)
   drawStr(sink, cellW, cellH, TOP_RULE, 0, 2.2, p.hudDim, 0);
   drawStr(sink, cellW, cellH, BOT_RULE, 0, PLAY_BOT, p.hudDim, 0);
 
-  const botRow = PLAY_BOT + 0.85;
+  const botRow = PLAY_BOT + 0.72;
   if (sim.state === STATES.FREE_SKY) {
     drawStr(sink, cellW, cellH, 'SUMMIT CLEARED', 1, botRow, p.star, 8);
     const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';

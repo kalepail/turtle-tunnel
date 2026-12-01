@@ -368,7 +368,7 @@ function resizeCanvas() {
     touchDeck.classList.toggle('visible', touchDeckVisible);
   } else if (layoutMode === 'landscape') {
     touchDeck.classList.remove('visible');
-    const railGap = 8;
+    const railGap = 16;
     const railMin = Math.min(112, Math.max(68, Math.floor(vw * 0.125)));
     availW = Math.max(180, vw - chromeX - railMin * 2 - railGap);
     availH = Math.max(160, vh - chromeY);
