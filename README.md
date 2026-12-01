@@ -1,14 +1,16 @@
 # Terrapin Tunnel
 
-An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime dependencies** (`turtle-tunnel.pages.dev`). Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
+An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime dependencies** — live at [https://terrapin.tyler.link](https://terrapin.tyler.link). Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
 
 ## Controls
 
 - **Keyboard:** `WASD` or Arrow keys to steer with V3 razor-sharp arcade kinematics (`46 cols/s` lateral, `30 rows/s` vertical, `~67ms` ramp, instant opposite-direction snap-reversal, and crisp stop-on-release), `Space`/`Enter` start or restart, `P` pause, `N` cycle verified seed, `B` toggle live AI solver, `C` phosphor palette, `M` audio, `V` CRT scanlines.
-- **Touch / Pointer:** Direct 1:1 locked-anchor relative drag by default (`STEER: REL`, `1.0x` sensitivity, zero acceleration inertia, persistent grab offset with zero regrabs, pixel-1 playfield-edge reversal, continuous multi-substep swept collision anti-tunneling, and multi-touch relay). Optional **Offset Follow** mode (`STEER: OFFSET` in `SYS` menu) tracks directly above your fingertip on canvas with automatic locked relative fallback in the bottom thumb deck / landscape rails.
+- **Touch / Pointer:** Direct 1:1 locked-anchor relative drag by default (`STEER: REL`, `1.0x` sensitivity, zero acceleration inertia, persistent grab offset with zero regrabs, pixel-1 playfield-edge reversal, continuous multi-substep swept collision & collectible anti-tunneling, and multi-touch relay). Optional **Offset Follow** mode (`STEER: OFFSET` in `SYS` menu) tracks directly above your fingertip on canvas with automatic locked relative fallback in the bottom thumb deck / landscape rails.
 - **URL params:**
   - `?seed=TERRAPIN-07` — play a specific verified seed
-  - `?autoplay=1` — watch the verified legal-input solver fly live (never submits to leaderboard)
+  - `?autoplay=1` — watch the verified legal-input solver (`HumanAutopilot`) fly live (never submits to leaderboard)
+  - `?renderer=2d|webgl` — force the Canvas2D glyph-atlas fallback (`2d`) or WebGL2 instanced GPU renderer (`webgl`, default)
+  - `?perf=1` — enable the live performance HUD (`backend`, FPS, delivered `frameDtMs`, CPU `renderMs`, particle count)
   - `?start=1680` — jump to a specific altitude/zone to preview biomes (e.g. `1260` Clockwork, `1680` Magma Seekers, `2520` Bio Abyss, `10080` Solar Corona)
   - `?preview=summit` — jump near `10,500m` to preview the cavern breach into Free Sky & Deep Space
 
@@ -18,17 +20,20 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
 | --- | --- |
 | `index.html` | Minimal Vite HTML entry with CRT cabinet markup, SEO/OG metadata, and module entry (`/src/main.ts`). |
 | `src/types.ts` | Shared TypeScript domain contracts (`Obstacle` discriminated union, `Projectile`, `SimInput`, `SimEvent`, palettes, leaderboard, and seed manifest types). |
-| `src/game-core.ts` | Pure deterministic simulation (`TerrapinSim`, Mulberry32 PRNG, fixed `1/60s` step, V3 faster scroll curve up to `37.8 rows/s`, 8-biome × 3-loop escalation + Solar Corona finale up to `10,500m`, `FREE_SKY` transition, paired pincher spikes, burst wall turrets, brisk sweeping lasers, faster matador seekers, environmental currents, V3 snap-reversal keyboard & direct 1:1 swept-collision pointer physics, and kinematic safety invariants). Shared by browser and Node. |
-| `src/solver.ts` | Legal-input receding-horizon beam-search solver (`SkilledSolver`) plus baseline bots (`CenterBot`, `GreedyShortBot`) for difficulty auditing. |
-| `src/renderer.ts` | Batched ASCII CRT Canvas2D renderer (9 biomes + clouds → stratosphere → deep space backdrop, HUD, victory plaque & interactive ASCII buttons, phosphor glow scaling). |
-| `src/palettes.ts` | Phosphor CRT colorways (`P31` Classic Green, `P39` Amber CRT, `P4` Ice Terminal) and 9 biome palettes. |
+| `src/game-core.ts` | Pure deterministic simulation (`TerrapinSim`, Mulberry32 PRNG, fixed `1/60s` step, V3 faster scroll curve up to `37.8 rows/s`, 8-biome × 3-loop escalation + Solar Corona finale up to `10,500m`, `FREE_SKY` transition, paired pincher spikes, burst wall turrets, brisk sweeping lasers, faster matador seekers, environmental currents, V3 snap-reversal keyboard & direct 1:1 swept-collision/pickup pointer physics, and kinematic safety invariants). Shared by browser and Node. |
+| `src/solver.ts` | Legal-input receding-horizon beam-search solver (`SkilledSolver`), smooth continuous-curve pointer autopilot (`HumanAutopilot`), and baseline bots (`CenterBot`, `GreedyShortBot`) for difficulty auditing. |
+| `src/scene-draw.ts` | Shared scene draw layer emitting backend-agnostic ASCII glyph, backdrop, HUD, overlay, and vector-line draw calls consumed by both the WebGL2 and Canvas2D backends. |
+| `src/webgl-renderer.ts` | Primary WebGL2 instanced GPU renderer (instanced glyph batching, vector line pass, and optional GPU CRT scanline/curvature post-pass). |
+| `src/glyph-atlas.ts` | Shared monospace glyph-atlas baker for the WebGL2 and Canvas2D rendering pipelines. |
+| `src/renderer.ts` | Canvas2D glyph-atlas fallback renderer with 44-row strip caching, phosphor glow scaling, and automatic fallback when WebGL2 is unavailable or disabled via `?renderer=2d`. |
+| `src/palettes.ts` | Phosphor CRT colorways (`RGB` Full Color, `P31` Classic Green, `P39` Amber CRT) and 9 biome palettes. |
 | `src/audio.ts` | Zero-dependency procedural Web Audio synthesizer & looping chiptune / space-drift soundtrack. |
 | `src/leaderboard.ts` | LocalStorage + `/api/scores` global high-score client. |
-| `src/main.ts` | Responsive viewport/cabinet layout (desktop, tablet, phone, iPhone Duo), fixed-timestep rAF loop with world interpolation, dual-mode touch/pointer steering, and UI wiring. |
+| `src/main.ts` | Responsive viewport/cabinet layout (desktop, tablet, phone, iPhone Duo), fixed-timestep rAF loop with world interpolation, dual-mode touch/pointer steering, `?perf=1` / `?renderer=` wiring, and UI controls. |
 | `src/styles.css` | CRT bezel, phosphor scanlines, responsive layout, and touch-deck styles. |
 | `public/` | Static assets copied verbatim to `dist/` (`seeds.json`, `_headers`, icons, OG card, manifest, `robots.txt`, `sitemap.xml`). |
-| `scripts/verify-seeds.ts` | Headless Node verifier proving end-to-end Summit Clears and difficulty balance (runs natively on Node 22.18+/24+). |
-| `functions/api/scores.ts` | Typed Cloudflare Pages Function for the KV-backed global leaderboard. |
+| `scripts/verify-seeds.ts` | Headless Node verifier proving end-to-end Summit Clears, pointer-path clears (`HumanAutopilot`), and difficulty balance (runs natively on Node 22.18+/24+). |
+| `functions/api/scores.ts` | Typed Cloudflare Pages Function for the KV-backed global leaderboard (`top_scores_v2`) with score/depth plausibility validation. |
 
 ## Development, Build & Verification
 
@@ -44,13 +49,14 @@ npm run verify        # Verify all 14 seeds in public/seeds.json to full Summit 
 npm run verify:deep   # Also fuzz-test 25 random seeds end-to-end
 ```
 
-Every published seed must pass five automated checks using legal keyboard inputs only:
+Every published seed must pass automated Summit Clear and challenge gates:
 
-1. **Strict Summit Clear:** `SkilledSolver` reaches `FREE_SKY` (`10,500m`, 3 full 8-biome loops + Solar Corona) with zero power-ups and encounters all hazard types.
+1. **Strict Summit Clear:** `SkilledSolver` reaches `FREE_SKY` (`10,500m`, 3 full 8-biome loops + Solar Corona) using legal keyboard inputs only, with zero power-ups, and encounters all hazard types.
 2. **Power-Up Summit Clear:** Reaches `FREE_SKY` (`10,500m`) with power-ups active.
-3. **Human cadence:** Survives through `6,300m` (Loops 1–2 across all 8 biomes) at 15 Hz decision rate.
-4. **Determinism:** Identical `(tick, score, distance, x, y)` across repeated runs.
-5. **Challenge floor:** `CenterBot` and `GreedyShortBot` must crash early, and lethal pressure must stay `>= 15%`.
+3. **Pointer-Path Summit Clear:** `HumanAutopilot` reaches `FREE_SKY` (`10,500m`) via continuous pointer steering (core subset by default, or all seeds via `--pointer`).
+4. **Human cadence:** Survives through `6,300m` (Loops 1–2 across all 8 biomes) at 15 Hz decision rate.
+5. **Determinism:** Identical `(tick, score, distance, x, y)` across repeated runs.
+6. **Challenge floor:** `CenterBot` and `GreedyShortBot` must crash early, and lethal pressure must stay `>= 15%`.
 
 ## Cloudflare Pages Deploy
 

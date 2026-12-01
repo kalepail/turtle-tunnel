@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { TerrapinSim, STATES, FIXED_DT, SUMMIT_ALTITUDE } from '../src/game-core.ts';
 import {
   SkilledSolver,
+  HumanAutopilot,
   CenterBot,
   GreedyShortBot,
   wouldStraightLineCrash,
@@ -28,12 +29,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.join(ROOT, 'public', 'seeds.json');
 
+// Deterministic core subset for default pointer-path verification (<15s total).
+// Pass --pointer to verify every seed with HumanAutopilot pointer steering.
+const POINTER_CORE_SEEDS = new Set([
+  'TERRAPIN-07',
+  'TERRAPIN-04',
+  'TERRAPIN-15',
+  'TERRAPIN-35',
+]);
+
+type PointerMode = 'core' | 'all' | 'off';
+
 interface CliOptions {
   seeds: string[] | null;
   fuzz: number;
   horizon: number;
   humanCheck: boolean;
   powerupCheck: boolean;
+  pointerMode: PointerMode;
   writeManifest: boolean;
 }
 
@@ -54,6 +67,7 @@ interface RunResult {
   distance: number;
   score: number;
   ticks: number;
+  pointerTicks: number;
   realMinutes: number;
   zoneReached: number;
   loopReached: number;
@@ -73,6 +87,7 @@ interface VerifyResult {
   strict: RunResult;
   human: RunResult | null;
   withPowerups: RunResult | null;
+  pointer: RunResult | null;
   center: RunResult;
   greedy: RunResult;
   deterministic: boolean;
@@ -85,6 +100,7 @@ function parseArgs(argv: string[]): CliOptions {
     horizon: SUMMIT_ALTITUDE,
     humanCheck: true,
     powerupCheck: true,
+    pointerMode: 'core',
     writeManifest: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -96,6 +112,8 @@ function parseArgs(argv: string[]): CliOptions {
     else if (a === '--human-check') opts.humanCheck = true;
     else if (a === '--no-powerup-check') opts.powerupCheck = false;
     else if (a === '--powerup-check') opts.powerupCheck = true;
+    else if (a === '--pointer' || a === '--pointer-check') opts.pointerMode = 'all';
+    else if (a === '--no-pointer' || a === '--no-pointer-check') opts.pointerMode = 'off';
     else if (a === '--write-manifest') opts.writeManifest = true;
   }
   return opts;
@@ -137,9 +155,11 @@ function runAgent(
   let lethalSamples = 0;
 
   const maxTicks = Math.ceil((horizonMeters / (11.5 * 0.85)) * 60 * 1.6) + 6000;
+  let pointerTicks = 0;
 
   while (sim.state === STATES.PLAYING && sim.distance < horizonMeters && sim.tick < maxTicks) {
     const input = bot.decide(sim);
+    if (input.pointerActive) pointerTicks++;
     sim.step(FIXED_DT, input);
 
     if (collectTelemetry && sim.state === STATES.PLAYING) {
@@ -183,6 +203,7 @@ function runAgent(
     distance: Math.floor(sim.distance),
     score: Math.floor(sim.score),
     ticks: sim.tick,
+    pointerTicks,
     realMinutes: Number((sim.tick / 60 / 60).toFixed(1)),
     zoneReached: sim.zoneIdx + 1,
     loopReached: sim.loopCount,
@@ -219,6 +240,13 @@ function checkDeterminism(seed: string): boolean {
   );
 }
 
+function shouldRunPointerCheck(seed: string, opts: CliOptions): boolean {
+  if (opts.pointerMode === 'off') return false;
+  if (opts.pointerMode === 'all') return true;
+  if (POINTER_CORE_SEEDS.has(seed)) return true;
+  return opts.seeds !== null && opts.seeds.length <= 4;
+}
+
 function verifySeed(seed: string, opts: CliOptions): VerifyResult {
   const t0 = performance.now();
 
@@ -243,6 +271,13 @@ function verifySeed(seed: string, opts: CliOptions): VerifyResult {
       })
     : null;
 
+  const pointer = shouldRunPointerCheck(seed, opts)
+    ? runAgent(seed, new HumanAutopilot({ safetyPad: 0.25 }), {
+        horizonMeters: opts.horizon,
+        ignorePowerups: false,
+      })
+    : null;
+
   const center = runAgent(seed, new CenterBot(), { horizonMeters: 3000, ignorePowerups: true });
   const greedy = runAgent(seed, new GreedyShortBot(), { horizonMeters: 6000, ignorePowerups: true });
   const deterministic = checkDeterminism(seed);
@@ -259,6 +294,16 @@ function verifySeed(seed: string, opts: CliOptions): VerifyResult {
   }
   if (withPowerups && !withPowerups.survived) {
     failures.push(`POWERUP_MODE_FAIL @ ${withPowerups.distance}m: ${withPowerups.crashCause}`);
+  }
+  if (pointer) {
+    if (!pointer.survived) {
+      failures.push(`POINTER_FAIL @ ${pointer.distance}m (Z${pointer.zoneReached} L${pointer.loopReached}): ${pointer.crashCause}`);
+    } else if (opts.horizon >= SUMMIT_ALTITUDE && !pointer.clearedSummit) {
+      failures.push('POINTER_DID_NOT_REACH_FREE_SKY');
+    }
+    if (pointer.pointerTicks === 0) {
+      failures.push('POINTER_PATH_NOT_EXERCISED');
+    }
   }
   if (!deterministic) {
     failures.push('NON_DETERMINISTIC');
@@ -288,6 +333,7 @@ function verifySeed(seed: string, opts: CliOptions): VerifyResult {
     strict,
     human,
     withPowerups,
+    pointer,
     center,
     greedy,
     deterministic,
@@ -314,13 +360,14 @@ function main(): void {
   }
 
   console.log('\nTERRAPIN TUNNEL // SUMMIT CLEAR VERIFICATION & DIFFICULTY AUDIT');
-  console.log(`Target: ${opts.horizon}m (Summit=${SUMMIT_ALTITUDE}m) | Seeds: ${seedList.length} | Human-15Hz: ${opts.humanCheck} | Powerup-Clear: ${opts.powerupCheck}`);
-  console.log('='.repeat(114));
+  console.log(`Target: ${opts.horizon}m (Summit=${SUMMIT_ALTITUDE}m) | Seeds: ${seedList.length} | Human-15Hz: ${opts.humanCheck} | Powerup-Clear: ${opts.powerupCheck} | Pointer: ${opts.pointerMode}`);
+  console.log('='.repeat(132));
   console.log(
     'SEED'.padEnd(14) +
     'STATUS'.padEnd(8) +
     'STRICT'.padEnd(11) +
     'PWR_CLR'.padEnd(10) +
+    'POINTER'.padEnd(11) +
     'HUMAN15'.padEnd(9) +
     'CENTER'.padEnd(8) +
     'GREEDY'.padEnd(8) +
@@ -329,20 +376,34 @@ function main(): void {
     'BAIT/K'.padEnd(8) +
     'L1/L2/L3/FIN',
   );
-  console.log('-'.repeat(122));
+  console.log('-'.repeat(132));
 
   const results: VerifyResult[] = [];
   let passed = 0;
+  let pointerTested = 0;
+  let pointerPassed = 0;
 
   for (const seed of seedList) {
     const r = verifySeed(seed, opts);
     results.push(r);
     if (r.pass) passed++;
+    if (r.pointer) {
+      pointerTested++;
+      const ptrOk = r.pointer.survived
+        && (opts.horizon < SUMMIT_ALTITUDE || r.pointer.clearedSummit)
+        && r.pointer.pointerTicks > 0;
+      if (ptrOk) pointerPassed++;
+    }
 
     const tel = r.strict.telemetry;
     const lCurve = tel ? tel.loopLethalPct.map((v) => `${Math.round(v)}%`).join('/') : '-';
     const strictTag = r.strict.clearedSummit ? `SKY(${r.strict.realMinutes}m)` : `${r.strict.distance}m`;
     const pwrTag = r.withPowerups ? (r.withPowerups.clearedSummit ? 'SKY' : `${r.withPowerups.distance}m`) : '-';
+    let ptrTag = '-';
+    if (r.pointer) {
+      const ptrPct = Math.round((r.pointer.pointerTicks / Math.max(1, r.pointer.ticks)) * 100);
+      ptrTag = r.pointer.clearedSummit ? `SKY(${ptrPct}%)` : `${r.pointer.distance}m`;
+    }
     const baitTag = `${r.strict.missilesBaited}/${r.strict.missileKills}`;
 
     console.log(
@@ -350,6 +411,7 @@ function main(): void {
       (r.pass ? 'PASS' : 'FAIL').padEnd(8) +
       strictTag.padEnd(11) +
       pwrTag.padEnd(10) +
+      ptrTag.padEnd(11) +
       (r.human ? `${r.human.distance}m` : '-').padEnd(9) +
       `${r.center.distance}m`.padEnd(8) +
       `${r.greedy.distance}m`.padEnd(8) +
@@ -364,30 +426,48 @@ function main(): void {
     }
   }
 
-  console.log('='.repeat(114));
-  console.log(`SUMMARY: ${passed}/${results.length} seeds passed full Summit Clear & challenge gates.\n`);
+  console.log('='.repeat(132));
+  console.log(`SUMMARY: ${passed}/${results.length} seeds passed full Summit Clear & challenge gates.`);
+  if (pointerTested > 0) {
+    console.log(`POINTER: ${pointerPassed}/${pointerTested} seeds passed HumanAutopilot pointer-path check (mode=${opts.pointerMode}).`);
+  }
+  console.log('');
 
   if (opts.writeManifest) {
-    const verified = results
-      .filter((r) => r.pass && !r.seed.startsWith('FUZZ-'))
-      .map((r) => ({
-        id: r.seed,
+    const skipReasons: string[] = [];
+    if (opts.seeds !== null) {
+      skipReasons.push('--seeds subset specified');
+    }
+    if (opts.horizon < SUMMIT_ALTITUDE) {
+      skipReasons.push(`--horizon ${opts.horizon}m < SUMMIT_ALTITUDE (${SUMMIT_ALTITUDE}m)`);
+    }
+    if (passed !== results.length) {
+      skipReasons.push(`${results.length - passed} seed(s) failed verification`);
+    }
+    if (skipReasons.length > 0) {
+      console.log(`Manifest write skipped (${MANIFEST_PATH}): ${skipReasons.join('; ')}`);
+    } else {
+      const verified = results
+        .filter((r) => r.pass && !r.seed.startsWith('FUZZ-'))
+        .map((r) => ({
+          id: r.seed,
+          summitAltitudeMeters: SUMMIT_ALTITUDE,
+          clearTimeMinutes: r.strict.realMinutes,
+          obsPer100m: r.strict.telemetry!.obsPer100m,
+          lethalPressurePct: r.strict.telemetry!.lethalPressurePct,
+          loopPressurePct: r.strict.telemetry!.loopLethalPct,
+          centerBotCrashMeters: r.center.distance,
+          greedyBotCrashMeters: r.greedy.distance,
+        }));
+      const manifest: SeedManifest = {
+        version: 3,
+        generatedAt: new Date().toISOString(),
         summitAltitudeMeters: SUMMIT_ALTITUDE,
-        clearTimeMinutes: r.strict.realMinutes,
-        obsPer100m: r.strict.telemetry!.obsPer100m,
-        lethalPressurePct: r.strict.telemetry!.lethalPressurePct,
-        loopPressurePct: r.strict.telemetry!.loopLethalPct,
-        centerBotCrashMeters: r.center.distance,
-        greedyBotCrashMeters: r.greedy.distance,
-      }));
-    const manifest: SeedManifest = {
-      version: 3,
-      generatedAt: new Date().toISOString(),
-      summitAltitudeMeters: SUMMIT_ALTITUDE,
-      seeds: verified,
-    };
-    fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n');
-    console.log(`Wrote ${verified.length} verified seeds to ${MANIFEST_PATH}`);
+        seeds: verified,
+      };
+      fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n');
+      console.log(`Wrote ${verified.length} verified seeds to ${MANIFEST_PATH}`);
+    }
   }
 
   if (passed !== results.length) {
