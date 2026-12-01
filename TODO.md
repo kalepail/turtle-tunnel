@@ -66,9 +66,8 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
   - **Option 2 — Pointer-only asymmetric downward airbrake (`?airbrake=1` prototype):** Cap/ease pointer `+Y` (downward) speed in `game-core.ts` (keep keyboard untouched since it's already 30 rows/s, and bleed locked-anchor debt in `syncLockedRelativeTarget` so the turtle doesn't keep sinking after the finger stops).
     - *Must also update:* `HumanAutopilot` / `rolloutSmoothCurve` (`src/solver.ts`), keep flagged runs off the leaderboard, and note that `npm run verify` only exercises keyboard `SkilledSolver` (so pointer airbrake needs dedicated pointer verification).
   - **Option 3 — Level/pacing tweak instead of control throttling:** Caution — changing Zone 1 scroll speed or star placement perturbs the shared `rng`, tunnel curvature, and laser phase math, requiring a full 14-seed re-verification and `public/seeds.json` refresh.
-- [ ] **Measure before deciding:**
-  - Separate star / gem / relic counters (today `gemsCollected` aggregates all three!) and track Zone 1 star collection `%` and how much of it uses `+Y` backward travel vs. lateral sweeps.
-  - Measure late-game (Zones 3–9) fast downward dodge usage before adding any downward cap.
+- [~] **Measure before deciding:**
+  - Telemetry now wired in `window.__TERRAPIN__.getState()` (`starsCollected`, `crystalsCollected`, `relicsCollected`, `zone1Metrics.backShare`, `zone1Metrics.starsCollected / starsSpawned`). Collect real playtest sessions to measure Zone 1 star `%`, `+Y` travel share, and late-game (Zones 3–9) fast downward dodge usage before adding any downward cap.
 
 ---
 
@@ -97,39 +96,38 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
     - Older iPhone / iPad (iOS Safari)
     - Windows laptop (Chrome, Edge, Firefox)
     - 120 Hz ProMotion MacBook / iPhone
-- [ ] **Opt-in live perf HUD (`?perf=1`)**
-  - Display `backend`, `FPS` (from `frameDtMs`), `frameDtMs p95/slow20`, `renderMs p95`, and `particles` on screen so playtesters can screenshot real numbers without DevTools.
-- [ ] **Local playtest gameplay metrics**
-  - Track separate `starsCollected` / `gemsCollected` / `relicsCollected`, Zone 1 `+Y` travel share, death altitude, and `crashCause` distribution.
+- [x] **Opt-in live perf HUD (`?perf=1`)**
+  - Implemented (`src/main.ts`, `src/styles.css`): Displays `backend`, `FPS` (from `frameDtMs`), `DPR`, `frameDtMs p95/slow20`, `renderMs p95`, active `particles`, and `SCAN`/watchdog state at ~4 Hz via `textContent` with zero overhead when absent.
+- [x] **Local playtest gameplay metrics**
+  - Implemented (`src/game-core.ts`, `src/main.ts`): Exposed separate `starsCollected` / `crystalsCollected` (real `GEM`s) / `relicsCollected` (keeping `gemsCollected` as aggregate total for HUD/Game Over compat), `crashCause`, and `zone1Metrics` (`ticks`, `backTicks`, `backShare`, `starsSpawned`, `starsCollected`) in `window.__TERRAPIN__.getState()`.
 
 ---
 
 ## 4. Engineering & Optimization Backlog (Prioritized)
 
-### P2 — Next Engineering Pass
+### P2 — Completed in Follow-Up Engineering Pass
 
-- [ ] **HiDPI `shadowBlur` scaling & tight glow-0 quads (`src/webgl-renderer.ts`, `src/glyph-atlas.ts`)**
-  - Canvas2D `shadowBlur` is in backing-store pixels (unscaled by `setTransform(dpr, ...)`), making phosphor bloom 2–2.5× tighter in CSS px on HiDPI phones while over-allocating empty padding (`padCss = ceil(15 * glowScale)`). Scale `shadowBlur` by `dpr` (capped appropriately) and emit tight cell quads for `glow === 0` glyphs to cut WebGL fragment overdraw ~9× on walls/dust/HUD.
-- [ ] **Runtime frame-pacing watchdog**
-  - Because `failIfMajorPerformanceCaveat: true` does not always reject software WebGL (reproduced on headless Chrome 158 / SwiftShader), monitor `frameDtMs` over a rolling window and automatically shed `CRT` post-pass first, then step down DPR if frames persistently miss budget.
-- [ ] **Shared scene-to-draw-list layer (`src/renderer.ts` + `src/webgl-renderer.ts`)**
-  - Deduplicate the two ~600-line `render()` bodies so new features (like bosses) and visual parity fixes (line widths, painter order of lock-on lines vs. banners/flash, interpolated tether endpoints, X-axis scissor shake parity) live in one place.
-- [ ] **GL batch high-water counters & safe overflow handling**
-  - Instrument `MAX_INSTANCES = 4096` and `MAX_LINE_VERTS = 1024` (flush mid-pass rather than silently dropping glyphs/lines on dense 4K viewports or future boss barrages).
-- [ ] **Pointer-swept collectible pickup & exact ellipse beam collision (`src/game-core.ts`)**
-  - Sweep collectible pickups along `pointerSweepSteps` so fast drags (`320 cols/s`) cannot tunnel past stars or future boss rockets.
-  - Project `segmentEllipseDistSq` in normalized ellipse coordinates (fixes ~2% angled-beam forgiveness) and include `ob.period` in the pointer-swept laser check (`game-core.ts:1700`) — re-verify all 14 seeds when landing.
-- [ ] **Harden `scripts/verify-seeds.ts` & refresh `public/seeds.json`**
-  - Gate manifest writes so `--seeds` subsets or failed runs cannot overwrite `public/seeds.json`; refresh minor pressure metric drift on `TERRAPIN-15` and `TERRAPIN-35` and add a pointer-path verification test.
-- [ ] **Resize & Free-Sky polish (`src/main.ts`, `src/webgl-renderer.ts`, `src/renderer.ts`)**
-  - Debounce resize atlas rebakes (`282` `fillText` + `3` readbacks), recalculate `dpr` + `--scan-pitch`/`--scan-alpha` inside the desktop second-shrink path, zero replaced Canvas2D atlas/row-strip canvases on resize for Safari memory cleanup, and cache canvas bounds in `hitTestVictoryButton` to avoid `pointermove` layout reflows in `FREE_SKY`.
-- [ ] **Automated cross-viewport perf & visual regression check**
-  - Gate on `frameDtMs.p95` (not just `renderMs.p95`), child-bounding-box fit inside viewport (since `html, body` is `overflow: hidden`), zero console errors, and both `webgl2` + `canvas2d` boot paths.
+- [x] **HiDPI `shadowBlur` scaling & tight glow-0 quads (`src/webgl-renderer.ts`, `src/glyph-atlas.ts`)**
+  - Scaled `shadowBlur` by `dpr` (safely clamped inside slot padding) across both WebGL2 and Canvas2D atlases, and emitted exact-inset 1:1 tight quads for `glow === 0` glyphs in WebGL2 to cut fragment overdraw ~8–9× on walls/dust/HUD.
+- [x] **Runtime frame-pacing watchdog (`src/main.ts`)**
+  - Monitors rolling `frameDtMs` while `PLAYING` (ignoring tab-switch spikes); Stage 1 auto-sheds CRT (`SCAN: OFF`) if user hasn't manually toggled `SCAN`, and Stage 2 steps DPR cap to `1.0` if sustained frame drops persist. Exposed via `perfWatchdogStage` / `perfWatchdogTripped`.
+- [x] **Shared scene-to-draw-list layer (`src/scene-draw.ts`, `src/renderer.ts`, `src/webgl-renderer.ts`)**
+  - Extracted zero-GC `SceneDrawSink` and shared tunnel/HUD/entity/overlay drawing into `src/scene-draw.ts` (`-213` net renderer lines, shrinking main bundle ~9 KB raw) and fixed visual parity (painter-order `flushLines()` before banners/overlays/flash, `turtleAlpha`-interpolated tether endpoints, X+Y clamped scissor shake parity).
+- [x] **GL batch high-water counters & safe overflow handling (`src/webgl-renderer.ts`)**
+  - Added mid-pass batch flushes before `MAX_INSTANCES = 4096` / `MAX_LINE_VERTS = 1024` overflow and exposed `rendererStats` (`maxInstancesUsed`, `maxLineVertsUsed`, `batchFlushes`) via `getStats()` and `window.__TERRAPIN__.getState()`.
+- [x] **Pointer-swept collectible pickup & exact ellipse beam collision (`src/game-core.ts`, `src/solver.ts`)**
+  - Swept collectible pickups along `pointerSweepSteps`, projected `segmentEllipseDistSq` in normalized ellipse coordinates, passed `ob.period` into pointer-swept `LASER` checks, and tuned `SkilledSolver` (`stages = [4, 8, 14, 18, 24]`, `beamWidth = 16`) so all 14/14 seeds pass every gate.
+- [x] **Harden `scripts/verify-seeds.ts` & refresh `public/seeds.json`**
+  - Refuses to overwrite `public/seeds.json` on `--seeds` subsets, `--horizon < SUMMIT_ALTITUDE`, or any failure; added `HumanAutopilot` pointer-path verification (`4/4` default core, `14/14` `--pointer`) and refreshed `public/seeds.json`.
+- [x] **Resize & Free-Sky polish (`src/main.ts`, `src/renderer.ts`, `src/webgl-renderer.ts`, `src/glyph-atlas.ts`)**
+  - Debounced continuous resize (120 ms) while keeping boot/orientation/fullscreen immediate, recalculated `dpr` + `--scan-pitch`/`--scan-alpha` in the desktop second-shrink path, zeroed replaced offscreen canvases on resize/destroy, and cached `DOMRect` in `hitTestVictoryButton` (zero `pointermove` reflows in `FREE_SKY`).
+- [x] **Automated cross-viewport perf & visual regression check (`scripts/check-browser.mjs`, `npm run check:browser`)**
+  - Verifies Desktop WebGL2 + `?perf=1` + Zone 3 Turbo (`TERRAPIN-04&start=840&autoplay=1`), iPhone portrait, iPad portrait, and Canvas2D fallback (`?renderer=2d`) for zero console errors, child bounding-box fit inside viewport, backend selection, and delivered `frameDtMs`.
 
-### P3 — Polish & Cleanup
+### P3 — Completed Polish & Cleanup
 
-- [ ] **Leaderboard API hardening (`functions/api/scores.ts`)** — Add plausibility bounds (`depth <= 10500`, score/depth sanity check) and stop `sanitizeList()` from stripping `ts` on read/write.
-- [ ] **Codebase hygiene** — Remove dead `_px`/`_py`/`_pphase` fields in `src/types.ts`, fix stale `main.ts` control comment, update `README.md` (remove outdated `P4 Ice Terminal` reference, document `webgl-renderer.ts` & `glyph-atlas.ts`), make `Escape` cancel (not submit) the initials modal, and optionally throttle rAF rendering while `PAUSED`/`GAMEOVER`.
+- [x] **Leaderboard API hardening (`functions/api/scores.ts`)** — Preserves valid `ts` timestamps in `sanitizeList()` and enforces plausibility bounds (`depth` in `[0, 10500]`, `score` in `[0, 5000000]`, rejects `depth === 0 && score > 25000` with HTTP 400).
+- [x] **Codebase hygiene (`src/types.ts`, `src/main.ts`, `README.md`)** — Removed dead `_px`/`_py`/`_pphase` fields, fixed stale control comments, updated `README.md` (WebGL2/glyph-atlas/scene-draw/flags/`https://terrapin.tyler.link`), made `Escape` cancel (not submit) the initials modal, and throttled rAF rendering to ~15 Hz while `PAUSED`/`GAMEOVER`.
 
 ---
 
