@@ -1269,9 +1269,9 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             queue: nil
         ) { [weak self] note in
             guard let self else { return }
-            let senderObj = note.object as AnyObject?
+            let senderId = (note.object as? AVAudioEngine).map(ObjectIdentifier.init)
             self.hardwareQueue.async { [weak self] in
-                self?.handleEngineConfigurationChange(sender: senderObj)
+                self?.handleEngineConfigurationChange(senderId: senderId)
             }
         }
 
@@ -1353,14 +1353,14 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         }
     }
 
-    private func handleEngineConfigurationChange(sender: AnyObject?) {
+    private func handleEngineConfigurationChange(senderId: ObjectIdentifier?) {
         // Executed asynchronously on serial hardwareQueue (never synchronously inside notification callback)
         lock.lock()
         guard let currentEngine = engine else {
             lock.unlock()
             return
         }
-        if let senderEngine = sender as? AVAudioEngine, senderEngine !== currentEngine {
+        if let senderId, senderId != ObjectIdentifier(currentEngine) {
             lock.unlock()
             return
         }

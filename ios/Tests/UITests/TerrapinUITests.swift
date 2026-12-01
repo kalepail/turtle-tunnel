@@ -5,6 +5,7 @@ final class TerrapinUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
     private func probeText(_ app: XCUIApplication) -> String {
         let probe = app.staticTexts["stateProbe"]
         _ = probe.waitForExistence(timeout: 5)
