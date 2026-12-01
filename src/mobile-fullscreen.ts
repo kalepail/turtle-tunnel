@@ -1,11 +1,9 @@
 export type MobileFullscreenMode = 'native-fs' | 'pwa-fullscreen' | 'pwa-standalone' | 'browser';
 
 export interface MobileFullscreenHooks {
-  cabinetWrap: HTMLElement;
   btnFullscreen: HTMLButtonElement;
   btnMobFullscreen: HTMLButtonElement;
   btnMobInstall: HTMLButtonElement;
-  btnMobFlush: HTMLButtonElement;
   a2hsTip: HTMLElement;
   iosBarHint: HTMLElement;
   iosBarDismiss: HTMLButtonElement;
@@ -21,10 +19,8 @@ export interface MobileFullscreenController {
   isFullscreen(): boolean;
   isStandalone(): boolean;
   isPwaFullscreen(): boolean;
-  isFlushMode(): boolean;
   getDisplayMode(): MobileFullscreenMode;
   toggleFullscreen(): Promise<void>;
-  toggleFlushMode(): void;
   handleInstallAction(): Promise<void>;
   syncAfterResize(): void;
   syncGameState(isIdle: boolean): void;
@@ -33,7 +29,6 @@ export interface MobileFullscreenController {
     displayMode: MobileFullscreenMode;
     fullscreenSupported: boolean;
     fullscreenActive: boolean;
-    flushMode: boolean;
     canInstallPrompt: boolean;
     iosBarUnlocked: boolean;
   };
@@ -59,8 +54,6 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<unknown>;
 };
 
-const FLUSH_STORAGE_KEY = 'tt_mobile_flush';
-
 function setButtonLabel(button: HTMLButtonElement, label: string): void {
   const markup = `<span class="dot" aria-hidden="true"></span>${label}`;
   if (button.innerHTML !== markup) button.innerHTML = markup;
@@ -83,14 +76,9 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
   let lastWindowDisplayMode: Exclude<MobileFullscreenMode, 'native-fs'> = 'browser';
   let deferredInstallPrompt: InstallPromptEvent | null = null;
   let installPromptPending = false;
-  let flushMode = false;
   let iosBarDismissed = false;
   let iosBarUnlocked = false;
   const orientationTimers: number[] = [];
-
-  try {
-    flushMode = localStorage.getItem(FLUSH_STORAGE_KEY) === '1';
-  } catch (_) {}
 
   function isFullscreen(): boolean {
     return Boolean(document.fullscreenElement || webkitDoc.webkitFullscreenElement);
@@ -195,20 +183,6 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
     }
   }
 
-  function syncFlushMode(): void {
-    hooks.cabinetWrap.dataset.flush = flushMode ? '1' : '0';
-    syncToggleButton(hooks.btnMobFlush, flushMode ? 'FLUSH: ON' : 'FLUSH: OFF', flushMode);
-  }
-
-  function toggleFlushMode(): void {
-    flushMode = !flushMode;
-    try {
-      localStorage.setItem(FLUSH_STORAGE_KEY, flushMode ? '1' : '0');
-    } catch (_) {}
-    syncFlushMode();
-    hooks.onResizeNeeded();
-  }
-
   function setIosBarUnlocked(unlocked: boolean): void {
     if (unlocked === iosBarUnlocked) return;
     iosBarUnlocked = unlocked;
@@ -290,7 +264,6 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
     setIosBarUnlocked(false);
   });
 
-  syncFlushMode();
   syncAfterResize();
 
   return {
@@ -299,10 +272,8 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
     isFullscreen,
     isStandalone,
     isPwaFullscreen,
-    isFlushMode: () => flushMode,
     getDisplayMode,
     toggleFullscreen,
-    toggleFlushMode,
     handleInstallAction,
     syncAfterResize,
     syncGameState,
@@ -311,7 +282,6 @@ export function createMobileFullscreenController(hooks: MobileFullscreenHooks): 
       displayMode: getDisplayMode(),
       fullscreenSupported,
       fullscreenActive: isFullscreen(),
-      flushMode,
       canInstallPrompt: !isStandalone() && Boolean(deferredInstallPrompt),
       iosBarUnlocked,
     }),

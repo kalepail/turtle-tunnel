@@ -790,7 +790,6 @@ html, body {
   text-shadow: 0 0 8px var(--accent);
 }
 
-#btnMobFlush,
 #btnMobFullscreen,
 #btnMobInstall {
   grid-column: 1 / -1;
@@ -958,27 +957,30 @@ html, body {
   display: none;
 }
 
-/* Mobile Portrait: edge-to-edge CRT + compact 44px top controls + thumb deck */
+/* Mobile Portrait: phone hardware acts as the bezel — edge-to-edge CRT + compact top controls + thumb deck */
 .cabinet-wrap[data-layout="portrait"] {
   padding:
-    max(4px, var(--safe-top))
-    max(4px, var(--safe-right))
-    max(4px, var(--safe-bottom))
-    max(4px, var(--safe-left));
+    max(2px, var(--safe-top))
+    max(2px, var(--safe-right))
+    max(2px, var(--safe-bottom))
+    max(2px, var(--safe-left));
   justify-content: flex-start;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-housing {
   width: 100%;
   height: 100%;
-  padding: 5px 5px 6px;
-  border-radius: 14px;
+  padding: 2px 2px 3px;
+  border-radius: 8px;
+  border-color: rgba(53, 59, 69, 0.55);
+  background: #07090b;
+  box-shadow: none;
   align-items: center;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-top-bar {
   width: 100%;
-  padding: 0 2px 5px;
+  padding: 0 2px 3px;
   gap: 6px;
 }
 
@@ -996,30 +998,43 @@ html, body {
   display: flex;
 }
 
+.cabinet-wrap[data-layout="portrait"] .quick-btn {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+
 .cabinet-wrap[data-layout="portrait"] .crt-well {
-  padding: 3px;
-  border-radius: 10px;
+  padding: 1px;
+  border-radius: 6px;
+  box-shadow: none;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-screen {
-  border-radius: 8px;
+  border-radius: 5px;
 }
 
 .cabinet-wrap[data-layout="portrait"] .crt-controls {
   display: none;
 }
 
+.cabinet-wrap[data-layout="portrait"] .touch-deck {
+  margin-top: 4px;
+  border-radius: 8px;
+}
+
 .cabinet-wrap[data-layout="portrait"] .touch-deck.visible {
   display: flex;
 }
 
-/* Short / Mobile Landscape: 3-column handheld console (Left Rail | Full-Height CRT | Right Rail) */
+/* Short / Mobile Landscape: phone hardware acts as the bezel — 3-column handheld console */
 .cabinet-wrap[data-layout="landscape"] {
   padding:
-    max(4px, var(--safe-top))
-    max(6px, var(--safe-left), var(--safe-right))
-    max(4px, var(--safe-bottom))
-    max(6px, var(--safe-left), var(--safe-right));
+    max(2px, var(--safe-top))
+    max(4px, var(--safe-left), var(--safe-right))
+    max(2px, var(--safe-bottom))
+    max(4px, var(--safe-left), var(--safe-right));
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-housing {
@@ -1028,19 +1043,22 @@ html, body {
   justify-content: center;
   width: 100%;
   height: 100%;
-  padding: 5px 6px;
-  border-radius: 14px;
-  gap: 6px;
+  padding: 2px 3px;
+  border-radius: 8px;
+  border-color: rgba(53, 59, 69, 0.55);
+  background: #07090b;
+  box-shadow: none;
+  gap: 4px;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-top-bar {
   flex: 1 1 0;
-  min-width: 78px;
-  max-width: 180px;
+  min-width: 68px;
+  max-width: 148px;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 2px;
+  padding: 2px;
   text-align: center;
 }
 
@@ -1070,30 +1088,31 @@ html, body {
 
 .cabinet-wrap[data-layout="landscape"] .quick-btn {
   width: 100%;
-  max-width: 112px;
+  max-width: 108px;
   padding: 0 8px;
   font-size: 11px;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-well {
-  padding: 3px;
-  border-radius: 10px;
+  padding: 1px;
+  border-radius: 6px;
+  box-shadow: none;
   align-self: center;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-screen {
-  border-radius: 8px;
+  border-radius: 5px;
 }
 
 .cabinet-wrap[data-layout="landscape"] .crt-controls {
   flex: 1 1 0;
-  min-width: 78px;
-  max-width: 180px;
+  min-width: 68px;
+  max-width: 148px;
   margin: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 4px 2px;
+  padding: 2px;
   gap: 8px;
 }
 
@@ -1105,84 +1124,6 @@ html, body {
 
 .cabinet-wrap[data-layout="landscape"] .rail-zone-hint {
   display: block;
-}
-
-/* Minimal-bezel / Flush mobile mode (reclaims bezel chrome on phones, including iPhone Safari) */
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] {
-  padding:
-    max(2px, var(--safe-top))
-    max(2px, var(--safe-right))
-    max(2px, var(--safe-bottom))
-    max(2px, var(--safe-left));
-}
-
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] .crt-housing {
-  padding: 2px 2px 3px;
-  border-radius: 8px;
-  border-color: rgba(53, 59, 69, 0.55);
-  background: #07090b;
-  box-shadow: none;
-}
-
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] .crt-top-bar {
-  padding: 0 2px 3px;
-  gap: 4px;
-}
-
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] .quick-btn {
-  min-height: 40px;
-  min-width: 40px;
-  padding: 0 9px;
-  border-radius: 6px;
-}
-
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] .crt-well {
-  padding: 1px;
-  border-radius: 6px;
-  box-shadow: none;
-}
-
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] .crt-screen {
-  border-radius: 5px;
-}
-
-.cabinet-wrap[data-layout="portrait"][data-flush="1"] .touch-deck {
-  margin-top: 3px;
-  border-radius: 8px;
-}
-
-.cabinet-wrap[data-layout="landscape"][data-flush="1"] {
-  padding:
-    max(2px, var(--safe-top))
-    max(4px, var(--safe-left), var(--safe-right))
-    max(2px, var(--safe-bottom))
-    max(4px, var(--safe-left), var(--safe-right));
-}
-
-.cabinet-wrap[data-layout="landscape"][data-flush="1"] .crt-housing {
-  padding: 2px 3px;
-  gap: 4px;
-  border-radius: 8px;
-  border-color: rgba(53, 59, 69, 0.55);
-  background: #07090b;
-  box-shadow: none;
-}
-
-.cabinet-wrap[data-layout="landscape"][data-flush="1"] .crt-top-bar,
-.cabinet-wrap[data-layout="landscape"][data-flush="1"] .crt-controls {
-  min-width: 64px;
-  max-width: 140px;
-  padding: 2px;
-}
-
-.cabinet-wrap[data-layout="landscape"][data-flush="1"] .crt-well {
-  padding: 1px;
-  border-radius: 6px;
-  box-shadow: none;
-}
-
-.cabinet-wrap[data-layout="landscape"][data-flush="1"] .crt-screen {
-  border-radius: 5px;
 }
 
 /* iPhone Safari landscape scroll-to-hide toolbar helper (strictly display: none when inactive) */

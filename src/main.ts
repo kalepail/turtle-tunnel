@@ -176,7 +176,6 @@ const btnMobSeed = byId<HTMLButtonElement>('btnMobSeed');
 const btnMobAuto = byId<HTMLButtonElement>('btnMobAuto');
 const btnMobPhosphor = byId<HTMLButtonElement>('btnMobPhosphor');
 const btnMobSfx = byId<HTMLButtonElement>('btnMobSfx');
-const btnMobFlush = byId<HTMLButtonElement>('btnMobFlush');
 const btnMobFullscreen = byId<HTMLButtonElement>('btnMobFullscreen');
 const btnMobInstall = byId<HTMLButtonElement>('btnMobInstall');
 const a2hsTip = byId<HTMLDivElement>('a2hsTip');
@@ -350,8 +349,7 @@ function resizeCanvas() {
   touchDeckVisible = false;
 
   if (layoutMode === 'portrait') {
-    const minTopH = mobileFullscreen?.isFlushMode() ? 40 : 46;
-    const topH = Math.max(minTopH, crtTopBar.getBoundingClientRect().height || minTopH);
+    const topH = Math.max(40, crtTopBar.getBoundingClientRect().height || 43);
     availH = Math.max(180, vh - chromeY - topH);
     // Slightly taller VGA-style monospace ratio (9:16 = 0.5625) maximizes glyph size on narrow phones
     targetRatio = vw <= 430 ? 0.565 : 0.585;
@@ -370,11 +368,8 @@ function resizeCanvas() {
     touchDeck.classList.toggle('visible', touchDeckVisible);
   } else if (layoutMode === 'landscape') {
     touchDeck.classList.remove('visible');
-    const flush = Boolean(mobileFullscreen?.isFlushMode());
-    const railGap = flush ? 8 : 12;
-    const railMin = flush
-      ? Math.min(108, Math.max(66, Math.floor(vw * 0.12)))
-      : Math.min(130, Math.max(82, Math.floor(vw * 0.145)));
+    const railGap = 8;
+    const railMin = Math.min(112, Math.max(68, Math.floor(vw * 0.125)));
     availW = Math.max(180, vw - chromeX - railMin * 2 - railGap);
     availH = Math.max(160, vh - chromeY);
     targetRatio = 0.605;
@@ -512,11 +507,9 @@ function isGameIdleForChrome(): boolean {
 }
 
 mobileFullscreen = createMobileFullscreenController({
-  cabinetWrap,
   btnFullscreen,
   btnMobFullscreen,
   btnMobInstall,
-  btnMobFlush,
   a2hsTip,
   iosBarHint,
   iosBarDismiss,
@@ -2340,7 +2333,6 @@ btnMobSeed.addEventListener('click', () => { cycleSeed(); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
-btnMobFlush.addEventListener('click', () => { mobileFullscreen?.toggleFlushMode(); });
 btnMobFullscreen.addEventListener('click', () => { toggleFullscreen(); });
 btnMobInstall.addEventListener('click', () => { void mobileFullscreen?.handleInstallAction(); });
 btnMobClose.addEventListener('click', () => { closeSettings(); });
