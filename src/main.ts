@@ -146,6 +146,7 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
     canvas.addEventListener('webglcontextrestored', () => {
       glContextLost = false;
       accumulator = FIXED_DT;
+      clockResidual = 0;
       lastTs = 0;
       renderer.destroy?.();
       const rebuilt = createWebGLRenderer(canvas, activeGl);
@@ -994,6 +995,7 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   renderer.resetVisualState();
   syncRenderSnapshot();
   accumulator = FIXED_DT;
+  clockResidual = 0;
   shakeTimer = 0;
   shakeAmp = 0;
   flashTimer = 0;
@@ -2659,16 +2661,53 @@ btnMobClose.addEventListener('click', () => { closeSettings(); });
 // =========================================================================
 let lastTs = 0;
 let accumulator = FIXED_DT;
+let clockResidual = 0;
 
-// Snap only 60 Hz (16/17ms) and 120 Hz (8/9ms) — exact divisors of FIXED_DT whose 1ms Safari
-// quantization straddles the true period symmetrically with 0.00% clock drift. All other refresh
-// rates (75/80/90/144/165/180/240 Hz) use exact measured dt so quantized clocks never drift.
-function snapFrameDt(dt: number): number {
+// Display cadence detector: lock to 60 Hz or 120 Hz from the median of the last 15 rAF intervals
+// (kept across run resets) instead of classifying individual frames by dt. Prevents dropped frames
+// on 120 Hz ProMotion (16.7 ms) from mis-snapping to 60 Hz and keeps 72/75/100/144/165/180/240 Hz
+// displays unlocked even under jitter or multi-vsync drops.
+const CADENCE_WINDOW = 15;
+const CADENCE_RING = new Float64Array(CADENCE_WINDOW);
+const CADENCE_SORT = new Float64Array(CADENCE_WINDOW);
+let cadenceIdx = 0;
+let cadenceCount = 0;
+let lockedCadence = 0;
+
+function sampleDisplayCadence(realDtMs: number): number {
+  if (realDtMs > 0 && realDtMs < 100) {
+    CADENCE_RING[cadenceIdx] = realDtMs;
+    cadenceIdx = (cadenceIdx + 1) % CADENCE_WINDOW;
+    if (cadenceCount < CADENCE_WINDOW) cadenceCount++;
+  }
+  if (cadenceCount < 9) return 0;
+  for (let i = 0; i < cadenceCount; i++) {
+    const v = CADENCE_RING[i];
+    let j = i - 1;
+    while (j >= 0 && CADENCE_SORT[j] > v) {
+      CADENCE_SORT[j + 1] = CADENCE_SORT[j];
+      j--;
+    }
+    CADENCE_SORT[j + 1] = v;
+  }
+  const medianSec = CADENCE_SORT[cadenceCount >> 1] / 1000;
   const p60 = 1 / 60;
-  if (Math.abs(dt - p60) <= 0.00072) return p60;
   const p120 = 1 / 120;
-  if (Math.abs(dt - p120) <= 0.00072) return p120;
-  return dt;
+  // Tight acquire gates keep 65/72/110/144 Hz unlocked; wider release gates hold lock
+  // cleanly across 1 ms Safari/Firefox integer quantization (16/17 ms at 60 Hz, 8/9 ms at 120 Hz).
+  if (lockedCadence === p60) {
+    if (Math.abs(medianSec - p60) <= 0.001) return p60;
+  } else if (lockedCadence === p120) {
+    if (Math.abs(medianSec - p120) <= 0.00085) return p120;
+  }
+  if (Math.abs(medianSec - p60) <= 0.0006) {
+    lockedCadence = p60;
+  } else if (Math.abs(medianSec - p120) <= 0.00045) {
+    lockedCadence = p120;
+  } else {
+    lockedCadence = 0;
+  }
+  return lockedCadence;
 }
 
 const FRAME_DT_RING = new Float64Array(120);
@@ -2731,16 +2770,34 @@ function frame(ts: number): void {
       if (frameDtRingCount < FRAME_DT_RING.length) frameDtRingCount++;
     }
 
-    const rawDt = snapFrameDt(Math.min(0.1, realDtMs / 1000));
+    const dtSec = Math.min(0.1, realDtMs / 1000);
+    const cadencePeriod = sampleDisplayCadence(realDtMs);
     lastTs = ts;
 
     if (glContextLost) {
       accumulator = FIXED_DT;
+      clockResidual = 0;
       updatePerfHud(ts);
       return;
     }
 
-    accumulator += rawDt;
+    // Residual-conserving lattice pin on 60/120 Hz displays with ±0.75*P hysteresis:
+    // trusts the observed whole-vsync count until clockResidual is clearly past the half-period
+    // boundary, eliminating 0/2-step rounding chatter on 59.94/60.01 Hz and post-hitch 1 ms timers
+    // while bounding wall-clock error to <= 0.75*P (0.00% drift).
+    const proposed = accumulator + dtSec + clockResidual;
+    if (cadencePeriod > 0) {
+      const whole = Math.max(1, Math.round(dtSec / cadencePeriod));
+      let chosen = (Math.round(accumulator / cadencePeriod) + whole) * cadencePeriod;
+      if (Math.abs(proposed - chosen) > 0.75 * cadencePeriod) {
+        chosen = Math.round(proposed / cadencePeriod) * cadencePeriod;
+      }
+      clockResidual = proposed - chosen;
+      accumulator = chosen;
+    } else {
+      clockResidual = 0;
+      accumulator = proposed;
+    }
 
     // Cap catch-up substeps per frame so tab backgrounding never freezes
     let steps = 0;
@@ -2761,7 +2818,10 @@ function frame(ts: number): void {
       accumulator = Math.max(0, accumulator - FIXED_DT);
       steps++;
     }
-    if (steps >= 6) accumulator = FIXED_DT;
+    if (steps >= 6) {
+      accumulator = FIXED_DT;
+      clockResidual = 0;
+    }
 
     const isIdleMode = sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
     const hasActiveTransientFx =
@@ -2964,6 +3024,7 @@ void waitForBootAssets().finally(() => {
   } finally {
     lastTs = 0;
     accumulator = FIXED_DT;
+    clockResidual = 0;
     requestAnimationFrame(frame);
   }
 });
