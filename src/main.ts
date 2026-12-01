@@ -72,6 +72,18 @@ const measureCtx = measureCanvas.getContext('2d')!;
 
 const initialParams = new URLSearchParams(window.location.search);
 const rendererPref = (initialParams.get('renderer') || '').toLowerCase();
+const perfHudEnabled = initialParams.get('perf') === '1' || initialParams.get('perf') === 'true';
+const PERF_HUD_INTERVAL_MS = 250; // ~4 Hz
+let perfHudEl: HTMLDivElement | null = null;
+let perfHudLastUpdateTs = 0;
+let perfHudLastText = '';
+if (perfHudEnabled) {
+  perfHudEl = document.createElement('div');
+  perfHudEl.id = 'perfHud';
+  perfHudEl.className = 'perf-hud';
+  perfHudEl.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(perfHudEl);
+}
 
 let ctx2d: CanvasRenderingContext2D | null = null;
 let renderBackend: 'webgl2' | 'canvas2d' = 'canvas2d';
@@ -215,11 +227,25 @@ let touchDeckVisible = false;
 let canvasRect: DOMRect | null = null;
 let touchDeckRect: DOMRect | null = null;
 let crtEffectsOn = true;
+let userToggledScan = false;
+let perfWatchdogStage: 0 | 1 | 2 = 0;
+let perfWatchdogTripped = false;
+let watchdogCrtShed = false;
+let watchdogDprStepped = false;
+let watchdogDprCap = Infinity;
+
+const IDLE_RENDER_INTERVAL_MS = 1000 / 15; // ~15 Hz render throttle while PAUSED / GAMEOVER
+let renderDirty = true;
+let lastRenderTs = 0;
+let lastRenderedState: GameState | null = null;
+function markRenderDirty(): void {
+  renderDirty = true;
+}
 
 // Touch & UX preferences persisted locally
 const TOUCH_SENS_PRESETS = [0.85, 1.0, 1.15, 1.3, 1.5];
-let touchSensIdx = 1; // default 1.0x true spatial 1:1 lock (zero gain distortion)
-let touchMode: TouchMode = 'relative'; // 'relative' (locked-anchor 1:1 drag) | 'offset' (Sky Force offset-follow)
+let touchSensIdx = 1; // default 1.0x locked-anchor gain on phones (1.05x comfort boost on wide tablets)
+let touchMode: TouchMode = 'relative'; // 'relative' (locked-anchor drag) | 'offset' (Sky Force offset-follow)
 let touchGuideOn = true;
 let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
 try {
@@ -294,6 +320,7 @@ function applyPhosphorChrome() {
   const labelHtml = `<span class="dot" aria-hidden="true"></span>${p.label}`;
   btnPhosphor.innerHTML = labelHtml;
   btnMobPhosphor.innerHTML = labelHtml;
+  markRenderDirty();
 }
 
 function updateTouchPrefsChrome() {
@@ -318,6 +345,7 @@ function updateTouchPrefsChrome() {
     btnTouchMode.classList.remove('hidden-cap');
     btnSens.classList.remove('hidden-cap');
   }
+  markRenderDirty();
 }
 
 function getViewportSize() {
@@ -444,7 +472,30 @@ function resizeCanvas() {
     cssH = Math.floor(cssH * k);
   }
 
-  // Re-derive exact cell metrics so COLS * cellW === cssW and ROWS * cellH === cssH
+  // Apply provisional CSS dimensions so desktop/tablet controls wrap can be measured before buffer/DPR sizing
+  canvas.style.width = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+
+  // Keep bezel width snug around CRT glass on desktop/tablet (eliminates dead black side gutters)
+  if (layoutMode === 'desktop' || layoutMode === 'tablet') {
+    crtControls.style.maxWidth = `${cssW + 18}px`;
+    const actualCtrlH = crtControls.getBoundingClientRect().height;
+    const housingRect = crtHousing.getBoundingClientRect();
+    if (housingRect.height > vh - wrapPadY + 2 && actualCtrlH > 0) {
+      const excess = housingRect.height - (vh - wrapPadY);
+      const shrunkH = Math.max(152, Math.floor(cssH - excess - 2));
+      const shrunkW = Math.floor(shrunkH * (cssW / cssH));
+      cssW = shrunkW;
+      cssH = shrunkH;
+      canvas.style.width = cssW + 'px';
+      canvas.style.height = cssH + 'px';
+      crtControls.style.maxWidth = `${cssW + 18}px`;
+    }
+  } else {
+    crtControls.style.maxWidth = '';
+  }
+
+  // Re-derive exact cell metrics from final post-shrink CSS size so COLS * cellW === cssW and ROWS * cellH === cssH
   canvasCssW = cssW;
   canvasCssH = cssH;
   cellW = cssW / COLS;
@@ -453,16 +504,16 @@ function resizeCanvas() {
   // Smart DPR cap: extra sharp on small phones (<= 2.5x), balanced on 4K (<= 1.5x) for locked 60fps
   const rawDpr = window.devicePixelRatio || 1;
   lastRawDpr = rawDpr;
+  let nextDpr: number;
   if (cssW <= 480) {
-    dpr = Math.min(rawDpr, 2.5);
+    nextDpr = Math.min(rawDpr, 2.5);
   } else if (cssW * cssH > 1_800_000) {
-    dpr = Math.min(rawDpr, 1.5);
+    nextDpr = Math.min(rawDpr, 1.5);
   } else {
-    dpr = Math.min(rawDpr, 2);
+    nextDpr = Math.min(rawDpr, 2);
   }
+  dpr = Math.min(nextDpr, watchdogDprCap);
 
-  canvas.style.width = cssW + 'px';
-  canvas.style.height = cssH + 'px';
   const targetBufW = Math.max(1, Math.round(cssW * dpr));
   const targetBufH = Math.max(1, Math.round(cssH * dpr));
   if (canvas.width !== targetBufW || canvas.height !== targetBufH) {
@@ -482,51 +533,28 @@ function resizeCanvas() {
   glyphFontSize = Math.max(5.5, fontPx);
   glyphFont = `700 ${glyphFontSize.toFixed(2)}px ${fontFamily}`;
 
-  // Proportional CRT glow & scanline pitch
+  // Proportional CRT glow & scanline pitch (computed after any desktop second shrink)
   glowScale = Math.max(0.32, Math.min(2.2, cellH / 19));
   const scanPitch = cellH < 12 ? 2 : (cellH > 32 ? 6 : 4);
   const scanAlpha = cellH < 12 ? 0.16 : 0.26;
   document.documentElement.style.setProperty('--scan-pitch', `${scanPitch}px`);
   document.documentElement.style.setProperty('--scan-alpha', String(scanAlpha));
 
-  // Keep bezel width snug around CRT glass on desktop/tablet (eliminates dead black side gutters)
-  if (layoutMode === 'desktop' || layoutMode === 'tablet') {
-    crtControls.style.maxWidth = `${cssW + 18}px`;
-    const actualCtrlH = crtControls.getBoundingClientRect().height;
-    const housingRect = crtHousing.getBoundingClientRect();
-    if (housingRect.height > vh - wrapPadY + 2 && actualCtrlH > 0) {
-      const excess = housingRect.height - (vh - wrapPadY);
-      const shrunkH = Math.max(152, Math.floor(cssH - excess - 2));
-      const shrunkW = Math.floor(shrunkH * (cssW / cssH));
-      canvasCssW = shrunkW;
-      canvasCssH = shrunkH;
-      cellW = shrunkW / COLS;
-      cellH = shrunkH / ROWS;
-      canvas.style.width = shrunkW + 'px';
-      canvas.style.height = shrunkH + 'px';
-      crtControls.style.maxWidth = `${shrunkW + 18}px`;
-      canvas.width = Math.max(1, Math.round(shrunkW * dpr));
-      canvas.height = Math.max(1, Math.round(shrunkH * dpr));
-      if (ctx2d) ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-      let fp = Math.min(cellH * 0.88, cellW * 1.52);
-      measureCtx.font = `700 ${fp.toFixed(2)}px ${fontFamily}`;
-      const sw = measureCtx.measureText('#').width;
-      if (sw > cellW * 0.96) fp *= (cellW * 0.96) / sw;
-      glyphFontSize = Math.max(5.5, fp);
-      glyphFont = `700 ${glyphFontSize.toFixed(2)}px ${fontFamily}`;
-      glowScale = Math.max(0.32, Math.min(2.2, cellH / 19));
-    }
-  } else {
-    crtControls.style.maxWidth = '';
-  }
-
   canvasRect = getCanvasBounds();
   touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
   if (chromeReady) updateSeedChrome();
+  markRenderDirty();
 }
 
+const RESIZE_DEBOUNCE_MS = 120;
 let resizeRaf = 0;
-function scheduleResize() {
+let resizeDebounceTimer = 0;
+
+function scheduleImmediateResize() {
+  if (resizeDebounceTimer) {
+    window.clearTimeout(resizeDebounceTimer);
+    resizeDebounceTimer = 0;
+  }
   if (resizeRaf) return;
   resizeRaf = requestAnimationFrame(() => {
     resizeRaf = 0;
@@ -534,25 +562,35 @@ function scheduleResize() {
   });
 }
 
-window.addEventListener('resize', scheduleResize);
+function scheduleDebouncedResize() {
+  if (resizeDebounceTimer) {
+    window.clearTimeout(resizeDebounceTimer);
+  }
+  resizeDebounceTimer = window.setTimeout(() => {
+    resizeDebounceTimer = 0;
+    scheduleImmediateResize();
+  }, RESIZE_DEBOUNCE_MS);
+}
+
+window.addEventListener('resize', scheduleDebouncedResize);
 window.addEventListener('orientationchange', () => {
-  scheduleResize();
-  setTimeout(scheduleResize, 180);
+  scheduleImmediateResize();
+  window.setTimeout(scheduleImmediateResize, 180);
 });
 if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', scheduleResize);
+  window.visualViewport.addEventListener('resize', scheduleDebouncedResize);
 }
 if (typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(scheduleResize).observe(cabinetWrap);
+  new ResizeObserver(scheduleDebouncedResize).observe(cabinetWrap);
 }
-document.addEventListener('fullscreenchange', scheduleResize);
+document.addEventListener('fullscreenchange', scheduleImmediateResize);
 resizeCanvas();
 
 
 // =========================================================================
-// VERIFIED SEED BANK + URL QUERY SUPPORT (?seed=...&autoplay=1)
+// VERIFIED SEED BANK + URL QUERY SUPPORT (?seed=...&autoplay=1&perf=1)
 // =========================================================================
-const urlParams = new URLSearchParams(window.location.search);
+const urlParams = initialParams;
 let verifiedSeeds = [
   'TERRAPIN-07', 'TERRAPIN-04', 'TERRAPIN-05', 'TERRAPIN-08',
   'TERRAPIN-09', 'TERRAPIN-12', 'TERRAPIN-14', 'TERRAPIN-15',
@@ -604,6 +642,7 @@ function updateSeedChrome() {
   btnMobAuto.innerHTML = aiHtml;
   btnMobAuto.classList.toggle('off', !autoPlayEnabled);
   btnMobAuto.setAttribute('aria-pressed', String(autoPlayEnabled));
+  markRenderDirty();
 }
 
 async function loadVerifiedSeeds() {
@@ -637,6 +676,7 @@ async function fetchGlobalScores(): Promise<void> {
   if (result) {
     highScores = result.scores;
     leaderboardGlobal = result.global;
+    markRenderDirty();
   }
 }
 
@@ -645,6 +685,7 @@ async function postGlobalScore(entry: HighScoreEntry): Promise<void> {
   if (result) {
     highScores = result.scores;
     leaderboardGlobal = result.global;
+    markRenderDirty();
   }
 }
 
@@ -808,6 +849,7 @@ function syncPauseChrome(): void {
   btnQuickPause.classList.toggle('active-state', paused);
   btnQuickPause.setAttribute('aria-pressed', String(paused));
   touchDeck.classList.toggle('flying', sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY);
+  markRenderDirty();
 }
 
 function readSavedInitials(): string {
@@ -824,6 +866,7 @@ function openHighScorePrompt(): void {
   pendingHighScore = true;
   initialsOverlay.classList.add('active');
   initialsInput.value = readSavedInitials();
+  markRenderDirty();
   setTimeout(() => {
     initialsInput.focus();
     initialsInput.select();
@@ -1041,9 +1084,9 @@ const keys = { left: false, right: false, up: false, down: false };
 // Unified full-surface touch/pointer steering:
 // - 'relative' (default): grabbing anywhere locks the spatial offset between cursor/thumb
 //   and turtle (grabTurtle + (currPointer - grabPointer)). The locked target never decays or
-//   discards fast drag travel (zero regrabs); the turtle pursues it under the exact same
-//   speed/acceleration/current/drift limits as keyboard, and only playfield-edge clamping
-//   slides the anchor so reversing away from a wall responds on pixel 1.
+//   discards fast drag travel (zero regrabs); the turtle pursues it at the pointer slew limits
+//   (320 cols/s X, 220 rows/s Y) subject to environmental current/drift, and only playfield-edge
+//   clamping slides the anchor so reversing away from a wall responds on pixel 1.
 // - 'offset' (optional, Sky Force model): when touching on the canvas, the turtle pursues
 //   directly above the fingertip (with bottom-edge lift taper and safe touchdown ease
 //   so tapping to start never dashes into a wall); touching the bottom thumb deck or side
@@ -1602,7 +1645,7 @@ function updateVisualFx(dt: number): void {
 }
 
 // =========================================================================
-// ASCII CRT RENDERER DELEGATION (src/renderer.ts)
+// ASCII CRT RENDERER DELEGATION (src/webgl-renderer.ts / src/renderer.ts)
 // =========================================================================
 const RENDER_MS_RING = new Float64Array(60);
 let renderMsRingIdx = 0;
@@ -1742,6 +1785,8 @@ function render(alpha = 1): void {
   renderMsRingIdx = (renderMsRingIdx + 1) % RENDER_MS_RING.length;
   if (renderMsRingCount < RENDER_MS_RING.length) renderMsRingCount++;
   lastRenderAlpha = res.interpA;
+  renderDirty = false;
+  lastRenderedState = sim.state;
 }
 
 function hitTestVictoryButton(clientX: number, clientY: number): VictoryAction | null {
@@ -1772,8 +1817,17 @@ function submitInitials() {
   pendingHighScore = false;
   initialsOverlay.classList.remove('active');
   initialsInput.blur();
+  markRenderDirty();
 
   postGlobalScore(entry);
+}
+
+function cancelInitials(): void {
+  if (!pendingHighScore) return;
+  pendingHighScore = false;
+  initialsOverlay.classList.remove('active');
+  initialsInput.blur();
+  markRenderDirty();
 }
 
 initialsSave.addEventListener('click', (e) => {
@@ -1783,9 +1837,12 @@ initialsSave.addEventListener('click', (e) => {
 
 initialsInput.addEventListener('keydown', (e) => {
   e.stopPropagation();
-  if (e.key === 'Enter' || e.key === 'Escape') {
+  if (e.key === 'Enter') {
     e.preventDefault();
     submitInitials();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    cancelInitials();
   }
 });
 
@@ -1810,6 +1867,7 @@ function openSettings() {
   btnMobClose.textContent = (sim.state === STATES.PAUSED) ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
   settingsOverlay.classList.add('active');
   btnSettings.setAttribute('aria-expanded', 'true');
+  markRenderDirty();
   btnMobClose.focus();
 }
 
@@ -1824,6 +1882,7 @@ function closeSettings() {
     syncWakeLock(true);
   }
   pausedBySettings = false;
+  markRenderDirty();
   if (layoutMode === 'portrait' || layoutMode === 'landscape') {
     btnSettings.focus();
   }
@@ -1920,8 +1979,8 @@ function toggleSfx() {
   btnMobSfx.setAttribute('aria-pressed', String(on));
 }
 
-function toggleScan() {
-  crtEffectsOn = !crtEffectsOn;
+function setCrtEffects(on: boolean): void {
+  crtEffectsOn = on;
   crtScreen.classList.toggle('no-crt', !crtEffectsOn);
   const html = `<span class="dot" aria-hidden="true"></span>SCAN: ${crtEffectsOn ? 'ON' : 'OFF'}`;
   btnScan.innerHTML = html;
@@ -1930,6 +1989,12 @@ function toggleScan() {
   btnMobScan.innerHTML = html;
   btnMobScan.classList.toggle('off', !crtEffectsOn);
   btnMobScan.setAttribute('aria-pressed', String(crtEffectsOn));
+  markRenderDirty();
+}
+
+function toggleScan() {
+  userToggledScan = true;
+  setCrtEffects(!crtEffectsOn);
 }
 
 function toggleTouchMode() {
@@ -1977,9 +2042,19 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (pendingHighScore) return;
+  if (pendingHighScore) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelInitials();
+    }
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
+
+  if (sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER) {
+    markRenderDirty();
+  }
 
   if (settingsOpen) {
     if (k === 'escape' || k === 'p') {
@@ -2197,8 +2272,11 @@ document.addEventListener('visibilitychange', () => {
       sim.state = STATES.PAUSED;
       syncPauseChrome();
     }
-  } else if (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY) {
-    syncWakeLock(true);
+  } else {
+    markRenderDirty();
+    if (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY) {
+      syncWakeLock(true);
+    }
   }
 });
 
@@ -2317,6 +2395,105 @@ function getFrameDtStats(): { avg: number; p95: number; max: number; slow20: num
   };
 }
 
+// Runtime frame-pacing watchdog (monitors active PLAYING frames only; ignores > 100ms pauses)
+const WATCHDOG_S1_WINDOW = 90;
+const WATCHDOG_S2_WINDOW = 120;
+const WATCHDOG_S1_WARMUP = 90;
+const WATCHDOG_S1_MS = 22;
+const WATCHDOG_S1_SLOW_RATIO = 0.35;
+const WATCHDOG_S1_P95_MIN_SLOW = WATCHDOG_S1_WINDOW - Math.floor(WATCHDOG_S1_WINDOW * 0.95); // exact p95 > 22ms threshold (5 of 90)
+const WATCHDOG_S1_P95_SUSTAIN_FRAMES = WATCHDOG_S1_WINDOW + 5; // > full window rotation so a single 5-frame hitch cannot trip
+const WATCHDOG_S2_MS = 24;
+const WATCHDOG_S2_SLOW_RATIO = 0.45;
+const WATCHDOG_MAX_SAMPLE_MS = 100;
+
+const watchdogRing = new Float64Array(WATCHDOG_S2_WINDOW);
+let watchdogRingIdx = 0;
+let watchdogRingCount = 0;
+let watchdogPlayingFrames = 0;
+let watchdogPostS1Frames = 0;
+let watchdogP95HighStreak = 0;
+
+function recordPerfWatchdogSample(realDtMs: number, now: number): void {
+  if (realDtMs <= 0 || realDtMs > WATCHDOG_MAX_SAMPLE_MS) return;
+
+  watchdogRing[watchdogRingIdx] = realDtMs;
+  watchdogRingIdx = (watchdogRingIdx + 1) % WATCHDOG_S2_WINDOW;
+  if (watchdogRingCount < WATCHDOG_S2_WINDOW) watchdogRingCount++;
+  watchdogPlayingFrames++;
+
+  // Stage 1: shed GPU/CSS CRT post-pass once if > 35% of last 90 active frames > 22ms (or sustained p95 > 22ms)
+  if (!watchdogCrtShed && crtEffectsOn && !userToggledScan && watchdogPlayingFrames > WATCHDOG_S1_WARMUP && watchdogRingCount >= WATCHDOG_S1_WINDOW) {
+    let slow22 = 0;
+    for (let i = 0; i < WATCHDOG_S1_WINDOW; i++) {
+      const idx = (watchdogRingIdx - 1 - i + WATCHDOG_S2_WINDOW) % WATCHDOG_S2_WINDOW;
+      if (watchdogRing[idx] > WATCHDOG_S1_MS) slow22++;
+    }
+    if (slow22 >= WATCHDOG_S1_P95_MIN_SLOW) {
+      watchdogP95HighStreak++;
+    } else {
+      watchdogP95HighStreak = 0;
+    }
+    if (
+      (slow22 / WATCHDOG_S1_WINDOW) > WATCHDOG_S1_SLOW_RATIO ||
+      watchdogP95HighStreak >= WATCHDOG_S1_P95_SUSTAIN_FRAMES
+    ) {
+      watchdogCrtShed = true;
+      perfWatchdogTripped = true;
+      perfWatchdogStage = 1;
+      watchdogPostS1Frames = 0;
+      watchdogRingCount = 0;
+      watchdogRingIdx = 0;
+      watchdogP95HighStreak = 0;
+      setCrtEffects(false);
+      updatePerfHud(now, true);
+      return;
+    }
+  }
+
+  // Stage 2: if SCAN is off for 120 active frames and > 45% still exceed 24ms with DPR > 1.25, step DPR cap to 1.0 once
+  if (!watchdogDprStepped) {
+    if (!crtEffectsOn && (watchdogCrtShed || watchdogPlayingFrames > WATCHDOG_S1_WARMUP)) {
+      watchdogPostS1Frames++;
+      if (watchdogPostS1Frames >= WATCHDOG_S2_WINDOW && watchdogRingCount >= WATCHDOG_S2_WINDOW && dpr > 1.25) {
+        let slow24 = 0;
+        for (let i = 0; i < WATCHDOG_S2_WINDOW; i++) {
+          if (watchdogRing[i] > WATCHDOG_S2_MS) slow24++;
+        }
+        if ((slow24 / WATCHDOG_S2_WINDOW) > WATCHDOG_S2_SLOW_RATIO) {
+          watchdogDprStepped = true;
+          watchdogDprCap = 1.0;
+          perfWatchdogTripped = true;
+          perfWatchdogStage = 2;
+          resizeCanvas();
+          updatePerfHud(now, true);
+        }
+      }
+    } else {
+      watchdogPostS1Frames = 0;
+    }
+  }
+}
+
+function updatePerfHud(now: number, force = false): void {
+  if (!perfHudEl) return;
+  if (!force && (now - perfHudLastUpdateTs) < PERF_HUD_INTERVAL_MS) return;
+  perfHudLastUpdateTs = now;
+  const dt = getFrameDtStats();
+  const ren = getRenderMsStats();
+  const fps = dt.avg > 0 ? 1000 / dt.avg : 0;
+  const scanText = crtEffectsOn ? 'ON' : 'OFF';
+  const wdText = perfWatchdogTripped ? ` [WD${perfWatchdogStage}]` : '';
+  const nextText =
+    `${renderBackend} | ${fps.toFixed(1)} FPS | DPR ${dpr.toFixed(2)}\n` +
+    `dt p95 ${dt.p95.toFixed(1)}ms s20:${dt.slow20} | ren p95 ${ren.p95.toFixed(2)}ms\n` +
+    `particles:${particles.length} | SCAN:${scanText}${wdText}`;
+  if (nextText !== perfHudLastText) {
+    perfHudEl.textContent = nextText;
+    perfHudLastText = nextText;
+  }
+}
+
 function frame(ts: number): void {
   // Detect monitor DPR changes (e.g. moving window between Retina and standard display)
   const currRawDpr = window.devicePixelRatio || 1;
@@ -2334,6 +2511,8 @@ function frame(ts: number): void {
   const rawDt = snapFrameDt(Math.min(0.1, realDtMs / 1000));
   lastTs = ts;
   accumulator += rawDt;
+
+  const wasPlaying = sim.state === STATES.PLAYING;
 
   // Cap catch-up substeps per frame so tab backgrounding never freezes
   let steps = 0;
@@ -2357,8 +2536,29 @@ function frame(ts: number): void {
   }
   if (steps >= 6) accumulator = 0;
 
-  const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
-  render(renderAlpha);
+  const isIdleMode = sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
+  const hasActiveTransientFx =
+    shakeTimer > 0 ||
+    flashTimer > 0 ||
+    touchVisualAlpha > 0 ||
+    (sim.state === STATES.GAMEOVER && (particles.length > 0 || floatTexts.length > 0));
+  const shouldRender =
+    !isIdleMode ||
+    hasActiveTransientFx ||
+    renderDirty ||
+    lastRenderedState !== sim.state ||
+    (ts - lastRenderTs) >= IDLE_RENDER_INTERVAL_MS;
+
+  if (shouldRender) {
+    const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
+    render(renderAlpha);
+    lastRenderTs = ts;
+    if (wasPlaying && sim.state === STATES.PLAYING && !document.hidden) {
+      recordPerfWatchdogSample(realDtMs, ts);
+    }
+  }
+
+  updatePerfHud(ts);
   requestAnimationFrame(frame);
 }
 
@@ -2413,7 +2613,11 @@ window.__TERRAPIN__ = {
     cellW: Number(cellW.toFixed(2)),
     cellH: Number(cellH.toFixed(2)),
     glyphFontSize: Number(glyphFontSize.toFixed(2)),
-    dpr,
+    dpr: Number(dpr.toFixed(3)),
+    crtEffectsOn,
+    perfHudEnabled,
+    perfWatchdogStage,
+    perfWatchdogTripped,
     phosphor: pal().id,
     crtBootComplete,
     activeCurrentKind: sim.activeCurrentKind,
@@ -2529,6 +2733,8 @@ function triggerCrtPowerOn(): void {
   resizeCanvas();
   syncRenderSnapshot();
   render(1);
+  lastRenderTs = performance.now();
+  updatePerfHud(lastRenderTs, true);
   crtHousing.classList.remove('booting');
   crtScreen.classList.remove('crt-booting');
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

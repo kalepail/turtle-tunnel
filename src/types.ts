@@ -62,9 +62,6 @@ export interface Collectible {
   y: number;
   vx: number;
   pulse: number;
-  _px?: number;
-  _py?: number;
-  _pphase?: number;
 }
 
 export type ObstacleType =
@@ -82,9 +79,6 @@ export interface BaseObstacle {
   w: number;
   h: number;
   nearMissed: boolean;
-  _px?: number;
-  _py?: number;
-  _pphase?: number;
 }
 
 export interface SpikeObstacle extends BaseObstacle {
@@ -153,9 +147,6 @@ export interface BoltProjectile {
   y: number;
   vx: number;
   nearMissed: boolean;
-  _px?: number;
-  _py?: number;
-  _pphase?: number;
 }
 
 export interface SeekerProjectile {
@@ -170,9 +161,6 @@ export interface SeekerProjectile {
   fuel: number;
   armTimer: number;
   nearMissed: boolean;
-  _px?: number;
-  _py?: number;
-  _pphase?: number;
 }
 
 export type Projectile = BoltProjectile | SeekerProjectile;
@@ -186,9 +174,6 @@ export interface Current {
   fx: number;
   fy: number;
   phase: number;
-  _px?: number;
-  _py?: number;
-  _pphase?: number;
 }
 
 export interface TurtleState {
