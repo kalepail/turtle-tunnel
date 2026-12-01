@@ -160,6 +160,7 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
         attachCanvas2D(true);
         resizeCanvas();
       }
+      schedulePipelineDrain();
     });
   } else {
     // If WebGL2 context acquisition succeeded but shader/resource init returned null,
@@ -218,6 +219,53 @@ let layoutMode: LayoutMode = 'desktop';
 let lastViewportW = 0;
 let chromeReady = false;
 let crtBootComplete = false;
+let crtPowerOnActive = false;
+let finishCrtPowerOnFn: (() => void) | null = null;
+
+// Chrome's cc::SchedulerStateMachine latches into a self-sustaining high-latency pipeline
+// (main_thread_missed_last_deadline_ = true, +1–2 frames of presentation lag) whenever a heavy
+// boot/warmup frame misses a BeginImplFrame deadline while rendering continuously on every rAF.
+// Skipping render() + DOM writes for 2 consecutive rAFs after a commit emits
+// BeginMainFrameAborted(kFinishedNoUpdates), clearing the latch back to low-latency LATE mode
+// without dropping simulation steps or pointer input. Gated to Blink/Chromium engines only
+// (excludes iOS WebKit browsers and Safari/Firefox, which do not have this scheduler latch).
+const IS_CHROMIUM_ENGINE =
+  /\b(?:Chrome|Chromium|Edg|OPR)\//i.test(navigator.userAgent) &&
+  !/\b(?:CriOS|FxiOS|EdgiOS)\//i.test(navigator.userAgent);
+const PIPELINE_DRAIN_SKIP_FRAMES = 2;
+const PIPELINE_DRAIN_MAX_WAIT_FRAMES = 45;
+let pipelineDrainDelay = 0;
+let pipelineDrainFrames = 0;
+let pipelineDrainWaitFrames = 0;
+let lastAttractAutoDrainTs = 0;
+
+function schedulePipelineDrain(): void {
+  if (!IS_CHROMIUM_ENGINE) return;
+  pipelineDrainDelay = 1;
+  pipelineDrainFrames = PIPELINE_DRAIN_SKIP_FRAMES;
+  pipelineDrainWaitFrames = 0;
+}
+
+function hasRunningFiniteCssAnimation(): boolean {
+  if (typeof document.getAnimations !== 'function') return false;
+  try {
+    const anims = document.getAnimations();
+    for (let i = 0; i < anims.length; i++) {
+      const a = anims[i];
+      if (a.playState !== 'running') continue;
+      const effect = a.effect as KeyframeEffect | null;
+      const timing = effect?.getTiming();
+      if (timing && timing.iterations === Infinity) continue;
+      // Don't defer active-gameplay drains for touch-deck hint/puck opacity transitions
+      const target = effect?.target;
+      if (target instanceof Node && touchDeck.contains(target)) continue;
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 let touchDeckVisible = false;
 let canvasRect: DOMRect | null = null;
 let touchDeckRect: DOMRect | null = null;
@@ -974,6 +1022,7 @@ function openHighScorePrompt(options?: { fromUserGesture?: boolean }): void {
 }
 
 function resetGame(targetState: GameState, seedOverride = activeSeed): void {
+  const prevState = sim.state;
   activeSeed = normalizeSeedLabel(seedOverride);
   sim.reset(targetState, activeSeed);
   solver?.reset();
@@ -1021,6 +1070,19 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   syncPauseChrome();
   syncMouseGrabCursor();
   syncWakeLock(targetState === STATES.PLAYING || targetState === STATES.FREE_SKY);
+
+  if (targetState === STATES.PLAYING || targetState === STATES.FREE_SKY) {
+    // End the 680 ms CRT beam warmup early if the player starts immediately so its CSS
+    // filter/transform animation never competes with active gameplay or locks Chrome's
+    // compositor into high-latency mode.
+    if (finishCrtPowerOnFn) {
+      finishCrtPowerOnFn();
+    } else if (crtBootComplete && (prevState === STATES.ATTRACT || pipelineDrainFrames > 0)) {
+      // Settled GAMEOVER restarts already ran 15 Hz idle frames (which cleared the latch);
+      // only drain when coming directly out of continuous ATTRACT rendering or a pending drain.
+      schedulePipelineDrain();
+    }
+  }
 
   if (targetState === STATES.PLAYING) {
     showBanner('ZONE 1: MOSS GROTTO', `SEED ${activeSeed}`);
@@ -2673,6 +2735,7 @@ const CADENCE_SORT = new Float64Array(CADENCE_WINDOW);
 let cadenceIdx = 0;
 let cadenceCount = 0;
 let lockedCadence = 0;
+let observedMedianDtMs = 0;
 
 function sampleDisplayCadence(realDtMs: number): number {
   if (realDtMs > 0 && realDtMs < 100) {
@@ -2690,7 +2753,8 @@ function sampleDisplayCadence(realDtMs: number): number {
     }
     CADENCE_SORT[j + 1] = v;
   }
-  const medianSec = CADENCE_SORT[cadenceCount >> 1] / 1000;
+  observedMedianDtMs = CADENCE_SORT[cadenceCount >> 1];
+  const medianSec = observedMedianDtMs / 1000;
   const p60 = 1 / 60;
   const p120 = 1 / 120;
   // Tight acquire gates keep 65/72/110/144 Hz unlocked; wider release gates hold lock
@@ -2823,6 +2887,33 @@ function frame(ts: number): void {
       clockResidual = 0;
     }
 
+    if (IS_CHROMIUM_ENGINE && sim.state === STATES.ATTRACT && !crtPowerOnActive && pipelineDrainFrames === 0) {
+      const hitchThresholdMs = observedMedianDtMs > 0 ? Math.max(12, observedMedianDtMs * 1.45) : 40;
+      if (realDtMs > hitchThresholdMs && (ts - lastAttractAutoDrainTs) >= 500) {
+        lastAttractAutoDrainTs = ts;
+        schedulePipelineDrain();
+      }
+    }
+
+    let drainingPipeline = false;
+    if (pipelineDrainFrames > 0) {
+      if (pipelineDrainWaitFrames < PIPELINE_DRAIN_MAX_WAIT_FRAMES && hasRunningFiniteCssAnimation()) {
+        // Wait (bounded) until finite CSS transitions/animations (e.g. .power-led / .crt-housing
+        // box-shadow) finish before draining; otherwise Blink commits their updates and never emits
+        // BeginMainFrameAborted(kFinishedNoUpdates). Reset both delay and skip count so the two
+        // drain frames stay consecutive.
+        pipelineDrainWaitFrames++;
+        pipelineDrainDelay = 1;
+        pipelineDrainFrames = PIPELINE_DRAIN_SKIP_FRAMES;
+      } else if (pipelineDrainDelay > 0) {
+        pipelineDrainDelay--;
+      } else {
+        pipelineDrainFrames--;
+        drainingPipeline = true;
+      }
+    }
+
+    const isPowerOnAttract = crtPowerOnActive && sim.state === STATES.ATTRACT;
     const isIdleMode = sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
     const hasActiveTransientFx =
       shakeTimer > 0 ||
@@ -2830,11 +2921,14 @@ function frame(ts: number): void {
       touchVisualAlpha > 0 ||
       (sim.state === STATES.GAMEOVER && (particles.length > 0 || floatTexts.length > 0));
     const shouldRender =
-      !isIdleMode ||
-      hasActiveTransientFx ||
-      renderDirty ||
-      lastRenderedState !== sim.state ||
-      (ts - lastRenderTs) >= IDLE_RENDER_INTERVAL_MS;
+      !drainingPipeline &&
+      (isPowerOnAttract
+        ? renderDirty
+        : (!isIdleMode ||
+           hasActiveTransientFx ||
+           renderDirty ||
+           lastRenderedState !== sim.state ||
+           (ts - lastRenderTs) >= IDLE_RENDER_INTERVAL_MS));
 
     if (shouldRender) {
       const renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
@@ -2842,7 +2936,9 @@ function frame(ts: number): void {
       lastRenderTs = ts;
     }
 
-    updatePerfHud(ts);
+    if (!drainingPipeline) {
+      updatePerfHud(ts);
+    }
   } finally {
     requestAnimationFrame(frame);
   }
@@ -2996,15 +3092,21 @@ function triggerCrtPowerOn(): void {
   crtHousing.classList.remove('booting');
   crtScreen.classList.remove('crt-booting');
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reducedMotion) return;
+  if (reducedMotion) {
+    schedulePipelineDrain();
+    return;
+  }
   // Force style flush so the beam animation starts cleanly from 0% on the first painted frame
   void crtScreen.offsetWidth;
+  crtPowerOnActive = true;
   crtScreen.classList.add('power-on');
   let cleanedUp = false;
   let fallbackTimerId = 0;
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    crtPowerOnActive = false;
+    if (finishCrtPowerOnFn === cleanup) finishCrtPowerOnFn = null;
     if (fallbackTimerId) {
       window.clearTimeout(fallbackTimerId);
       fallbackTimerId = 0;
@@ -3013,7 +3115,10 @@ function triggerCrtPowerOn(): void {
     crtScreen.classList.remove('power-on');
     canvasRect = getCanvasBounds();
     rectsDirty = false;
+    markRenderDirty();
+    schedulePipelineDrain();
   };
+  finishCrtPowerOnFn = cleanup;
   canvas.addEventListener('animationend', cleanup, { once: true });
   fallbackTimerId = window.setTimeout(cleanup, 820);
 }
