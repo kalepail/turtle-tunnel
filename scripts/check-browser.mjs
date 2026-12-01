@@ -61,6 +61,7 @@ async function waitForServer(url, timeoutMs = 15000) {
 const VIEWPORTS = [
   { name: 'desktop-webgl2-perf', width: 1440, height: 900, query: '?perf=1&seed=TERRAPIN-04&start=840&autoplay=1', waitMs: 3600, expectBackend: 'webgl2', expectPerfHud: true },
   { name: 'phone-portrait', width: 393, height: 852, query: '?seed=TERRAPIN-01', waitMs: 1400, expectBackend: 'webgl2', expectPerfHud: false },
+  { name: 'phone-landscape', width: 852, height: 393, query: '?seed=TERRAPIN-01', waitMs: 1400, expectBackend: 'webgl2', expectPerfHud: false },
   { name: 'tablet-portrait', width: 820, height: 1180, query: '?seed=TERRAPIN-01', waitMs: 1400, expectBackend: 'webgl2', expectPerfHud: false },
   { name: 'desktop-canvas2d', width: 1280, height: 800, query: '?renderer=2d&seed=TERRAPIN-04&start=840&autoplay=1', waitMs: 2600, expectBackend: 'canvas2d', expectPerfHud: false },
 ];

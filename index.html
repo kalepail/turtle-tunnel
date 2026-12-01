@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
-<meta name="theme-color" content="#08090b" />
+<meta name="theme-color" content="#040507" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-title" content="Terrapin Tunnel" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -87,7 +87,7 @@
           <p>Terrapin Tunnel is a free browser ASCII CRT arcade flyer. Pilot a flying turtle upward through 9 subterranean biomes to reach the 10,500m Big Sky summit.</p>
           <dl>
             <dt>Controls</dt>
-            <dd>Steer with WASD, Arrow keys, or smooth mouse and touch drag. Press Space to start, P to pause, N to cycle seeds, C to switch CRT phosphor palettes, and M to toggle audio.</dd>
+            <dd>Steer with WASD, Arrow keys, click-to-grab mouse steering on desktop, or touch drag on mobile. Press Space to start, pause, or resume (P/Esc also pauses), N to cycle seeds, C to switch CRT phosphor palettes, and M to toggle audio.</dd>
             <dt>Biomes</dt>
             <dd>Moss Grotto, Crystal Aquifer, Ancient Ruins, Sunken Clockwork, Magma Chimney, Glacial Rift, Bioluminescent Abyss, Astral Void, and the Solar Corona breach into Free Sky and Deep Space.</dd>
             <dt>Challenges</dt>
@@ -120,18 +120,24 @@
         <button class="hw-btn" id="btnSfx" type="button" aria-pressed="true" title="Toggle Arcade Audio (M)">
           <span class="dot" aria-hidden="true"></span>SFX: ON
         </button>
-        <button class="hw-btn" id="btnPause" type="button" aria-pressed="false" title="Pause / Resume (P)">
+        <button class="hw-btn" id="btnPause" type="button" aria-pressed="false" title="Pause / Resume (Space / P)">
           <span class="dot" aria-hidden="true"></span>PAUSE
         </button>
-        <button class="hw-btn hidden-cap" id="btnFullscreen" type="button" title="Toggle Fullscreen (F)">
+        <button class="hw-btn off hidden-cap" id="btnFullscreen" type="button" aria-pressed="false" title="Toggle Fullscreen (F)">
           <span class="dot" aria-hidden="true"></span>FULL
         </button>
       </div>
-      <div class="hw-hint">ARROWS / WASD / DRAG &bull; SPACE START</div>
+      <div class="hw-hint">ARROWS / WASD / CLICK GRAB &bull; SPACE PAUSE</div>
       <div class="rail-zone-hint" aria-hidden="true"></div>
     </div>
   </div>
 </main>
+
+<div class="ios-bar-hint" id="iosBarHint" role="status" aria-live="polite">
+  <span class="ios-bar-hint-text">&#9650; SWIPE UP TO HIDE SAFARI BAR</span>
+  <button class="ios-bar-dismiss" id="iosBarDismiss" type="button" aria-label="Dismiss fullscreen bar hint">&times;</button>
+</div>
+<div class="ios-bar-spacer" id="iosBarSpacer" aria-hidden="true"></div>
 
 <noscript>
   <div class="noscript-fallback">
@@ -154,7 +160,13 @@
       <button class="sheet-btn off" id="btnMobAuto" type="button" aria-pressed="false"><span class="dot" aria-hidden="true"></span>AI: OFF</button>
       <button class="sheet-btn" id="btnMobPhosphor" type="button"><span class="dot" aria-hidden="true"></span>CRT: RGB</button>
       <button class="sheet-btn" id="btnMobSfx" type="button" aria-pressed="true"><span class="dot" aria-hidden="true"></span>SFX: ON</button>
-      <button class="sheet-btn hidden-cap" id="btnMobFullscreen" type="button"><span class="dot" aria-hidden="true"></span>FULLSCREEN</button>
+      <button class="sheet-btn off" id="btnMobFlush" type="button" aria-pressed="false"><span class="dot" aria-hidden="true"></span>FLUSH: OFF</button>
+      <button class="sheet-btn off hidden-cap" id="btnMobFullscreen" type="button" aria-pressed="false"><span class="dot" aria-hidden="true"></span>FULLSCREEN</button>
+      <button class="sheet-btn off hidden-cap" id="btnMobInstall" type="button"><span class="dot" aria-hidden="true"></span>FULLSCREEN (PWA)</button>
+      <div class="a2hs-tip" id="a2hsTip" role="note">
+        <div class="a2hs-tip-title">FOR TRUE IPHONE FULLSCREEN:</div>
+        <div class="a2hs-tip-steps">1. TAP <strong>&middot;&middot;&middot; &rarr; SHARE</strong> (OR SHARE BUTTON)<br />2. TAP <strong>ADD TO HOME SCREEN</strong><br />3. KEEP <strong>OPEN AS WEB APP</strong> ON &rarr; TAP <strong>ADD</strong></div>
+      </div>
       <button class="sheet-btn primary" id="btnMobClose" type="button">[ RESUME FLIGHT ]</button>
     </div>
     <div class="ascii-rule" aria-hidden="true">+==============================+</div>

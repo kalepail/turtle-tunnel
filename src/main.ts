@@ -20,6 +20,10 @@ import type { HumanAutopilot } from './solver.ts';
 import { PHOSPHOR_MODES } from './palettes.ts';
 import { createAudioEngine } from './audio.ts';
 import {
+  createMobileFullscreenController,
+  type MobileFullscreenController,
+} from './mobile-fullscreen.ts';
+import {
   loadLocalHighScores,
   saveLocalHighScores,
   fetchGlobalScores as fetchGlobalScoresApi,
@@ -131,6 +135,7 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
       clearAllInputs();
       if (sim.state === STATES.PLAYING && !autoPlayEnabled) {
         sim.state = STATES.PAUSED;
+        AudioEngine.setMusicMode('paused');
         syncPauseChrome();
         syncWakeLock(false);
       }
@@ -171,22 +176,20 @@ const btnMobSeed = byId<HTMLButtonElement>('btnMobSeed');
 const btnMobAuto = byId<HTMLButtonElement>('btnMobAuto');
 const btnMobPhosphor = byId<HTMLButtonElement>('btnMobPhosphor');
 const btnMobSfx = byId<HTMLButtonElement>('btnMobSfx');
+const btnMobFlush = byId<HTMLButtonElement>('btnMobFlush');
 const btnMobFullscreen = byId<HTMLButtonElement>('btnMobFullscreen');
+const btnMobInstall = byId<HTMLButtonElement>('btnMobInstall');
+const a2hsTip = byId<HTMLDivElement>('a2hsTip');
 const btnMobClose = byId<HTMLButtonElement>('btnMobClose');
+const iosBarHint = byId<HTMLDivElement>('iosBarHint');
+const iosBarDismiss = byId<HTMLButtonElement>('iosBarDismiss');
+const iosBarSpacer = byId<HTMLDivElement>('iosBarSpacer');
 const initialsOverlay = byId<HTMLDivElement>('initialsOverlay');
 const initialsInput = byId<HTMLInputElement>('initialsInput');
 const initialsSave = byId<HTMLButtonElement>('initialsSave');
 
 interface PointerRecord { clientX: number; clientY: number; pointerType: string; }
 interface AnchorPointerOptions { skipRectRefresh?: boolean; }
-type WebkitDocument = Document & {
-  webkitFullscreenEnabled?: boolean;
-  webkitFullscreenElement?: Element | null;
-  webkitExitFullscreen?: () => Promise<void>;
-};
-type WebkitElement = HTMLElement & {
-  webkitRequestFullscreen?: () => Promise<void>;
-};
 declare global {
   interface Window {
     __TERRAPIN__?: {
@@ -225,16 +228,10 @@ function markRenderDirty(): void {
 }
 
 let hasSeenTouch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
-
-const webkitDoc = document as WebkitDocument;
-const fullscreenSupported = Boolean(
-  document.fullscreenEnabled || webkitDoc.webkitFullscreenEnabled,
-) && !(/iPhone|iPod/i.test(navigator.userAgent));
-
-if (fullscreenSupported) {
-  btnFullscreen.classList.remove('hidden-cap');
-  btnMobFullscreen.classList.remove('hidden-cap');
-}
+let mobileFullscreen: MobileFullscreenController | null = null;
+let iosBarTapPointerId: number | null = null;
+let iosBarTapStartX = 0;
+let iosBarTapStartY = 0;
 
 let wakeLockSentinel: WakeLockSentinel | null = null;
 async function syncWakeLock(shouldHold: boolean): Promise<void> {
@@ -325,6 +322,7 @@ function resizeCanvas() {
   ) {
     clearAllInputs();
     sim.state = STATES.PAUSED;
+    AudioEngine.setMusicMode('paused');
     syncPauseChrome();
     syncWakeLock(false);
   }
@@ -352,7 +350,8 @@ function resizeCanvas() {
   touchDeckVisible = false;
 
   if (layoutMode === 'portrait') {
-    const topH = Math.max(46, crtTopBar.getBoundingClientRect().height || 48);
+    const minTopH = mobileFullscreen?.isFlushMode() ? 40 : 46;
+    const topH = Math.max(minTopH, crtTopBar.getBoundingClientRect().height || minTopH);
     availH = Math.max(180, vh - chromeY - topH);
     // Slightly taller VGA-style monospace ratio (9:16 = 0.5625) maximizes glyph size on narrow phones
     targetRatio = vw <= 430 ? 0.565 : 0.585;
@@ -371,8 +370,11 @@ function resizeCanvas() {
     touchDeck.classList.toggle('visible', touchDeckVisible);
   } else if (layoutMode === 'landscape') {
     touchDeck.classList.remove('visible');
-    const railGap = 12;
-    const railMin = Math.min(130, Math.max(82, Math.floor(vw * 0.145)));
+    const flush = Boolean(mobileFullscreen?.isFlushMode());
+    const railGap = flush ? 8 : 12;
+    const railMin = flush
+      ? Math.min(108, Math.max(66, Math.floor(vw * 0.12)))
+      : Math.min(130, Math.max(82, Math.floor(vw * 0.145)));
     availW = Math.max(180, vw - chromeX - railMin * 2 - railGap);
     availH = Math.max(160, vh - chromeY);
     targetRatio = 0.605;
@@ -474,6 +476,7 @@ function resizeCanvas() {
   canvasRect = getCanvasBounds();
   touchDeckRect = touchDeckVisible ? touchDeck.getBoundingClientRect() : null;
   if (chromeReady) updateSeedChrome();
+  mobileFullscreen?.syncAfterResize();
   markRenderDirty();
 }
 
@@ -503,10 +506,29 @@ function scheduleDebouncedResize() {
   }, RESIZE_DEBOUNCE_MS);
 }
 
+function isGameIdleForChrome(): boolean {
+  if (!chromeReady) return true;
+  return sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED || sim.state === STATES.GAMEOVER;
+}
+
+mobileFullscreen = createMobileFullscreenController({
+  cabinetWrap,
+  btnFullscreen,
+  btnMobFullscreen,
+  btnMobInstall,
+  btnMobFlush,
+  a2hsTip,
+  iosBarHint,
+  iosBarDismiss,
+  iosBarSpacer,
+  getLayoutMode: () => layoutMode,
+  isGameIdle: isGameIdleForChrome,
+  onResizeNeeded: scheduleImmediateResize,
+});
+
 window.addEventListener('resize', scheduleDebouncedResize);
 window.addEventListener('orientationchange', () => {
-  scheduleImmediateResize();
-  window.setTimeout(scheduleImmediateResize, 180);
+  mobileFullscreen?.scheduleOrientationSettle();
 });
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', scheduleDebouncedResize);
@@ -514,7 +536,6 @@ if (window.visualViewport) {
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(scheduleDebouncedResize).observe(cabinetWrap);
 }
-document.addEventListener('fullscreenchange', scheduleImmediateResize);
 resizeCanvas();
 
 
@@ -780,6 +801,7 @@ function syncPauseChrome(): void {
   btnQuickPause.classList.toggle('active-state', paused);
   btnQuickPause.setAttribute('aria-pressed', String(paused));
   touchDeck.classList.toggle('flying', sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY);
+  mobileFullscreen?.syncGameState(isGameIdleForChrome());
   markRenderDirty();
 }
 
@@ -793,6 +815,7 @@ function readSavedInitials(): string {
 
 function openHighScorePrompt(): void {
   if (pendingHighScore) return;
+  releaseMouseGrab();
   pendingVictoryPromptTimer = 0;
   pendingHighScore = true;
   initialsOverlay.classList.add('active');
@@ -808,6 +831,11 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   activeSeed = normalizeSeedLabel(seedOverride);
   sim.reset(targetState, activeSeed);
   solver?.reset();
+  mouseGrabbed = false;
+  if (activePointers.size === 0) {
+    pointerActive = false;
+    activePointerId = null;
+  }
   hasUnsteppedPointerMove = false;
   pendingReleaseFlush = false;
   grabTurtleX = sim.turtle.x;
@@ -836,12 +864,25 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   initSkyBackdrop();
   updateSeedChrome();
   syncPauseChrome();
+  syncMouseGrabCursor();
   syncWakeLock(targetState === STATES.PLAYING || targetState === STATES.FREE_SKY);
 
   if (targetState === STATES.PLAYING) {
     showBanner('ZONE 1: MOSS GROTTO', `SEED ${activeSeed}`);
-    if (!autoPlayEnabled) AudioEngine.start();
+    if (!autoPlayEnabled) {
+      AudioEngine.start();
+    } else {
+      AudioEngine.setMusicMode('playing');
+    }
     fetchGlobalScores();
+  } else if (targetState === STATES.PAUSED) {
+    AudioEngine.setMusicMode('paused');
+  } else if (targetState === STATES.FREE_SKY) {
+    AudioEngine.setMusicMode('space');
+  } else if (targetState === STATES.GAMEOVER) {
+    AudioEngine.setMusicMode('gameover');
+  } else {
+    AudioEngine.setMusicMode('silent');
   }
 }
 
@@ -981,6 +1022,7 @@ function consumeSimEvents(): void {
         }
       }
     } else if (ev.type === 'CRASH') {
+      releaseMouseGrab();
       triggerShake(10, 0.55);
       triggerFlash(p.hazard, 0.25);
       AudioEngine.crash();
@@ -989,6 +1031,7 @@ function consumeSimEvents(): void {
       spawnParticles(ex, ey, 24, p.turtleShell, ['[', ']', '#', '/', '\\', 'o'], 14);
       spawnParticles(ex, ey, 18, p.star, ['*', '+', '.'], 22);
     } else if (ev.type === 'GAMEOVER') {
+      releaseMouseGrab();
       gameOverEnteredAt = performance.now();
       syncWakeLock(false);
       syncPauseChrome();
@@ -1020,6 +1063,7 @@ const keys = { left: false, right: false, up: false, down: false };
 const activePointers = new Map<number, PointerRecord>();
 let activePointerId: number | null = null;
 let pointerActive = false;
+let mouseGrabbed = false;
 let pendingReleaseFlush = false;
 let hasUnsteppedPointerMove = false;
 let lastPointerType = 'mouse';
@@ -1219,8 +1263,44 @@ function syncLockedRelativeTarget(): void {
   }
 }
 
+function syncMouseGrabCursor(): void {
+  cabinetWrap.classList.toggle('mouse-grabbed', mouseGrabbed);
+  if (hoveredVictoryBtn) {
+    canvas.style.cursor = 'pointer';
+  } else {
+    canvas.style.cursor = mouseGrabbed ? 'grabbing' : 'crosshair';
+  }
+}
+
+function engageMouseGrab(clientX: number, clientY: number): void {
+  mouseGrabbed = true;
+  pointerActive = true;
+  activePointerId = null;
+  pendingReleaseFlush = false;
+  anchorRelativePointer(clientX, clientY, 'mouse');
+  syncMouseGrabCursor();
+}
+
+function releaseMouseGrab(): void {
+  if (!mouseGrabbed) return;
+  mouseGrabbed = false;
+  if (activePointers.size === 0) {
+    pointerActive = false;
+    activePointerId = null;
+    pendingReleaseFlush = false;
+    hasUnsteppedPointerMove = false;
+    updateDeckPuckVisual(false);
+  }
+  syncMouseGrabCursor();
+}
+
 function reanchorActivePointerToTurtle(): void {
-  if (!pointerActive || activePointerId === null) return;
+  if (!pointerActive) return;
+  if (mouseGrabbed) {
+    anchorRelativePointer(touchCurrClientX, touchCurrClientY, 'mouse', { skipRectRefresh: true });
+    return;
+  }
+  if (activePointerId === null) return;
   const rec = activePointers.get(activePointerId);
   if (!rec) return;
   anchorRelativePointer(rec.clientX, rec.clientY, rec.pointerType, { skipRectRefresh: true });
@@ -1258,9 +1338,11 @@ function clearAllInputs(): void {
   activePointers.clear();
   activePointerId = null;
   pointerActive = false;
+  mouseGrabbed = false;
   pendingReleaseFlush = false;
   hasUnsteppedPointerMove = false;
   updateDeckPuckVisual(false);
+  syncMouseGrabCursor();
 }
 
 const simInputScratch: SimInput = {
@@ -1666,6 +1748,7 @@ function openSettings() {
   if (sim.state === STATES.PLAYING) {
     sim.state = STATES.PAUSED;
     pausedBySettings = true;
+    AudioEngine.setMusicMode('paused');
     syncPauseChrome();
     syncWakeLock(false);
   } else {
@@ -1686,8 +1769,15 @@ function resumePausedFlight(): void {
   syncWakeLock(true);
   if (isFreshStart) {
     showBanner('ZONE 1: MOSS GROTTO', `SEED ${activeSeed}`);
-    if (!autoPlayEnabled) AudioEngine.start();
+    if (!autoPlayEnabled) {
+      AudioEngine.start();
+    } else {
+      AudioEngine.setMusicMode('playing');
+    }
     fetchGlobalScores();
+  } else {
+    AudioEngine.init();
+    AudioEngine.setMusicMode('playing');
   }
 }
 
@@ -1728,6 +1818,7 @@ function togglePause() {
   if (sim.state === STATES.PLAYING) {
     sim.state = STATES.PAUSED;
     clearAllInputs();
+    AudioEngine.setMusicMode('paused');
     syncPauseChrome();
     syncWakeLock(false);
   } else if (sim.state === STATES.PAUSED) {
@@ -1762,7 +1853,11 @@ function cycleSeed() {
 
 function toggleAutoPlay() {
   autoPlayEnabled = !autoPlayEnabled;
-  if (autoPlayEnabled) runUsedAutoPlay = true;
+  if (autoPlayEnabled) {
+    AudioEngine.init();
+    runUsedAutoPlay = true;
+    releaseMouseGrab();
+  }
   updateSeedChrome();
   if (autoPlayEnabled) {
     void ensureSolver()
@@ -1802,19 +1897,7 @@ function toggleSfx() {
 }
 
 async function toggleFullscreen(): Promise<void> {
-  if (!fullscreenSupported) return;
-  try {
-    const webkitDoc = document as WebkitDocument;
-    const webkitRoot = document.documentElement as WebkitElement;
-    const fsEl = document.fullscreenElement || webkitDoc.webkitFullscreenElement;
-    if (!fsEl) {
-      const req = document.documentElement.requestFullscreen || webkitRoot.webkitRequestFullscreen;
-      if (req) await req.call(document.documentElement);
-    } else {
-      const exit = document.exitFullscreen || webkitDoc.webkitExitFullscreen;
-      if (exit) await exit.call(document);
-    }
-  } catch (_) {}
+  await mobileFullscreen?.toggleFullscreen();
 }
 
 window.addEventListener('keydown', (e) => {
@@ -1844,19 +1927,24 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
   }
 
-  if (k === 'arrowleft' || k === 'a') { keys.left = true; if (autoPlayEnabled) toggleAutoPlay(); }
-  if (k === 'arrowright' || k === 'd') { keys.right = true; if (autoPlayEnabled) toggleAutoPlay(); }
-  if (k === 'arrowup' || k === 'w') { keys.up = true; if (autoPlayEnabled) toggleAutoPlay(); }
-  if (k === 'arrowdown' || k === 's') { keys.down = true; if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowleft' || k === 'a') { AudioEngine.init(); keys.left = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowright' || k === 'd') { AudioEngine.init(); keys.right = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowup' || k === 'w') { AudioEngine.init(); keys.up = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
+  if (k === 'arrowdown' || k === 's') { AudioEngine.init(); keys.down = true; releaseMouseGrab(); if (autoPlayEnabled) toggleAutoPlay(); }
 
-  if (k === ' ' || k === 'enter') startOrRestart();
+  if (e.repeat) return;
+
+  if (k === ' ') {
+    if (sim.state === STATES.PLAYING || sim.state === STATES.PAUSED) togglePause();
+    else startOrRestart();
+  } else if (k === 'enter') startOrRestart();
   else if (k === 'h' && sim.state === STATES.FREE_SKY) showVictoryPlaque = !showVictoryPlaque;
   else if (k === 'p' || k === 'escape') togglePause();
   else if (k === 'n') cycleSeed();
   else if (k === 'b') toggleAutoPlay();
   else if (k === 'c') cyclePhosphor();
   else if (k === 'm') toggleSfx();
-  else if (k === 'f' && fullscreenSupported) toggleFullscreen();
+  else if (k === 'f' && mobileFullscreen?.fullscreenSupported) toggleFullscreen();
 });
 
 window.addEventListener('keyup', (e) => {
@@ -1878,18 +1966,29 @@ document.addEventListener('gesturechange', (e) => { e.preventDefault(); }, { pas
 // Unified full-surface relative off-center touch / pointer steering with multi-touch relay
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target instanceof Element && target.closest(
-    'button, input, textarea, select, a, .settings-overlay, .initials-overlay'
+    'button, input, textarea, select, a, .settings-overlay, .initials-overlay, .ios-bar-hint'
   ));
 }
 
 // Prevent iOS Safari magnifying loupe (double-tap + hold), long-press callout, text selection,
 // and double-tap zoom on the playfield / touch deck. Pointer events still fire normally on iOS WebKit.
+// Skip preventDefault when iPhone landscape scroll-to-hide bar mode is active so Safari can scroll.
 cabinetWrap.addEventListener('touchstart', (e) => {
-  if (pendingHighScore || settingsOpen || isInteractiveTarget(e.target)) return;
+  if (
+    pendingHighScore ||
+    settingsOpen ||
+    document.documentElement.classList.contains('ios-bar-unlock') ||
+    isInteractiveTarget(e.target)
+  ) return;
   if (e.cancelable) e.preventDefault();
 }, { passive: false });
 cabinetWrap.addEventListener('touchmove', (e) => {
-  if (pendingHighScore || settingsOpen || isInteractiveTarget(e.target)) return;
+  if (
+    pendingHighScore ||
+    settingsOpen ||
+    document.documentElement.classList.contains('ios-bar-unlock') ||
+    isInteractiveTarget(e.target)
+  ) return;
   if (e.cancelable) e.preventDefault();
 }, { passive: false });
 cabinetWrap.addEventListener('selectstart', (e) => {
@@ -1897,17 +1996,32 @@ cabinetWrap.addEventListener('selectstart', (e) => {
 });
 
 cabinetWrap.addEventListener('pointerdown', (e) => {
-  if (pendingHighScore || settingsOpen || isInteractiveTarget(e.target)) return;
+  if (pendingHighScore || settingsOpen) return;
+  if (isInteractiveTarget(e.target)) {
+    if (e.pointerType === 'mouse' && mouseGrabbed) {
+      releaseMouseGrab();
+    }
+    return;
+  }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.pointerType === 'touch' && document.documentElement.classList.contains('ios-bar-unlock')) {
+    hasSeenTouch = true;
+    iosBarTapPointerId = e.pointerId;
+    iosBarTapStartX = e.clientX;
+    iosBarTapStartY = e.clientY;
+    return;
+  }
   e.preventDefault();
   AudioEngine.init();
 
   if (e.pointerType === 'touch') {
     hasSeenTouch = true;
+    if (mouseGrabbed) releaseMouseGrab();
   }
 
   const hitBtn = hitTestVictoryButton(e.clientX, e.clientY);
   if (hitBtn) {
+    if (e.pointerType === 'mouse' && mouseGrabbed) releaseMouseGrab();
     if (hitBtn === 'restart') {
       if (pendingVictoryPromptTimer > 0 && !pendingHighScore) {
         openHighScorePrompt();
@@ -1917,6 +2031,41 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
     } else if (hitBtn === 'next') cycleSeed();
     else if (hitBtn === 'hide') { showVictoryPlaque = false; hoveredVictoryBtn = null; }
     else if (hitBtn === 'show') { showVictoryPlaque = true; }
+    syncMouseGrabCursor();
+    return;
+  }
+
+  // Desktop mouse: click-to-grab / click-to-ungrab toggle (no holding left button required)
+  if (e.pointerType === 'mouse') {
+    if (sim.state === STATES.GAMEOVER) {
+      // Anti-accidental-restart guard: ignore click for 450ms immediately after crash -> Game Over
+      if (performance.now() - gameOverEnteredAt < 450) return;
+      startOrRestart();
+      if (sim.state === STATES.PLAYING) {
+        engageMouseGrab(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (sim.state === STATES.ATTRACT || sim.state === STATES.PAUSED) {
+      startOrRestart();
+      if (sim.state === STATES.PLAYING) {
+        engageMouseGrab(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (sim.state === STATES.CRASHING) return;
+
+    if (mouseGrabbed) {
+      releaseMouseGrab();
+      return;
+    }
+
+    if (autoPlayEnabled) toggleAutoPlay();
+    if (activePointers.size === 0) {
+      engageMouseGrab(e.clientX, e.clientY);
+    }
     return;
   }
 
@@ -1961,15 +2110,34 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
   try { cabinetWrap.setPointerCapture(e.pointerId); } catch (_) {}
 });
 
-cabinetWrap.addEventListener('pointermove', (e) => {
-  if (!pointerActive || pendingReleaseFlush) {
+window.addEventListener('pointermove', (e) => {
+  if (pendingHighScore || settingsOpen) return;
+
+  if (e.pointerType === 'mouse') {
     if (e.target === canvas) {
       const over = hitTestVictoryButton(e.clientX, e.clientY);
-      hoveredVictoryBtn = over;
-      canvas.style.cursor = over ? 'pointer' : 'crosshair';
+      if (over !== hoveredVictoryBtn) {
+        hoveredVictoryBtn = over;
+        syncMouseGrabCursor();
+      }
+    } else if (hoveredVictoryBtn !== null) {
+      hoveredVictoryBtn = null;
+      syncMouseGrabCursor();
+    }
+
+    if (mouseGrabbed) {
+      e.preventDefault();
+      const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+      const samples = (coalesced && coalesced.length > 0) ? coalesced : [e];
+      pointerMoveEventCount++;
+      for (let i = 0; i < samples.length; i++) {
+        updateRelativePointer(samples[i].clientX, samples[i].clientY);
+      }
     }
     return;
   }
+
+  if (!pointerActive || pendingReleaseFlush) return;
   if (!activePointers.has(e.pointerId)) return;
   const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
   const samples = (coalesced && coalesced.length > 0) ? coalesced : [e];
@@ -1989,6 +2157,28 @@ cabinetWrap.addEventListener('pointermove', (e) => {
 });
 
 const endPointer = (e: PointerEvent): void => {
+  if (iosBarTapPointerId !== null && e.pointerId === iosBarTapPointerId) {
+    iosBarTapPointerId = null;
+    const movedPx = Math.hypot(e.clientX - iosBarTapStartX, e.clientY - iosBarTapStartY);
+    if (
+      e.type === 'pointerup' &&
+      movedPx < 12 &&
+      !pendingHighScore &&
+      !settingsOpen &&
+      isGameIdleForChrome() &&
+      (sim.state !== STATES.GAMEOVER || performance.now() - gameOverEnteredAt >= 450)
+    ) {
+      AudioEngine.init();
+      startOrRestart();
+    }
+    return;
+  }
+  if (e.pointerType === 'mouse') {
+    if (e.type === 'pointercancel' && mouseGrabbed) {
+      releaseMouseGrab();
+    }
+    return;
+  }
   if (!activePointers.has(e.pointerId) && e.pointerId !== activePointerId) return;
   const isCancel = e.type === 'pointercancel';
   const wasPrimary = e.pointerId === activePointerId;
@@ -2050,11 +2240,13 @@ window.addEventListener('blur', () => {
   clearAllInputs();
 });
 document.addEventListener('visibilitychange', () => {
+  AudioEngine.setBackgrounded(document.hidden);
   if (document.hidden) {
     clearAllInputs();
     syncWakeLock(false);
     if (sim.state === STATES.PLAYING && !autoPlayEnabled) {
       sim.state = STATES.PAUSED;
+      AudioEngine.setMusicMode('paused');
       syncPauseChrome();
     }
   } else {
@@ -2097,7 +2289,9 @@ btnMobSeed.addEventListener('click', () => { cycleSeed(); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
+btnMobFlush.addEventListener('click', () => { mobileFullscreen?.toggleFlushMode(); });
 btnMobFullscreen.addEventListener('click', () => { toggleFullscreen(); });
+btnMobInstall.addEventListener('click', () => { void mobileFullscreen?.handleInstallAction(); });
 btnMobClose.addEventListener('click', () => { closeSettings(); });
 
 // =========================================================================
@@ -2340,6 +2534,7 @@ window.__TERRAPIN__ = {
     missilesBaited: sim.missilesBaited,
     missileKills: sim.missileKills,
     pointerActive,
+    mouseGrabbed,
     activePointerCount: activePointers.size,
     pointerGain,
     grabOffsetDx: Number((pointerTargetX - sim.turtle.x).toFixed(3)),
@@ -2367,6 +2562,8 @@ window.__TERRAPIN__ = {
     showVictoryPlaque,
     leaderboardGlobal,
     topScore: highScores[0] ? highScores[0].score : 0,
+    audio: AudioEngine.getTelemetry(),
+    fullscreen: mobileFullscreen?.getTelemetry() ?? null,
   }),
 };
 
@@ -2376,6 +2573,9 @@ updateSeedChrome();
 syncPauseChrome();
 initBgDust();
 initSkyBackdrop();
+if (sim.state === STATES.PLAYING) {
+  AudioEngine.setMusicMode('playing');
+}
 if (previewSummitMode) {
   runUsedPreview = true;
   sim.jumpNearSummit();
