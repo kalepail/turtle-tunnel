@@ -1225,12 +1225,17 @@ export class TerrapinSim {
   // input = { left, right, up, down, pointerActive, pointerTargetX, pointerTargetY }
   // ---------------------------------------------------------------------------
   step(dt = FIXED_DT, input: SimInput | null = null): void {
-    this.tick++;
-    this.globalTime += dt;
-
-    if (this.state === STATES.PAUSED || this.state === STATES.GAMEOVER) {
+    if (this.state === STATES.PAUSED) {
       return;
     }
+    if (this.state === STATES.GAMEOVER) {
+      // Keep blinking game-over prompt alive without advancing deterministic sim ticks
+      this.globalTime += dt;
+      return;
+    }
+
+    this.tick++;
+    this.globalTime += dt;
 
     if (this.state === STATES.CRASHING) {
       this.crashTimer -= dt;

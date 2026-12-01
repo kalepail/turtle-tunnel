@@ -98,7 +98,7 @@ void main() {
 `;
 
 const GLYPH_FS = `#version 300 es
-precision mediump float;
+precision highp float;
 
 uniform sampler2D u_atlas;
 
@@ -193,6 +193,7 @@ uniform float u_scanPitch;
 uniform float u_scanAlpha;
 uniform float u_isMono;
 uniform float u_time;
+uniform float u_rollAmp;
 uniform vec3 u_accent;
 
 in vec2 v_uv;
@@ -229,12 +230,14 @@ void main() {
     col *= mask;
   }
 
-  // Smooth GPU-driven 7.5s vertical refresh scan bar (zero CSS animation overhead)
+  // Smooth GPU-driven 7.5s vertical refresh scan bar (disabled under prefers-reduced-motion)
   float uvYTop = 1.0 - v_uv.y;
-  float rollCenter = fract(u_time / 7.5) * 1.32 - 0.16;
-  float rollDist = abs(uvYTop - rollCenter) / 0.095;
-  float rollBand = max(0.0, 1.0 - rollDist);
-  col += vec3(0.024 * rollBand * rollBand);
+  if (u_rollAmp > 0.0001) {
+    float rollCenter = fract(u_time / 7.5) * 1.32 - 0.16;
+    float rollDist = abs(uvYTop - rollCenter) / 0.095;
+    float rollBand = max(0.0, 1.0 - rollDist);
+    col += vec3(u_rollAmp * rollBand * rollBand);
+  }
 
   // Subtle top-left diagonal CRT glass reflection
   float diag = clamp(1.0 - ((v_uv.x * 0.72 + uvYTop * 0.72) / 0.42), 0.0, 1.0);
@@ -379,6 +382,7 @@ export function createWebGLRenderer(
   const uCrtScanAlpha = gl.getUniformLocation(crtProg, 'u_scanAlpha');
   const uCrtIsMono = gl.getUniformLocation(crtProg, 'u_isMono');
   const uCrtTime = gl.getUniformLocation(crtProg, 'u_time');
+  const uCrtRollAmp = gl.getUniformLocation(crtProg, 'u_rollAmp');
   const uCrtAccent = gl.getUniformLocation(crtProg, 'u_accent');
 
   // Shared unit quad VBO + instanced glyph VAO
@@ -393,6 +397,18 @@ export function createWebGLRenderer(
   const sceneTex = gl.createTexture();
 
   if (!glyphVao || !quadVbo || !instanceVbo || !lineVao || !lineVbo || !crtVao || !atlasTex || !sceneFbo || !sceneTex) {
+    if (glyphVao) gl.deleteVertexArray(glyphVao);
+    if (quadVbo) gl.deleteBuffer(quadVbo);
+    if (instanceVbo) gl.deleteBuffer(instanceVbo);
+    if (lineVao) gl.deleteVertexArray(lineVao);
+    if (lineVbo) gl.deleteBuffer(lineVbo);
+    if (crtVao) gl.deleteVertexArray(crtVao);
+    if (atlasTex) gl.deleteTexture(atlasTex);
+    if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
+    if (sceneTex) gl.deleteTexture(sceneTex);
+    gl.deleteProgram(glyphProg);
+    gl.deleteProgram(lineProg);
+    gl.deleteProgram(crtProg);
     return null;
   }
 
@@ -470,6 +486,10 @@ export function createWebGLRenderer(
 
   let fboW = 0;
   let fboH = 0;
+  let fboReady = false;
+  const reducedMotionQuery = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
 
   let visualBankDir = 0;
   let victoryButtons: VictoryButton[] = [];
@@ -481,13 +501,23 @@ export function createWebGLRenderer(
   let currentAlpha = 1;
 
   function syncFbo(bufW: number, bufH: number): void {
-    if (bufW === fboW && bufH === fboH) return;
-    fboW = bufW;
-    fboH = bufH;
+    if (bufW === fboW && bufH === fboH && fboReady) return;
+    if (bufW <= 0 || bufH <= 0) {
+      fboReady = false;
+      return;
+    }
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, bufW, bufH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
+    fboReady = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    if (fboReady) {
+      fboW = bufW;
+      fboH = bufH;
+    } else {
+      fboW = 0;
+      fboH = 0;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
@@ -1034,8 +1064,8 @@ export function createWebGLRenderer(
 
     const cssW = f.canvasCssW;
     const cssH = f.canvasCssH;
-    const bufW = canvas.width;
-    const bufH = canvas.height;
+    const bufW = gl.drawingBufferWidth || canvas.width;
+    const bufH = gl.drawingBufferHeight || canvas.height;
     const dprVal = f.dpr;
     const t = sim.turtle;
     const halfW = cellW * 0.5;
@@ -1046,6 +1076,7 @@ export function createWebGLRenderer(
 
     syncAtlas(cellW, cellH, dprVal, f.glyphFont, f.glowScale);
     if (crtEffectsOn) syncFbo(bufW, bufH);
+    const useCrtPass = crtEffectsOn && fboReady;
 
     f.onFlushDeckPuck();
 
@@ -1059,8 +1090,8 @@ export function createWebGLRenderer(
       sy = (Math.random() * 2 - 1) * Math.min(lim, mag);
     }
 
-    // Bind FBO when CRT post-pass is active; otherwise render straight to default framebuffer
-    gl.bindFramebuffer(gl.FRAMEBUFFER, crtEffectsOn ? sceneFbo : null);
+    // Bind FBO when CRT post-pass is active and complete; otherwise render straight to default framebuffer
+    gl.bindFramebuffer(gl.FRAMEBUFFER, useCrtPass ? sceneFbo : null);
     gl.viewport(0, 0, bufW, bufH);
     gl.disable(gl.SCISSOR_TEST);
     gl.enable(gl.BLEND);
@@ -1070,11 +1101,13 @@ export function createWebGLRenderer(
     gl.clearColor(bgRgba[0], bgRgba[1], bgRgba[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // Clip playfield exactly like Canvas2D ctx.clip()
+    // Clip playfield cleanly on both top and bottom bounds (prevents bottom-overflow shift)
     const topPx = Math.round((PLAY_TOP * cellH + sy) * dprVal);
     const botPx = Math.round((PLAY_BOT * cellH + sy) * dprVal);
-    const scisY = Math.max(0, bufH - botPx);
-    const scisH = Math.max(0, Math.min(bufH - scisY, botPx - topPx));
+    const clampedTop = Math.max(0, Math.min(bufH, topPx));
+    const clampedBot = Math.max(0, Math.min(bufH, botPx));
+    const scisY = bufH - clampedBot;
+    const scisH = Math.max(0, clampedBot - clampedTop);
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(0, scisY, bufW, scisH);
 
@@ -1591,7 +1624,7 @@ export function createWebGLRenderer(
     flushBatches(cssW, cssH, sx, sy);
 
     // Pass 3: Single-pass GPU CRT post-processing (scanlines, aperture grille, halation, roll, vignette)
-    if (crtEffectsOn) {
+    if (useCrtPass) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, bufW, bufH);
       gl.disable(gl.BLEND);
@@ -1606,6 +1639,7 @@ export function createWebGLRenderer(
       gl.uniform1f(uCrtScanAlpha, scanAlpha);
       gl.uniform1f(uCrtIsMono, p.id === 'P31' || p.id === 'P39' ? 1.0 : 0.0);
       gl.uniform1f(uCrtTime, (performance.now() * 0.001) % 7.5);
+      gl.uniform1f(uCrtRollAmp, reducedMotionQuery && reducedMotionQuery.matches ? 0.0 : 0.024);
       const acc = parseColor(p.accent);
       gl.uniform3f(uCrtAccent, acc[0], acc[1], acc[2]);
       gl.bindVertexArray(crtVao);

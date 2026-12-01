@@ -63,7 +63,7 @@ const crtHousing = byId<HTMLDivElement>('crtHousing');
 const crtTopBar = byId<HTMLElement>('crtTopBar');
 const crtWell = byId<HTMLDivElement>('crtWell');
 const crtControls = byId<HTMLDivElement>('crtControls');
-const canvas = byId<HTMLCanvasElement>('gameCanvas');
+let canvas = byId<HTMLCanvasElement>('gameCanvas');
 const crtScreen = byId<HTMLDivElement>('crtScreen');
 
 // Detached 1x1 canvas solely for monospace glyph width measurement during resize
@@ -77,10 +77,28 @@ let ctx2d: CanvasRenderingContext2D | null = null;
 let renderBackend: 'webgl2' | 'canvas2d' = 'canvas2d';
 let renderer: CrtRenderer;
 
+function replaceCanvasElement(): HTMLCanvasElement {
+  const fresh = canvas.cloneNode(true) as HTMLCanvasElement;
+  canvas.replaceWith(fresh);
+  canvas = fresh;
+  return fresh;
+}
+
+function attachCanvas2D(mustReplaceCanvas: boolean): void {
+  if (mustReplaceCanvas) {
+    replaceCanvasElement();
+  }
+  ctx2d = canvas.getContext('2d', { alpha: false })!;
+  renderer = createRenderer(canvas, ctx2d);
+  renderBackend = 'canvas2d';
+  crtScreen.classList.remove('webgl-crt');
+}
+
 {
+  let gl: WebGL2RenderingContext | null = null;
   let glRenderer: CrtRenderer | null = null;
   if (rendererPref !== '2d') {
-    const gl = canvas.getContext('webgl2', {
+    gl = canvas.getContext('webgl2', {
       alpha: false,
       depth: false,
       stencil: false,
@@ -93,17 +111,37 @@ let renderer: CrtRenderer;
       glRenderer = createWebGLRenderer(canvas, gl);
     }
   }
-  if (glRenderer) {
+  if (gl && glRenderer) {
     renderer = glRenderer;
     renderBackend = 'webgl2';
     crtScreen.classList.add('webgl-crt');
+    const activeGl = gl;
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      clearAllInputs();
+      if (sim.state === STATES.PLAYING && !autoPlayEnabled) {
+        sim.state = STATES.PAUSED;
+        syncPauseChrome();
+        syncWakeLock(false);
+      }
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      const rebuilt = createWebGLRenderer(canvas, activeGl);
+      if (rebuilt) {
+        renderer = rebuilt;
+        renderBackend = 'webgl2';
+        crtScreen.classList.add('webgl-crt');
+        resizeCanvas();
+      } else {
+        // Cannot acquire 2D context on a GL-bound canvas; swap the DOM node cleanly
+        attachCanvas2D(true);
+        resizeCanvas();
+      }
     });
   } else {
-    ctx2d = canvas.getContext('2d', { alpha: false })!;
-    renderer = createRenderer(canvas, ctx2d);
-    renderBackend = 'canvas2d';
+    // If WebGL2 context acquisition succeeded but shader/resource init returned null,
+    // HTML Canvas locks context type per element — replace <canvas> before requesting 2D.
+    attachCanvas2D(Boolean(gl));
   }
 }
 const seedLabelEl = byId<HTMLSpanElement>('seedLabel');
@@ -538,10 +576,15 @@ let solverPromise: Promise<HumanAutopilot> | null = null;
 function ensureSolver(): Promise<HumanAutopilot> {
   if (solver) return Promise.resolve(solver);
   if (!solverPromise) {
-    solverPromise = import('./solver.ts').then(({ HumanAutopilot }) => {
-      solver = new HumanAutopilot({ safetyPad: 0.25 });
-      return solver;
-    });
+    solverPromise = import('./solver.ts')
+      .then(({ HumanAutopilot }) => {
+        solver = new HumanAutopilot({ safetyPad: 0.25 });
+        return solver;
+      })
+      .catch((err) => {
+        solverPromise = null;
+        throw err;
+      });
   }
   return solverPromise;
 }
@@ -625,6 +668,7 @@ let bannerTimer = 0;
 let pendingHighScore = false;
 let pendingVictoryPromptTimer = 0;
 let runUsedPreview = false;
+let runUsedAutoPlay = autoPlayEnabled;
 let showVictoryPlaque = false;
 let hoveredVictoryBtn: VictoryAction | null = null;
 let trailTimer = 0;
@@ -709,11 +753,13 @@ function addFloatText(x: number, y: number, text: string, color: string): void {
 }
 
 const MAX_PARTICLES = 96;
+let particleEvictCursor = 0;
 
 function pushParticle(pt: Particle): void {
   if (particles.length >= MAX_PARTICLES) {
-    // Evict oldest particle slot in O(1) swap-drop so Turbo smash bursts stay smooth
-    particles[0] = pt;
+    // Rotating eviction cursor so dense bursts don't collapse into slot 0
+    particles[particleEvictCursor] = pt;
+    particleEvictCursor = (particleEvictCursor + 1) % MAX_PARTICLES;
     return;
   }
   particles.push(pt);
@@ -764,6 +810,26 @@ function syncPauseChrome(): void {
   touchDeck.classList.toggle('flying', sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY);
 }
 
+function readSavedInitials(): string {
+  try {
+    return (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
+  } catch {
+    return 'AAA';
+  }
+}
+
+function openHighScorePrompt(): void {
+  if (pendingHighScore) return;
+  pendingVictoryPromptTimer = 0;
+  pendingHighScore = true;
+  initialsOverlay.classList.add('active');
+  initialsInput.value = readSavedInitials();
+  setTimeout(() => {
+    initialsInput.focus();
+    initialsInput.select();
+  }, 50);
+}
+
 function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   activeSeed = normalizeSeedLabel(seedOverride);
   sim.reset(targetState, activeSeed);
@@ -780,16 +846,19 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   renderer.resetVisualState();
   syncRenderSnapshot();
   shakeTimer = 0;
+  shakeAmp = 0;
   flashTimer = 0;
   bannerTimer = 0;
   pendingHighScore = false;
   pendingVictoryPromptTimer = 0;
   runUsedPreview = false;
+  runUsedAutoPlay = autoPlayEnabled;
   gameOverEnteredAt = 0;
   showVictoryPlaque = false;
   hoveredVictoryBtn = null;
   initialsOverlay.classList.remove('active');
   particles = [];
+  particleEvictCursor = 0;
   floatTexts = [];
   trailTimer = 0;
   initBgDust();
@@ -933,7 +1002,7 @@ function consumeSimEvents(): void {
       spawnParticles(sim.turtle.x, sim.turtle.y, 26, p.star, ['*', '+', '.', '~'], 12);
       showVictoryPlaque = true;
       hoveredVictoryBtn = null;
-      if (!autoPlayEnabled && !runUsedPreview) {
+      if (!runUsedAutoPlay && !autoPlayEnabled && !runUsedPreview) {
         const scoreVal = ev.score ?? 0;
         const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
         if (scoreVal > minTop && scoreVal > 0) {
@@ -952,18 +1021,12 @@ function consumeSimEvents(): void {
       gameOverEnteredAt = performance.now();
       syncWakeLock(false);
       syncPauseChrome();
-      // Never submit AI spectate or preview-jump runs to the human leaderboard
-      if (!autoPlayEnabled && !runUsedPreview) {
+      // Never submit AI-assisted or preview-jump runs to the human leaderboard
+      if (!runUsedAutoPlay && !autoPlayEnabled && !runUsedPreview) {
         const scoreVal = ev.score ?? 0;
         const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
         if (scoreVal > minTop && scoreVal > 0) {
-          pendingHighScore = true;
-          initialsOverlay.classList.add('active');
-          initialsInput.value = (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
-          setTimeout(() => {
-            initialsInput.focus();
-            initialsInput.select();
-          }, 50);
+          openHighScorePrompt();
         }
       }
     }
@@ -1371,7 +1434,10 @@ function getCurrentInput(): SimInput {
 // FIXED-TIMESTEP UPDATE + COSMETIC FX STEP
 // =========================================================================
 function updateVisualFx(dt: number): void {
-  if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
+  if (shakeTimer > 0) {
+    shakeTimer = Math.max(0, shakeTimer - dt);
+    if (shakeTimer === 0) shakeAmp = 0;
+  }
   if (flashTimer > 0) flashTimer = Math.max(0, flashTimer - dt);
   if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
   if (!pointerActive && touchVisualAlpha > 0) {
@@ -1413,13 +1479,7 @@ function updateVisualFx(dt: number): void {
     if (pendingVictoryPromptTimer > 0) {
       pendingVictoryPromptTimer -= dt;
       if (pendingVictoryPromptTimer <= 0 && !pendingHighScore) {
-        pendingHighScore = true;
-        initialsOverlay.classList.add('active');
-        initialsInput.value = (localStorage.getItem('terrapin_last_initials') || 'AAA').slice(0, 3);
-        setTimeout(() => {
-          initialsInput.focus();
-          initialsInput.select();
-        }, 50);
+        openHighScorePrompt();
       }
     }
 
@@ -1771,6 +1831,10 @@ function closeSettings() {
 
 function startOrRestart() {
   if (pendingHighScore || settingsOpen) return;
+  if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0) {
+    openHighScorePrompt();
+    return;
+  }
   AudioEngine.init();
   if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER || sim.state === STATES.FREE_SKY) {
     resetGame(STATES.PLAYING, activeSeed);
@@ -1799,6 +1863,10 @@ function togglePause() {
 }
 
 function cycleSeed() {
+  if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0 && !pendingHighScore) {
+    openHighScorePrompt();
+    return;
+  }
   seedIdx = (seedIdx + 1) % verifiedSeeds.length;
   activeSeed = verifiedSeeds[seedIdx];
   const nextState = (sim.state === STATES.ATTRACT) ? STATES.ATTRACT : STATES.PLAYING;
@@ -1806,21 +1874,29 @@ function cycleSeed() {
     pausedBySettings = false;
     settingsOpen = false;
     settingsOverlay.classList.remove('active');
+    btnSettings.setAttribute('aria-expanded', 'false');
   }
   resetGame(nextState, activeSeed);
 }
 
 function toggleAutoPlay() {
   autoPlayEnabled = !autoPlayEnabled;
+  if (autoPlayEnabled) runUsedAutoPlay = true;
   updateSeedChrome();
   if (autoPlayEnabled) {
-    void ensureSolver().then((s) => s.reset());
+    void ensureSolver()
+      .then((s) => s.reset())
+      .catch(() => {
+        autoPlayEnabled = false;
+        updateSeedChrome();
+      });
   }
   if (autoPlayEnabled && sim.state !== STATES.PLAYING) {
     if (settingsOpen) {
       pausedBySettings = false;
       settingsOpen = false;
       settingsOverlay.classList.remove('active');
+      btnSettings.setAttribute('aria-expanded', 'false');
     }
     resetGame(STATES.PLAYING, activeSeed);
   } else if (autoPlayEnabled) {
@@ -1902,6 +1978,7 @@ async function toggleFullscreen(): Promise<void> {
 
 window.addEventListener('keydown', (e) => {
   if (pendingHighScore) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
 
   if (settingsOpen) {
@@ -1969,8 +2046,13 @@ cabinetWrap.addEventListener('pointerdown', (e) => {
 
   const hitBtn = hitTestVictoryButton(e.clientX, e.clientY);
   if (hitBtn) {
-    if (hitBtn === 'restart') resetGame(STATES.PLAYING, activeSeed);
-    else if (hitBtn === 'next') cycleSeed();
+    if (hitBtn === 'restart') {
+      if (pendingVictoryPromptTimer > 0 && !pendingHighScore) {
+        openHighScorePrompt();
+      } else {
+        resetGame(STATES.PLAYING, activeSeed);
+      }
+    } else if (hitBtn === 'next') cycleSeed();
     else if (hitBtn === 'hide') { showVictoryPlaque = false; hoveredVictoryBtn = null; }
     else if (hitBtn === 'show') { showVictoryPlaque = true; }
     return;
@@ -2168,15 +2250,71 @@ btnMobClose.addEventListener('click', () => { closeSettings(); });
 let lastTs = performance.now();
 let accumulator = 0;
 
-// Snap 1ms-quantized rAF deltas (e.g., iOS Safari 16/17/17ms) to the nearest canonical
-// display refresh interval within ±1.5ms so 60Hz devices never produce 0/2-step hitches.
-const REFRESH_PERIODS = [1 / 60, 1 / 120, 1 / 90, 1 / 144];
+// Snap 1ms-quantized rAF deltas (e.g., iOS Safari 16/17ms or 8/9ms) to the nearest canonical
+// display refresh interval using neighbor-bounded windows so 100/144/160/165/180 Hz never
+// cross-snap to a slower period and run the simulation fast.
+const REFRESH_PERIODS = [
+  1 / 60,
+  1 / 75,
+  1 / 85,
+  1 / 90,
+  1 / 100,
+  1 / 120,
+  1 / 144,
+  1 / 160,
+  1 / 165,
+  1 / 180,
+  1 / 240,
+];
 function snapFrameDt(dt: number): number {
+  let bestIdx = -1;
+  let bestDiff = Infinity;
   for (let i = 0; i < REFRESH_PERIODS.length; i++) {
-    const p = REFRESH_PERIODS[i];
-    if (Math.abs(dt - p) <= 0.0015) return p;
+    const d = Math.abs(dt - REFRESH_PERIODS[i]);
+    if (d < bestDiff) {
+      bestDiff = d;
+      bestIdx = i;
+    }
   }
-  return dt;
+  if (bestIdx < 0) return dt;
+  const p = REFRESH_PERIODS[bestIdx];
+  // Bound snap radius to <= 0.72ms and < 42% of the gap toward the adjacent period on that side
+  let sideGap = 0.004;
+  if (dt > p && bestIdx > 0) {
+    sideGap = REFRESH_PERIODS[bestIdx - 1] - p;
+  } else if (dt < p && bestIdx + 1 < REFRESH_PERIODS.length) {
+    sideGap = p - REFRESH_PERIODS[bestIdx + 1];
+  }
+  const maxTol = Math.min(0.00072, sideGap * 0.42);
+  return bestDiff <= maxTol ? p : dt;
+}
+
+const FRAME_DT_RING = new Float64Array(120);
+let frameDtRingIdx = 0;
+let frameDtRingCount = 0;
+
+function getFrameDtStats(): { avg: number; p95: number; max: number; slow20: number } {
+  const n = frameDtRingCount;
+  if (n === 0) return { avg: 0, p95: 0, max: 0, slow20: 0 };
+  const samples = new Array<number>(n);
+  let sum = 0;
+  let max = 0;
+  let slow20 = 0;
+  for (let i = 0; i < n; i++) {
+    const v = FRAME_DT_RING[i];
+    samples[i] = v;
+    sum += v;
+    if (v > max) max = v;
+    if (v > 20) slow20++;
+  }
+  samples.sort((a, b) => a - b);
+  const p95 = samples[Math.min(n - 1, Math.floor(n * 0.95))];
+  return {
+    avg: Number((sum / n).toFixed(2)),
+    p95: Number(p95.toFixed(2)),
+    max: Number(max.toFixed(2)),
+    slow20,
+  };
 }
 
 function frame(ts: number): void {
@@ -2186,7 +2324,14 @@ function frame(ts: number): void {
     resizeCanvas();
   }
 
-  const rawDt = snapFrameDt(Math.min(0.1, Math.max(0, (ts - lastTs) / 1000)));
+  const realDtMs = Math.max(0, ts - lastTs);
+  if (realDtMs > 0 && realDtMs < 250) {
+    FRAME_DT_RING[frameDtRingIdx] = realDtMs;
+    frameDtRingIdx = (frameDtRingIdx + 1) % FRAME_DT_RING.length;
+    if (frameDtRingCount < FRAME_DT_RING.length) frameDtRingCount++;
+  }
+
+  const rawDt = snapFrameDt(Math.min(0.1, realDtMs / 1000));
   lastTs = ts;
   accumulator += rawDt;
 
@@ -2199,7 +2344,7 @@ function frame(ts: number): void {
     sim.step(FIXED_DT, input);
     // Carry environmental wind/current drift into the locked relative pointer anchor so gusts
     // genuinely push the turtle through the player's grip and require active counter-steering.
-    if (pointerActive && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
+    if (pointerActive && activeGestureMode !== 'offset' && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
       grabTurtleX += sim.lastDriftX;
       grabTurtleY += sim.lastDriftY;
       syncLockedRelativeTarget();
@@ -2245,6 +2390,7 @@ window.__TERRAPIN__ = {
     particles: particles.length,
     turboTimer: Number(sim.turtle.turboTimer.toFixed(2)),
     renderMs: getRenderMsStats(),
+    frameDtMs: getFrameDtStats(),
     missilesBaited: sim.missilesBaited,
     missileKills: sim.missileKills,
     pointerActive,
@@ -2300,9 +2446,15 @@ window.__TERRAPIN__ = {
   },
   setAutoPlay: (on: boolean) => {
     autoPlayEnabled = Boolean(on);
+    if (autoPlayEnabled) runUsedAutoPlay = true;
     updateSeedChrome();
     if (autoPlayEnabled) {
-      void ensureSolver().then((s) => s.reset());
+      void ensureSolver()
+        .then((s) => s.reset())
+        .catch(() => {
+          autoPlayEnabled = false;
+          updateSeedChrome();
+        });
     }
     if (autoPlayEnabled && sim.state !== STATES.PLAYING && sim.state !== STATES.FREE_SKY) {
       resetGame(STATES.PLAYING, activeSeed);
@@ -2365,7 +2517,7 @@ async function waitForBootAssets(): Promise<void> {
     withTimeout(fetchGlobalScores(), 1200),
   ];
   if (autoPlayEnabled) {
-    tasks.push(ensureSolver());
+    tasks.push(withTimeout(ensureSolver(), 2500));
   }
   await Promise.all(tasks);
 }

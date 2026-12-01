@@ -32,6 +32,7 @@ const BASS_SEQ = [110, 0, 110, 130.8, 146.8, 0, 164.8, 130.8, 98, 0, 98, 110, 13
 
 export function createAudioEngine(): AudioEngineApi {
   let actx: AudioContext | null = null;
+  let noiseBuf: AudioBuffer | null = null;
   let enabled = true;
   let beatTimer = 0;
   let beatStep = 0;
@@ -40,6 +41,14 @@ export function createAudioEngine(): AudioEngineApi {
     if (!actx) {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (Ctx) actx = new Ctx();
+    }
+    if (actx && !noiseBuf) {
+      // Pre-bake a single 1s white-noise buffer once (avoids per-smash AudioBuffer allocs)
+      const len = Math.max(1, Math.floor(actx.sampleRate));
+      const buf = actx.createBuffer(1, len, actx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      noiseBuf = buf;
     }
     if (actx && actx.state === 'suspended') {
       actx.resume().catch(() => {});
@@ -73,14 +82,11 @@ export function createAudioEngine(): AudioEngineApi {
   }
 
   function noise(dur: number, vol = 0.12, cutoff = 1200, delay = 0): void {
-    if (!enabled || !actx) return;
+    if (!enabled || !actx || !noiseBuf) return;
     const now = actx.currentTime + delay;
-    const len = Math.floor(actx.sampleRate * dur);
-    const buf = actx.createBuffer(1, len, actx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     const src = actx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = noiseBuf;
+    src.loop = dur > 0.95;
     const filter = actx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(cutoff, now);
@@ -91,7 +97,8 @@ export function createAudioEngine(): AudioEngineApi {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(actx.destination);
-    src.start(now);
+    const offset = Math.random() * Math.max(0, 1 - Math.min(0.95, dur));
+    src.start(now, offset, dur);
   }
 
   function tickMusic(dt: number, speedMult: number, chronoActive: boolean): void {
@@ -118,6 +125,8 @@ export function createAudioEngine(): AudioEngineApi {
     },
     start: () => {
       init();
+      beatTimer = 0;
+      beatStep = 0;
       tone(330, 0.08, 'square', 0.07, null, 0.00);
       tone(440, 0.08, 'square', 0.07, null, 0.07);
       tone(554, 0.08, 'square', 0.07, null, 0.14);
