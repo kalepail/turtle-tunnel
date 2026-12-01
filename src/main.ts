@@ -1827,15 +1827,26 @@ function openSettings() {
   btnMobClose.focus();
 }
 
+function resumePausedFlight(): void {
+  if (sim.state !== STATES.PAUSED) return;
+  const isFreshStart = sim.tick === 0;
+  sim.state = STATES.PLAYING;
+  syncPauseChrome();
+  syncWakeLock(true);
+  if (isFreshStart) {
+    showBanner('ZONE 1: MOSS GROTTO', `SEED ${activeSeed}`);
+    if (!autoPlayEnabled) AudioEngine.start();
+    fetchGlobalScores();
+  }
+}
+
 function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
   settingsOverlay.classList.remove('active');
   btnSettings.setAttribute('aria-expanded', 'false');
   if (pausedBySettings && sim.state === STATES.PAUSED) {
-    sim.state = STATES.PLAYING;
-    syncPauseChrome();
-    syncWakeLock(true);
+    resumePausedFlight();
   }
   pausedBySettings = false;
   markRenderDirty();
@@ -1854,9 +1865,7 @@ function startOrRestart() {
   if (sim.state === STATES.ATTRACT || sim.state === STATES.GAMEOVER || sim.state === STATES.FREE_SKY) {
     resetGame(STATES.PLAYING, activeSeed);
   } else if (sim.state === STATES.PAUSED) {
-    sim.state = STATES.PLAYING;
-    syncPauseChrome();
-    syncWakeLock(true);
+    resumePausedFlight();
   }
 }
 
@@ -1871,27 +1880,33 @@ function togglePause() {
     syncPauseChrome();
     syncWakeLock(false);
   } else if (sim.state === STATES.PAUSED) {
-    sim.state = STATES.PLAYING;
-    syncPauseChrome();
-    syncWakeLock(true);
+    resumePausedFlight();
   }
 }
 
 function cycleSeed() {
-  if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0 && !pendingHighScore) {
+  if (pendingHighScore) return;
+  if (sim.state === STATES.FREE_SKY && pendingVictoryPromptTimer > 0) {
     openHighScorePrompt();
     return;
   }
   seedIdx = (seedIdx + 1) % verifiedSeeds.length;
   activeSeed = verifiedSeeds[seedIdx];
-  const nextState = (sim.state === STATES.ATTRACT) ? STATES.ATTRACT : STATES.PLAYING;
-  if (settingsOpen) {
-    pausedBySettings = false;
-    settingsOpen = false;
-    settingsOverlay.classList.remove('active');
-    btnSettings.setAttribute('aria-expanded', 'false');
+  let nextState: GameState;
+  if (sim.state === STATES.ATTRACT) {
+    nextState = STATES.ATTRACT;
+  } else if (settingsOpen || sim.state === STATES.PAUSED) {
+    nextState = STATES.PAUSED;
+    if (settingsOpen && sim.state !== STATES.PAUSED) {
+      pausedBySettings = true;
+    }
+  } else {
+    nextState = STATES.PLAYING;
   }
   resetGame(nextState, activeSeed);
+  if (settingsOpen) {
+    btnMobClose.textContent = (sim.state === STATES.PAUSED) ? '[ RESUME FLIGHT ]' : '[ CLOSE MENU ]';
+  }
 }
 
 function toggleAutoPlay() {
