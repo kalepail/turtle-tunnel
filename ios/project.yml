@@ -46,7 +46,7 @@ targets:
     info:
       path: Sources/App/Info.plist
       properties:
-        CFBundleDisplayName: Terrapin Tunnel
+        CFBundleDisplayName: Terrapin
         CADisableMinimumFrameDuration: true
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
