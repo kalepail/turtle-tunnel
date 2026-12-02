@@ -126,6 +126,15 @@ final class AudioAndServiceTests: XCTestCase {
         // Verify -1 dBFS (~0.89125) ceiling target
         XCTAssertLessThanOrEqual(maxPeak, 0.892, "Master safety limiter must keep worst-case bursts below -1 dBFS")
         XCTAssertLessThan(dsp.limiterReductionDb, -1.0, "Limiter should engage negative gain reduction during heavy burst")
+
+        // Verify enableSafetyLimiter: false bypasses the extra 0.87 ceiling trim when AudioEngine applies master PeakLimiter
+        let limited = SynthDSP(sampleRate: 44100.0, initialMasterGain: 1.0, enableSafetyLimiter: true)
+        let bypassed = SynthDSP(sampleRate: 44100.0, initialMasterGain: 1.0, enableSafetyLimiter: false)
+        limited.enqueue(.tone(freq: 587, duration: 0.06, waveform: .square, volume: 0.12, slideTo: 880, priority: true))
+        bypassed.enqueue(.tone(freq: 587, duration: 0.06, waveform: .square, volume: 0.12, slideTo: 880, priority: true))
+        let limPeak = limited.renderOffline(frameCount: 2400).map(abs).max() ?? 0
+        let rawPeak = bypassed.renderOffline(frameCount: 2400).map(abs).max() ?? 0
+        XCTAssertEqual(limPeak / rawPeak, 0.87, accuracy: 0.02, "Bypassed SynthDSP must avoid double 0.87 ceiling trim")
     }
 
     func testSynthDSPRenderBlockStereoAudioBufferList() {
@@ -221,7 +230,7 @@ final class AudioAndServiceTests: XCTestCase {
 
         // Wait past 85ms + 30ms mute ramp and verify delayed mute ramp executed
         let exp = expectation(description: "Farewell mute ramp fires after 85ms")
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.18) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             exp.fulfill()
         }
         wait(for: [exp], timeout: 1.0)

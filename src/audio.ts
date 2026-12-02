@@ -681,7 +681,7 @@ export function createAudioEngine(): AudioEngineApi {
       if (musicEl && !musicEl.paused) musicEl.pause();
     } else {
       if (enabled) ensurePlaybackAudioSession();
-      setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, 0.03);
+      setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, shouldPlayMusic() ? 0.03 : 0);
       if (shouldPlayMusic()) {
         if (actx && needsContextResume()) {
           actx.resume()

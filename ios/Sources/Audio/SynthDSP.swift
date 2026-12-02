@@ -310,9 +310,10 @@ struct SynthDSPState {
     var noiseLength: Int32
     var prngState: UInt32 = 0x9E3779B9
 
-    // Bus filter & limiter
+    // Bus filter & optional standalone safety limiter (bypassed when AudioEngine applies master PeakLimiter)
     var crtFilter: SynthBiquadState
     var limiter: SynthSafetyLimiter
+    var enableSafetyLimiter: Bool = true
 
     // Smooth master gain state (controlled via ring buffer commands)
     var masterGain: Double = 0.0
@@ -652,10 +653,13 @@ struct SynthDSPState {
 
         activeVoiceCount = activeCount
 
-        // Warm 8.5 kHz CRT speaker lowpass -> 1.85x SFX bus gain -> master gain -> safety limiter
+        // Warm 8.5 kHz CRT speaker lowpass -> 1.85x SFX bus gain -> master gain (-> optional safety limiter)
         let filteredSfx = crtFilter.process(sum)
         let scaled = filteredSfx * Self.sfxBusGain * masterGain
-        return limiter.process(scaled)
+        if enableSafetyLimiter {
+            return limiter.process(scaled)
+        }
+        return scaled.isFinite ? Float(scaled) : 0.0
     }
 
     mutating func renderFrames(
@@ -707,11 +711,16 @@ public final class SynthDSP: @unchecked Sendable {
 
     public let sampleRate: Double
 
-    public init(sampleRate: Double = 44100.0, initialMasterGain: Float = 0.0) {
+    public init(
+        sampleRate: Double = 44100.0,
+        initialMasterGain: Float = 0.0,
+        enableSafetyLimiter: Bool = true
+    ) {
         let clampedSR = max(8000.0, sampleRate)
         self.sampleRate = clampedSR
         self.statePtr = .allocate(capacity: 1)
         self.statePtr.initialize(to: SynthDSPState(sampleRate: clampedSR))
+        self.statePtr.pointee.enableSafetyLimiter = enableSafetyLimiter
         let g = Double(min(2.0, max(0.0, initialMasterGain)))
         self.statePtr.pointee.masterGain = g
         self.statePtr.pointee.masterGainTarget = g

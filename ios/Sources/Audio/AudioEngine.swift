@@ -294,38 +294,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
     public func setMusicMode(_ mode: MusicMode) {
         lock.lock()
         defer { lock.unlock() }
-
-        let prev = musicMode
-        musicMode = mode
-
-        if mode != .playing {
-            pendingStartJingleAt = 0.0
-            resetChronoFilterLocked(immediate: mode == .silent)
-        }
-
-        if mode == .playing {
-            if shouldPlayMusicLocked() {
-                ensureEngineRunningLocked()
-                startMusicPlaybackLocked(fadeInSec: prev == .paused ? 0.035 : 0.03)
-            }
-        } else if backgrounded {
-            clearPendingPauseLocked()
-            setSmoothMusicFadeLocked(target: 0.0001, rampSec: 0.0)
-            pauseMusicPlayerLocked()
-        } else {
-            switch mode {
-            case .paused:
-                fadeOutAndPauseMusicLocked(fadeSec: 0.06)
-            case .gameover:
-                fadeOutAndPauseMusicLocked(fadeSec: 0.45)
-            case .space:
-                fadeOutAndPauseMusicLocked(fadeSec: 1.1)
-            case .silent:
-                fadeOutAndPauseMusicLocked(fadeSec: 0.05)
-            case .playing:
-                break
-            }
-        }
+        setMusicModeLocked(mode)
     }
 
     public func setBackgrounded(_ hidden: Bool) {
@@ -355,7 +324,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             interrupted = false
             if enabled {
                 ensureEngineRunningLocked()
-                setSmoothMasterGainLocked(target: 1.0, rampSec: 0.03)
+                setSmoothMasterGainLocked(target: 1.0, rampSec: shouldPlayMusicLocked() ? 0.03 : 0.0)
                 if shouldPlayMusicLocked() {
                     startMusicPlaybackLocked(fadeInSec: 0.05)
                 }
@@ -844,14 +813,10 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             return
         }
 
-        // Rebuild SynthDSP at exact post-activation hardware sample rate and sync any active master ramp.
-        let initialDspGain: Float = masterGainCurrent <= 0.0002 ? 0.0 : Float(masterGainCurrent)
-        let newDSP = SynthDSP(sampleRate: sr, initialMasterGain: initialDspGain)
-        if masterRampDuration > 0.0 {
-            let remaining = max(0.0, masterRampDuration - (now - masterRampStartTime))
-            let targetDspGain: Float = masterGainTarget <= 0.0002 ? 0.0 : Float(masterGainTarget)
-            newDSP.setMasterGain(targetDspGain, rampSeconds: Float(remaining))
-        }
+        // Rebuild SynthDSP at exact post-activation hardware sample rate.
+        // Hardware AVAudioEngine already applies the unified masterMixer gain, PeakLimiter, and 0.87 ceiling trim
+        // across BOTH Music + SFX (matching src/audio.ts 1:1), so keep SynthDSP at unity gain without double-limiting.
+        let newDSP = SynthDSP(sampleRate: sr, initialMasterGain: 1.0, enableSafetyLimiter: false)
         synthDSP = newDSP
 
         // Lock-free SFX source node (render block captures only raw UnsafeMutablePointer<SynthDSPState>)
@@ -1102,9 +1067,12 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         masterRampStartTime = now
         masterRampDuration = max(0.0, rampSec)
 
-        // Drive SynthDSP's sample-accurate master gain via lock-free SPSC ring buffer
-        let dspTarget: Float = clamped <= 0.0002 ? 0.0 : Float(clamped)
-        synthDSP.setMasterGain(dspTarget, rampSeconds: Float(max(0.0, rampSec)))
+        // Only drive SynthDSP's internal master gain when running offline without masterMixer
+        // (on hardware, masterMixer.outputVolume is the single unified master gain for Music + SFX).
+        if masterMixer == nil {
+            let dspTarget: Float = clamped <= 0.0002 ? 0.0 : Float(clamped)
+            synthDSP.setMasterGain(dspTarget, rampSeconds: Float(max(0.0, rampSec)))
+        }
 
         if rampSec <= 0.004 {
             masterGainCurrent = clamped
@@ -1173,7 +1141,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         guard rampTimer == nil else { return }
         lastRampTickTime = Self.monotonicNow()
         let timer = DispatchSource.makeTimerSource(queue: controlQueue)
-        timer.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16))
+        timer.schedule(deadline: .now() + .milliseconds(8), repeating: .milliseconds(8))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.lock.lock()
