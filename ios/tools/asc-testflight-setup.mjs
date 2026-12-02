@@ -114,7 +114,7 @@ async function main() {
   const users = usersRes.json?.data || [];
   const usersByEmail = new Map(users.map((u) => [u.attributes.username.toLowerCase(), u]));
 
-  const groupsRes = await asc('GET', `/v1/apps/${app.id}/betaGroups?include=betaTesters&limit=50`);
+  const groupsRes = await asc('GET', `/v1/betaGroups?filter[app]=${app.id}&include=betaTesters&limit=50`);
   const existingGroups = groupsRes.json?.data || [];
   const includedTesters = new Map(
     (groupsRes.json?.included || [])
@@ -206,8 +206,9 @@ async function main() {
       continue;
     }
     const user = usersByEmail.get(email);
-    // Look up existing betaTester record by email, or create one linked directly to the group
-    const findRes = await asc('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&limit=10`);
+    // Beta testers are scoped per app in App Store Connect, so check only testers
+    // already associated with this app before creating a new per-app betaTester.
+    const findRes = await asc('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}&limit=10`);
     const existingTester = (findRes.json?.data || []).find(
       (t) => (t.attributes.email || '').toLowerCase() === email
     );
