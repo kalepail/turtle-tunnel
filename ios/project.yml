@@ -47,6 +47,8 @@ targets:
       path: Sources/App/Info.plist
       properties:
         CFBundleDisplayName: Terrapin
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CADisableMinimumFrameDuration: true
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
