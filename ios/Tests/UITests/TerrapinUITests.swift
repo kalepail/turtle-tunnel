@@ -91,7 +91,7 @@ final class TerrapinUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
 
         let sysBtn = app.buttons["btnSettings"]
-        XCTAssertTrue(sysBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(sysBtn.waitForExistence(timeout: 5), "SYS button must exist on both phone and tablet")
         sysBtn.tap()
 
         let overlay = app.otherElements["settingsOverlay"]
@@ -160,10 +160,9 @@ final class TerrapinUITests: XCTestCase {
         XCTAssertTrue(sysBtn.isHittable, "SYS button must remain hittable after rotate-and-back")
 
         let quickPause = app.buttons["btnQuickPause"]
-        if quickPause.exists {
-            XCTAssertGreaterThanOrEqual(quickPause.frame.minX, 0, "Pause button must stay on-screen after rotate-and-back, got \(quickPause.frame)")
-            XCTAssertLessThanOrEqual(quickPause.frame.maxX, appFrame.maxX, "Pause button must stay within screen width, got \(quickPause.frame)")
-            XCTAssertTrue(quickPause.isHittable, "Pause button must remain hittable after rotate-and-back")
-        }
+        XCTAssertTrue(quickPause.waitForExistence(timeout: 2), "Pause button must exist after rotate-and-back")
+        XCTAssertGreaterThanOrEqual(quickPause.frame.minX, 0, "Pause button must stay on-screen after rotate-and-back, got \(quickPause.frame)")
+        XCTAssertLessThanOrEqual(quickPause.frame.maxX, appFrame.maxX, "Pause button must stay within screen width, got \(quickPause.frame)")
+        XCTAssertTrue(quickPause.isHittable, "Pause button must remain hittable after rotate-and-back")
     }
 }

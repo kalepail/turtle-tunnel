@@ -75,18 +75,25 @@ const measureCtx = measureCanvas.getContext('2d')!;
 
 const initialParams = new URLSearchParams(window.location.search);
 const rendererPref = (initialParams.get('renderer') || '').toLowerCase();
-const perfHudEnabled = initialParams.get('perf') === '1' || initialParams.get('perf') === 'true';
+let perfHudEnabled = initialParams.get('perf') === '1' || initialParams.get('perf') === 'true';
 const PERF_HUD_INTERVAL_MS = 250; // ~4 Hz
 let perfHudEl: HTMLDivElement | null = null;
 let perfHudLastUpdateTs = 0;
 let perfHudLastText = '';
-if (perfHudEnabled) {
-  perfHudEl = document.createElement('div');
-  perfHudEl.id = 'perfHud';
-  perfHudEl.className = 'perf-hud';
-  perfHudEl.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(perfHudEl);
+function syncPerfHudElement() {
+  if (perfHudEnabled && !perfHudEl) {
+    perfHudEl = document.createElement('div');
+    perfHudEl.id = 'perfHud';
+    perfHudEl.className = 'perf-hud';
+    perfHudEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(perfHudEl);
+  } else if (!perfHudEnabled && perfHudEl) {
+    perfHudEl.remove();
+    perfHudEl = null;
+    perfHudLastText = '';
+  }
 }
+syncPerfHudElement();
 
 let ctx2d: CanvasRenderingContext2D | null = null;
 let renderBackend: 'webgl2' | 'canvas2d' = 'canvas2d';
@@ -186,6 +193,7 @@ const btnMobSeed = byId<HTMLButtonElement>('btnMobSeed');
 const btnMobAuto = byId<HTMLButtonElement>('btnMobAuto');
 const btnMobPhosphor = byId<HTMLButtonElement>('btnMobPhosphor');
 const btnMobSfx = byId<HTMLButtonElement>('btnMobSfx');
+const btnMobPerf = byId<HTMLButtonElement>('btnMobPerf');
 const btnMobInstall = byId<HTMLButtonElement>('btnMobInstall');
 const a2hsTip = byId<HTMLDivElement>('a2hsTip');
 const btnMobClose = byId<HTMLButtonElement>('btnMobClose');
@@ -419,22 +427,22 @@ function resizeCanvas() {
   touchDeckVisible = false;
 
   if (layoutMode === 'portrait') {
-    const topH = Math.max(44, crtTopBar.getBoundingClientRect().height || 58);
+    const topH = Math.max(40, crtTopBar.getBoundingClientRect().height || 48);
     availH = Math.max(180, vh - chromeY - topH);
-    const maxPhoneDeckH = 144;
-    const minPhoneDeckH = 80;
+    const maxPhoneDeckH = 92;
+    const minPhoneDeckH = 64;
     // Slightly taller VGA-style monospace ratio maximizes glyph size on narrow phones;
-    // on tall / standalone PWA viewports without browser toolbars, cap the thumb pad at 144px
-    // and reclaim surplus vertical room into a taller CRT down to classic 0.485 terminal proportions.
+    // on tall / standalone PWA viewports, keep the thumb pad sleek (<=92px) and reclaim
+    // maximal vertical height into the CRT playfield down to 0.415 (width-bound glyphs stay crisp).
     const baseRatio = vw <= 430 ? 0.565 : 0.585;
     targetRatio = baseRatio;
 
     const fullWidthCellW = availW / COLS;
     let fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
-    const targetCanvasH = availH - maxPhoneDeckH - 6;
+    const targetCanvasH = availH - maxPhoneDeckH - 4;
     if (targetCanvasH > fullWidthCanvasH) {
       const idealRatio = (fullWidthCellW * ROWS) / targetCanvasH;
-      targetRatio = Math.max(0.485, Math.min(baseRatio, idealRatio));
+      targetRatio = Math.max(0.415, Math.min(baseRatio, idealRatio));
       fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
     }
     const remainingH = availH - fullWidthCanvasH;
@@ -444,7 +452,7 @@ function resizeCanvas() {
       const deckReserve = Math.min(maxPhoneDeckH, Math.max(minPhoneDeckH, remainingH));
       availH = Math.max(152, availH - deckReserve);
     } else if (availH >= 420 + minPhoneDeckH) {
-      // Wide/short portrait like iPhone Duo Outer (466x678): preserve a clean 80px+ thumb pad
+      // Wide/short portrait like iPhone Duo Outer (466x678): preserve a clean 64px+ thumb pad
       touchDeckVisible = true;
       availH = Math.max(152, availH - minPhoneDeckH);
     }
@@ -458,25 +466,19 @@ function resizeCanvas() {
     availH = Math.max(160, vh - chromeY);
     targetRatio = 0.605;
   } else if (layoutMode === 'tablet') {
-    const topH = Math.max(44, crtTopBar.getBoundingClientRect().height || 52);
-    const ctrlH = Math.max(52, crtControls.getBoundingClientRect().height || 62);
-    availH = Math.max(220, vh - chromeY - topH - ctrlH);
+    // Tablet / iPad / Android Tablet / Duo Inner Flat: NO footer bar, NO thumb deck — all system controls
+    // live inside SYS, giving maximal full-screen CRT height (flexing ratio smoothly down to 0.48).
+    touchDeck.style.height = '';
+    touchDeck.classList.remove('visible');
+    const topH = Math.max(36, crtTopBar.getBoundingClientRect().height || 42);
+    availH = Math.max(220, vh - chromeY - topH);
     targetRatio = 0.605;
-
-    // Portrait tablet (e.g., iPad portrait / Duo Inner portrait): add seamless touch deck when vertical room allows
-    let tabletDeckH = 0;
-    if (vh > vw * 1.1) {
-      const fullWidthCellW = availW / COLS;
-      const fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
-      const remainingH = availH - fullWidthCanvasH;
-      if (remainingH >= 80) {
-        touchDeckVisible = true;
-        tabletDeckH = Math.round(Math.min(144, Math.max(80, remainingH - 8)));
-        availH = Math.max(fullWidthCanvasH, availH - tabletDeckH);
-      }
+    const fullWidthCellW = availW / COLS;
+    const baseCanvasH = (fullWidthCellW / targetRatio) * ROWS;
+    if (availH > baseCanvasH) {
+      const idealRatio = (fullWidthCellW * ROWS) / availH;
+      targetRatio = Math.max(0.48, Math.min(0.605, idealRatio));
     }
-    touchDeck.style.height = touchDeckVisible ? `${tabletDeckH}px` : '';
-    touchDeck.classList.toggle('visible', touchDeckVisible);
   } else {
     touchDeck.style.height = '';
     touchDeck.classList.remove('visible');
@@ -2753,7 +2755,18 @@ settingsOverlay.addEventListener('click', (e) => {
 btnMobSeed.addEventListener('click', () => { cycleSeed({ fromUserGesture: true }); });
 btnMobAuto.addEventListener('click', () => { toggleAutoPlay(); });
 btnMobPhosphor.addEventListener('click', () => { cyclePhosphor(); });
+function syncPerfChrome() {
+  btnMobPerf.innerHTML = `<span class="dot" aria-hidden="true"></span>PERF: ${perfHudEnabled ? 'ON' : 'OFF'}`;
+  btnMobPerf.classList.toggle('off', !perfHudEnabled);
+  btnMobPerf.setAttribute('aria-pressed', String(perfHudEnabled));
+}
+syncPerfChrome();
 btnMobSfx.addEventListener('click', () => { toggleSfx(); });
+btnMobPerf.addEventListener('click', () => {
+  perfHudEnabled = !perfHudEnabled;
+  syncPerfHudElement();
+  syncPerfChrome();
+});
 btnMobInstall.addEventListener('click', () => { void mobileFullscreen?.handleInstallAction(); });
 btnMobClose.addEventListener('click', () => { closeSettings(); });
 

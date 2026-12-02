@@ -660,12 +660,12 @@ final class RenderTests: XCTestCase {
     // MARK: - Narrow 0.485 Portrait Aspect Ratio & 2.5x DPR Glyph Atlas Parity
 
     func testNarrowPortrait0485AtlasAtDpr25And30() {
-        // Tall iPhone portrait reclaims height down to 0.485 cell aspect ratio (e.g. 402pt / 54 cols = 7.444pt cellW)
+        // Tall iPhone portrait reclaims height down to 0.415 cell aspect ratio (e.g. 402pt / 54 cols = 7.444pt cellW)
         let cellW = 402.0 / Double(SimConst.cols)
-        let cellH = cellW / 0.485
+        let cellH = cellW / 0.415
         let fontSize = GlyphAtlasMetal.computeGlyphFontSize(cellW: cellW, cellH: cellH)
-        XCTAssertGreaterThan(fontSize, 8.0, "0.485 portrait font size should stay crisp and width-bound")
-        XCTAssertLessThan(fontSize, cellH * 0.90, "0.485 portrait font size must stay comfortably inside cellH")
+        XCTAssertGreaterThan(fontSize, 8.0, "0.415 portrait font size should stay crisp and width-bound")
+        XCTAssertLessThan(fontSize, cellH * 0.90, "0.415 portrait font size must stay comfortably inside cellH")
 
         for dpr in [2.5, 3.0] {
             let (rgba, m) = GlyphAtlasMetal.bakePixels(
