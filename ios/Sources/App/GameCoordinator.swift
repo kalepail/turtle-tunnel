@@ -96,6 +96,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     public private(set) var touchDeckVisible: Bool = false
     public var canvasFrameInStage: CGRect = .zero
     public var touchDeckFrameInStage: CGRect = .zero
+    private var latestModalHostRect: CGRect = .zero
 
     // Direct zero-Combine callbacks (flushed once per frame, never per coalesced touch)
     public var onActiveFlightChanged: ((Bool) -> Void)?
@@ -344,11 +345,12 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         self.touchDeckVisible = touchDeckVisible
         self.canvasFrameInStage = canvasFrameInStage
         self.touchDeckFrameInStage = touchDeckFrameInStage
+        self.latestModalHostRect = modalHostRect
 
         let chromeChanged =
             chrome.layoutMode != layoutMode ||
             chrome.touchDeckVisible != touchDeckVisible ||
-            chrome.modalHostRect != modalHostRect
+            chrome.modalHostRect != latestModalHostRect
 
         // Auto-pause cleanly if orientation / layout mode shifts mid-flight
         let didAutoPause: Bool
@@ -364,12 +366,14 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
         // Defer @Published chrome mutations out of UIViewController.viewDidLayoutSubviews
         // so SwiftUI never logs "Publishing changes from within view updates is not allowed".
+        // Always read live `self.latestModalHostRect` (never a stale captured parameter) so
+        // rapid flat -> folded -> flat transitions before the queue drains converge to the newest rect.
         if chromeChanged || didAutoPause {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if self.chrome.layoutMode != self.layoutMode { self.chrome.layoutMode = self.layoutMode }
                 if self.chrome.touchDeckVisible != self.touchDeckVisible { self.chrome.touchDeckVisible = self.touchDeckVisible }
-                if self.chrome.modalHostRect != modalHostRect { self.chrome.modalHostRect = modalHostRect }
+                if self.chrome.modalHostRect != self.latestModalHostRect { self.chrome.modalHostRect = self.latestModalHostRect }
                 if didAutoPause { self.syncFlightChrome() }
             }
         }

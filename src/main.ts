@@ -367,7 +367,7 @@ function resizeCanvas() {
   const prevVw = lastViewportW;
   lastViewportW = vw;
   const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-  const isShortLandscape = (vh < 635 || (isCoarse && vh <= 670)) && vw > vh * 1.15;
+  const isShortLandscape = vh < 635 && vw > vh * 1.15;
   const isCompactPortrait = vw < 640 && !isShortLandscape;
   const isTablet = !isShortLandscape && !isCompactPortrait && (vw < 1080 || isCoarse);
 

@@ -775,6 +775,19 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(bookRight.fullWidthMaxY, 32, accuracy: 0.001)
         XCTAssertEqual(bookRight.leftClear, 12, accuracy: 0.001)
         XCTAssertEqual(bookRight.rightClear, 24, accuracy: 0.001)
+
+        // 5. Hypothetical centered island cutout < 60% width ((138,11,126,37) on W=402)
+        // Must route vertically (fullWidthMaxY = 48) and NEVER shrink rightClear onto the badge
+        let centeredCutout = CabinetLayoutMath.resolveTopBandOcclusions(
+            occlusions: [CGRect(x: 138, y: 11, width: 126, height: 37)],
+            paneWidth: 402,
+            maxMinY: 96,
+            baseLeftPad: 12,
+            baseRightPad: 12
+        )
+        XCTAssertEqual(centeredCutout.fullWidthMaxY, 48, accuracy: 0.001)
+        XCTAssertEqual(centeredCutout.leftClear, 12, accuracy: 0.001)
+        XCTAssertEqual(centeredCutout.rightClear, 12, accuracy: 0.001)
     }
 
     func testFoldSplitValidityGuards() {
@@ -790,17 +803,83 @@ final class RenderTests: XCTestCase {
             width: 951,
             height: 951
         ))
-        // Invalid partial Split View intersection (top pane too small: 100 < 160)
+        // Partial Tabletop with 160pt upper pane cannot fit 48pt top bar + 152pt CRT without crossing hinge
+        let tightTabletop = CGRect(x: 0, y: 160, width: 951, height: 11)
         XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
-            division: CGRect(x: 0, y: 100, width: 400, height: 10),
-            width: 400,
-            height: 900
+            division: tightTabletop,
+            width: 951,
+            height: 669,
+            safeTop: 0
         ))
+        XCTAssertEqual(
+            CabinetLayoutMath.singlePlayablePaneIfActiveFold(division: tightTabletop, bounds: CGRect(x: 0, y: 0, width: 951, height: 669)),
+            CGRect(x: 0, y: 171, width: 951, height: 498)
+        )
+        // Partial Book fold (500x669 with left=120pt, hinge=120..144, right=356pt):
+        // Must reject split AND constrain flat layout to unobstructed right pane x=144..500
+        let partialBook = CGRect(x: 120, y: 0, width: 24, height: 669)
+        XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
+            division: partialBook,
+            width: 500,
+            height: 669
+        ))
+        XCTAssertEqual(
+            CabinetLayoutMath.singlePlayablePaneIfActiveFold(division: partialBook, bounds: CGRect(x: 0, y: 0, width: 500, height: 669)),
+            CGRect(x: 144, y: 0, width: 356, height: 669)
+        )
         // Invalid tiny side pane (right pane too small: 90 < 150)
         XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
             division: CGRect(x: 300, y: 0, width: 10, height: 900),
             width: 400,
             height: 900
         ))
+    }
+
+    func testFoldedModalKeyboardIntersection() {
+        // Book pose right pane with keyboard reducing visible height to 560pt -> stays on right pane above keyboard
+        let bookPane = CGRect(x: 481, y: 0, width: 470, height: 951)
+        XCTAssertEqual(
+            CabinetLayoutMath.resolveFoldedModalRect(paneRect: bookPane, visibleSize: CGSize(width: 951, height: 560)),
+            CGRect(x: 481, y: 0, width: 470, height: 560)
+        )
+
+        // Tabletop lower pane covered by software keyboard (visibleSize height 440 < pane minY 481)
+        // -> lifts cleanly into unobstructed full visible area above keyboard
+        let tabletopLower = CGRect(x: 0, y: 481, width: 951, height: 470)
+        XCTAssertEqual(
+            CabinetLayoutMath.resolveFoldedModalRect(paneRect: tabletopLower, visibleSize: CGSize(width: 951, height: 440)),
+            CGRect(x: 0, y: 0, width: 951, height: 440)
+        )
+    }
+
+    @MainActor
+    func testQueuedFlatFoldedFlatLayoutReversalConvergesToLatestModalRect() {
+        let coord = GameCoordinator()
+        let flatCanvas = CGRect(x: 0, y: 50, width: 648, height: 722)
+        let foldedModal = CGRect(x: 0, y: 481, width: 951, height: 470)
+
+        // Simulate flat -> folded -> flat before main queue drains
+        coord.updateViewportMetrics(
+            cssW: 648, cssH: 722, dpr: 2, layoutMode: .tablet, touchDeckVisible: false,
+            canvasFrameInStage: flatCanvas, touchDeckFrameInStage: .zero, modalHostRect: .zero
+        )
+        coord.updateViewportMetrics(
+            cssW: 400, cssH: 380, dpr: 2, layoutMode: .tablet, touchDeckVisible: true,
+            canvasFrameInStage: CGRect(x: 200, y: 50, width: 400, height: 380),
+            touchDeckFrameInStage: foldedModal, modalHostRect: foldedModal
+        )
+        coord.updateViewportMetrics(
+            cssW: 648, cssH: 722, dpr: 2, layoutMode: .tablet, touchDeckVisible: false,
+            canvasFrameInStage: flatCanvas, touchDeckFrameInStage: .zero, modalHostRect: .zero
+        )
+
+        // Drain the main queue and verify obsolete foldedModal is NEVER published
+        let exp = expectation(description: "Drain main queue")
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 2.0)
+
+        XCTAssertEqual(coord.chrome.modalHostRect, .zero, "Stale folded modalHostRect must not overwrite final flat state")
+        XCTAssertEqual(coord.chrome.layoutMode, .tablet)
+        XCTAssertFalse(coord.chrome.touchDeckVisible)
     }
 }

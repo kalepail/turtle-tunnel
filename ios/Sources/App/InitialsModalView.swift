@@ -34,7 +34,19 @@ struct InitialsModalView: View {
                 .opacity(0.80)
                 .ignoresSafeArea()
 
-            VStack(spacing: 10) {
+            ViewThatFits(in: .vertical) {
+                cardContent
+                ScrollView(.vertical, showsIndicators: false) {
+                    cardContent
+                }
+            }
+        }
+        .onAppear { isFocused = true }
+        .accessibilityIdentifier("initialsOverlay")
+    }
+
+    private var cardContent: some View {
+        VStack(spacing: 10) {
                 Text("+==========================+")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(accentColor.opacity(0.78))
@@ -115,8 +127,5 @@ struct InitialsModalView: View {
             .overlay(Rectangle().stroke(accentColor, lineWidth: 1))
             .shadow(color: accentColor.opacity(0.32), radius: 20)
             .padding(16)
-        }
-        .onAppear { isFocused = true }
-        .accessibilityIdentifier("initialsOverlay")
     }
 }

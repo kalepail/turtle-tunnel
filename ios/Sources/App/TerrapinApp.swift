@@ -34,12 +34,13 @@ struct RootGameView: View {
     private func hostModal<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         // Single stable view identity across fold/unfold (never branch with if/else around content(),
         // which would reset @State drafts like InitialsModalView!). Only ignore .container safe areas
-        // so the software keyboard still lifts the initials prompt cleanly in Tabletop/Book poses.
+        // so the software keyboard shrinks geo.size; intersect the folded host pane with geo.size
+        // (falling back to full visible geo.size if keyboard covers the lower Tabletop pane).
         let modalContent = content()
         GeometryReader { geo in
             let rect = coordinator.chrome.modalHostRect
-            let isFolded = rect.width > 120 && rect.height > 120
-            let target = isFolded ? rect : CGRect(origin: .zero, size: geo.size)
+            let target = CabinetLayoutMath.resolveFoldedModalRect(paneRect: rect, visibleSize: geo.size)
+            let isFolded = target != CGRect(origin: .zero, size: geo.size)
             ZStack {
                 Color.black.opacity(isFolded ? 0.45 : 0.0)
                     .ignoresSafeArea(.container)
