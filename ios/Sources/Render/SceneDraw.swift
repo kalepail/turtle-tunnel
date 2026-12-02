@@ -1795,15 +1795,23 @@ public func renderScene(
     if f.touchVisualAlpha > 0.02 && f.isTouchInput && (sim.state == .playing || sim.state == .freeSky) {
         let fx = f.touchCurrLocalX
         let fy = f.touchCurrLocalY
-        if fx >= -20.0 && fx <= cssW + 20.0 && fy >= playTopD * cellH - 20.0 && fy <= SceneDrawConst.playClipBot * cellH + 20.0 {
-            let rThumb = Float(max(12.0, min(24.0, cellH * 1.35)))
+        let ax = f.touchAnchorLocalX
+        let ay = f.touchAnchorLocalY
+        let rThumbD = max(12.0, min(24.0, cellH * 1.35))
+        let minY = playTopD * cellH - rThumbD
+        let maxY = SceneDrawConst.playClipBot * cellH + rThumbD
+        if max(ax, fx) >= -rThumbD && min(ax, fx) <= cssW + rThumbD &&
+            max(ay, fy) >= minY && min(ay, fy) <= maxY {
+            let rThumb = Float(rThumbD)
             let lw = Float(max(1.0, cellH * 0.09))
-            let ax = Float(f.touchAnchorLocalX)
-            let ay = Float(f.touchAnchorLocalY)
             let visA = Float(f.touchVisualAlpha)
-            sink.drawCircle(cx: ax, cy: ay, radius: rThumb * 0.35, segments: 16, color: p.accent, alpha: 0.18 * visA, lineWidth: lw)
-            sink.drawDashedLine(x0: ax, y0: ay, x1: Float(fx), y1: Float(fy), dashPx: 3, gapPx: 4, color: p.accent, alpha: 0.22 * visA, lineWidth: lw)
-            sink.drawCircle(cx: Float(fx), cy: Float(fy), radius: rThumb, segments: 24, color: p.accent, alpha: 0.34 * visA, lineWidth: lw)
+            let dax = Float(ax - sx)
+            let day = Float(ay - sy)
+            let dfx = Float(fx - sx)
+            let dfy = Float(fy - sy)
+            sink.drawCircle(cx: dax, cy: day, radius: rThumb * 0.35, segments: 16, color: p.accent, alpha: 0.18 * visA, lineWidth: lw)
+            sink.drawDashedLine(x0: dax, y0: day, x1: dfx, y1: dfy, dashPx: 3, gapPx: 4, color: p.accent, alpha: 0.22 * visA, lineWidth: lw)
+            sink.drawCircle(cx: dfx, cy: dfy, radius: rThumb, segments: 24, color: p.accent, alpha: 0.34 * visA, lineWidth: lw)
         }
     }
 

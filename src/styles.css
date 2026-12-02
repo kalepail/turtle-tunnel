@@ -653,7 +653,7 @@ html, body {
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.07);
   background:
-    radial-gradient(circle at 50% 45%, rgba(77, 255, 136, 0.05) 0%, rgba(7, 9, 11, 0.85) 75%),
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent) 5.5%, transparent) 0%, rgba(7, 9, 11, 0.85) 75%),
     radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
   background-size: 100% 100%, 16px 16px;
   box-shadow:
@@ -723,6 +723,29 @@ html, body {
 
 .touch-deck-anchor.active {
   opacity: 0.45;
+}
+
+.touch-deck-svg {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  will-change: transform;
+}
+
+.touch-deck-line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  fill: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.touch-deck-line.active {
+  opacity: 0.42;
 }
 
 /* Landscape side-rail helper (only shown in short-landscape mode) */
@@ -1121,7 +1144,7 @@ html, body {
   border-radius: 0;
   background-color: var(--room-bg);
   background-image:
-    radial-gradient(circle at 50% 42%, rgba(77, 255, 136, 0.045) 0%, rgba(12, 16, 21, 0) 72%),
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--accent) 5.5%, transparent) 0%, rgba(12, 16, 21, 0) 72%),
     radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
   background-size: 100% 100%, 16px 16px;
   box-shadow: none;
@@ -1322,6 +1345,7 @@ html, body {
   .hw-btn,
   .quick-btn,
   .touch-deck-hint,
+  .touch-deck-line,
   .touch-deck-puck,
   .touch-deck-anchor { transition: none; }
 }

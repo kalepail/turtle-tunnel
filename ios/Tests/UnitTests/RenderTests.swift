@@ -872,4 +872,48 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(coord.chrome.layoutMode, .tablet)
         XCTAssertFalse(coord.chrome.touchDeckVisible)
     }
+
+    func testCrossBoundaryTouchReticleVisibility() {
+        let sim = TerrapinSim(options: SimOptions(seed: "TERRAPIN-01", initialState: .playing, emitEvents: false))
+        let f = RenderFrameState(sim: sim)
+        f.canvasCssW = 400
+        f.canvasCssH = 672
+        f.cellW = 400.0 / Double(SimConst.cols)
+        f.cellH = 672.0 / Double(SimConst.rows)
+        f.isTouchInput = true
+        f.touchVisualAlpha = 1.0
+        f.pointerActive = false
+
+        let sink = RecordingSceneSink()
+        let state = createSceneState()
+
+        // 1. Both anchor and finger below CRT (inside thumbpad) -> zero CRT reticle draws
+        f.touchAnchorLocalX = 200
+        f.touchAnchorLocalY = 720
+        f.touchCurrLocalX = 230
+        f.touchCurrLocalY = 740
+        _ = renderScene(f, sink: sink, state: state)
+        XCTAssertEqual(sink.circleCount, 0)
+        XCTAssertEqual(sink.dashedLineCount, 0)
+
+        // 2. Start inside CRT, drag down into thumbpad -> CRT still draws anchor + dashed tether
+        sink.reset()
+        f.touchAnchorLocalX = 200
+        f.touchAnchorLocalY = 300
+        f.touchCurrLocalX = 210
+        f.touchCurrLocalY = 740
+        _ = renderScene(f, sink: sink, state: state)
+        XCTAssertEqual(sink.circleCount, 2)
+        XCTAssertEqual(sink.dashedLineCount, 1)
+
+        // 3. Start inside thumbpad, drag up into CRT -> CRT draws incoming dashed tether + finger ring
+        sink.reset()
+        f.touchAnchorLocalX = 200
+        f.touchAnchorLocalY = 740
+        f.touchCurrLocalX = 210
+        f.touchCurrLocalY = 300
+        _ = renderScene(f, sink: sink, state: state)
+        XCTAssertEqual(sink.circleCount, 2)
+        XCTAssertEqual(sink.dashedLineCount, 1)
+    }
 }

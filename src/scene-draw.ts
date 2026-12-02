@@ -1168,14 +1168,21 @@ export function renderScene(
     const rect = sink.getCanvasRect(f);
     const fx = f.touchCurrClientX - rect.left;
     const fy = f.touchCurrClientY - rect.top;
-    if (fx >= -20 && fx <= cssW + 20 && fy >= PLAY_TOP * cellH - 20 && fy <= PLAY_CLIP_BOT * cellH + 20) {
-      const rThumb = Math.max(12, Math.min(24, cellH * 1.35));
+    const ax = f.touchAnchorClientX - rect.left;
+    const ay = f.touchAnchorClientY - rect.top;
+    const rThumb = Math.max(12, Math.min(24, cellH * 1.35));
+    const minY = PLAY_TOP * cellH - rThumb;
+    const maxY = PLAY_CLIP_BOT * cellH + rThumb;
+    if (Math.max(ax, fx) >= -rThumb && Math.min(ax, fx) <= cssW + rThumb &&
+        Math.max(ay, fy) >= minY && Math.min(ay, fy) <= maxY) {
       const lw = Math.max(1, cellH * 0.09);
-      const ax = f.touchAnchorClientX - rect.left;
-      const ay = f.touchAnchorClientY - rect.top;
-      sink.drawCircle(ax, ay, rThumb * 0.35, 16, p.accent, 0.18 * f.touchVisualAlpha, lw);
-      sink.drawDashedLine(ax, ay, fx, fy, 3, 4, p.accent, 0.22 * f.touchVisualAlpha, lw);
-      sink.drawCircle(fx, fy, rThumb, 24, p.accent, 0.34 * f.touchVisualAlpha, lw);
+      const dax = ax - sx;
+      const day = ay - sy;
+      const dfx = fx - sx;
+      const dfy = fy - sy;
+      sink.drawCircle(dax, day, rThumb * 0.35, 16, p.accent, 0.18 * f.touchVisualAlpha, lw);
+      sink.drawDashedLine(dax, day, dfx, dfy, 3, 4, p.accent, 0.22 * f.touchVisualAlpha, lw);
+      sink.drawCircle(dfx, dfy, rThumb, 24, p.accent, 0.34 * f.touchVisualAlpha, lw);
     }
   }
 

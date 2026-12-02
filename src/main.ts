@@ -55,10 +55,10 @@ import type {
 
 const AudioEngine = createAudioEngine();
 
-function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+function byId<T extends Element = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing required DOM element #${id}`);
-  return el as T;
+  return el as unknown as T;
 }
 
 const cabinetWrap = byId<HTMLElement>('cabinetWrap');
@@ -186,6 +186,7 @@ const btnFullscreen = byId<HTMLButtonElement>('btnFullscreen');
 const btnQuickPause = byId<HTMLButtonElement>('btnQuickPause');
 const btnSettings = byId<HTMLButtonElement>('btnSettings');
 const touchDeck = byId<HTMLDivElement>('touchDeck');
+const touchDeckLine = byId<SVGLineElement>('touchDeckLine');
 const touchDeckAnchor = byId<HTMLDivElement>('touchDeckAnchor');
 const touchDeckPuck = byId<HTMLDivElement>('touchDeckPuck');
 const settingsOverlay = byId<HTMLDivElement>('settingsOverlay');
@@ -1352,6 +1353,7 @@ let touchCurrClientY = 0;
 let touchVisualAlpha = 0;
 let deckPuckShouldShow = false;
 let deckPuckLastActive = false;
+let deckLineLastActive = false;
 let deckPuckLastAx = NaN;
 let deckPuckLastAy = NaN;
 let deckPuckLastPx = NaN;
@@ -1416,41 +1418,55 @@ function getCanvasBounds(): DOMRect {
     : canvas.getBoundingClientRect();
 }
 
-// Zero-reflow deck puck renderer: reads ONLY cached touchDeckRect, called once per rAF inside render()
+// Zero-reflow deck puck & tether renderer: reads ONLY cached touchDeckRect, called once per rAF inside render()
 function flushDeckPuckVisual(): void {
   const dr = touchDeckRect;
-  const show = deckPuckShouldShow && touchDeckVisible && lastPointerType === 'touch' && dr !== null;
-  if (!show || !dr) {
+  const activePlay = sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY;
+  const canShow = deckPuckShouldShow && activePlay && touchDeckVisible && lastPointerType === 'touch' && dr !== null;
+  let ax = 0;
+  let ay = 0;
+  let px = 0;
+  let py = 0;
+  let visibleInDeck = false;
+  if (canShow && dr) {
+    ax = Math.round((touchAnchorClientX - dr.left) * 10) / 10;
+    ay = Math.round((touchAnchorClientY - dr.top) * 10) / 10;
+    px = Math.round((touchCurrClientX - dr.left) * 10) / 10;
+    py = Math.round((touchCurrClientY - dr.top) * 10) / 10;
+    const pad = 38;
+    visibleInDeck =
+      Math.max(ax, px) >= -pad && Math.min(ax, px) <= dr.width + pad &&
+      Math.max(ay, py) >= -pad && Math.min(ay, py) <= dr.height + pad;
+  }
+  if (!visibleInDeck) {
     if (deckPuckLastActive) {
       touchDeckPuck.classList.remove('active');
       touchDeckAnchor.classList.remove('active');
+      if (deckLineLastActive) {
+        touchDeckLine.classList.remove('active');
+        deckLineLastActive = false;
+      }
       deckPuckLastActive = false;
       deckPuckLastAx = NaN;
     }
     return;
   }
-  const inDeck = touchCurrClientY >= dr.top - 10 && touchCurrClientY <= dr.bottom + 10 &&
-                 touchCurrClientX >= dr.left - 10 && touchCurrClientX <= dr.right + 10;
-  if (!inDeck) {
-    if (deckPuckLastActive) {
-      touchDeckPuck.classList.remove('active');
-      touchDeckAnchor.classList.remove('active');
-      deckPuckLastActive = false;
-      deckPuckLastAx = NaN;
-    }
-    return;
-  }
-  const ax = Math.round(Math.max(8, Math.min(dr.width - 8, touchAnchorClientX - dr.left)) * 10) / 10;
-  const ay = Math.round(Math.max(8, Math.min(dr.height - 8, touchAnchorClientY - dr.top)) * 10) / 10;
-  const px = Math.round(Math.max(12, Math.min(dr.width - 12, touchCurrClientX - dr.left)) * 10) / 10;
-  const py = Math.round(Math.max(12, Math.min(dr.height - 12, touchCurrClientY - dr.top)) * 10) / 10;
   if (ax !== deckPuckLastAx || ay !== deckPuckLastAy || px !== deckPuckLastPx || py !== deckPuckLastPy) {
     touchDeckAnchor.style.transform = `translate3d(${ax}px, ${ay}px, 0)`;
     touchDeckPuck.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+    touchDeckLine.setAttribute('x1', String(ax));
+    touchDeckLine.setAttribute('y1', String(ay));
+    touchDeckLine.setAttribute('x2', String(px));
+    touchDeckLine.setAttribute('y2', String(py));
     deckPuckLastAx = ax;
     deckPuckLastAy = ay;
     deckPuckLastPx = px;
     deckPuckLastPy = py;
+  }
+  const showLine = Math.hypot(px - ax, py - ay) > 1;
+  if (showLine !== deckLineLastActive) {
+    touchDeckLine.classList.toggle('active', showLine);
+    deckLineLastActive = showLine;
   }
   if (!deckPuckLastActive) {
     touchDeckAnchor.classList.add('active');

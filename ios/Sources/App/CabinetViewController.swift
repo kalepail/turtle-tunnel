@@ -63,7 +63,9 @@ public final class CabinetViewController: UIViewController {
     private var cancellables: Set<AnyCancellable> = []
     private var isInActiveFlight: Bool = false
     private var lastDrawableSize: CGSize = .zero
-    private var lastDeckPuckVisible: Bool = false
+    private var lastDeckAlpha: CGFloat = 0
+    private var lastDeckAnchor: CGPoint = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
+    private var lastDeckPuck: CGPoint = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
 
     private let stageView = TouchStageView()
     private let housingView = UIView()
@@ -81,8 +83,11 @@ public final class CabinetViewController: UIViewController {
     private let mtkView = MTKView()
 
     private let touchDeckView = UIView()
+    private let deckDotsLayer = CALayer()
+    private let deckGlowLayer = CAGradientLayer()
     private let touchDeckHairline = UIView()
     private let touchDeckHint = UILabel()
+    private let deckLineLayer = CAShapeLayer()
     private let deckAnchorView = UIView()
     private let deckPuckView = UIView()
 
@@ -284,13 +289,21 @@ public final class CabinetViewController: UIViewController {
         mtkView.accessibilityIdentifier = "crtCanvas"
         crtScreenView.addSubview(mtkView)
 
-        touchDeckView.backgroundColor = UIColor(red: 10.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1.0)
+        touchDeckView.backgroundColor = UIColor(red: 12.0 / 255.0, green: 16.0 / 255.0, blue: 21.0 / 255.0, alpha: 1.0)
         touchDeckView.layer.cornerRadius = 0
         touchDeckView.layer.borderWidth = 0
         touchDeckView.clipsToBounds = true
         touchDeckView.isUserInteractionEnabled = false
         touchDeckView.accessibilityIdentifier = "touchDeck"
         housingView.addSubview(touchDeckView)
+
+        deckDotsLayer.backgroundColor = UIColor(patternImage: Self.makeDeckDotTile()).cgColor
+        touchDeckView.layer.addSublayer(deckDotsLayer)
+
+        deckGlowLayer.type = .radial
+        deckGlowLayer.startPoint = CGPoint(x: 0.5, y: 0.42)
+        deckGlowLayer.endPoint = CGPoint(x: 1.0, y: 1.12)
+        touchDeckView.layer.addSublayer(deckGlowLayer)
 
         touchDeckHairline.backgroundColor = UIColor.white.withAlphaComponent(0.08)
         touchDeckHairline.isUserInteractionEnabled = false
@@ -302,6 +315,12 @@ public final class CabinetViewController: UIViewController {
         touchDeckHint.textAlignment = .center
         touchDeckView.addSubview(touchDeckHint)
 
+        deckLineLayer.fillColor = nil
+        deckLineLayer.lineWidth = 1.5
+        deckLineLayer.lineDashPattern = [3, 4]
+        deckLineLayer.opacity = 0
+        touchDeckView.layer.addSublayer(deckLineLayer)
+
         deckAnchorView.frame = CGRect(x: -100, y: -100, width: 12, height: 12)
         deckAnchorView.layer.cornerRadius = 6
         deckAnchorView.layer.borderWidth = 1
@@ -311,6 +330,10 @@ public final class CabinetViewController: UIViewController {
         deckPuckView.frame = CGRect(x: -100, y: -100, width: 44, height: 44)
         deckPuckView.layer.cornerRadius = 22
         deckPuckView.layer.borderWidth = 1.5
+        deckPuckView.layer.shadowOpacity = 0.14
+        deckPuckView.layer.shadowRadius = 7
+        deckPuckView.layer.shadowOffset = .zero
+        deckPuckView.layer.shadowPath = UIBezierPath(ovalIn: deckPuckView.bounds).cgPath
         deckPuckView.alpha = 0
         touchDeckView.addSubview(deckPuckView)
 
@@ -319,6 +342,16 @@ public final class CabinetViewController: UIViewController {
         stateProbeLabel.isUserInteractionEnabled = false
         stateProbeLabel.accessibilityIdentifier = "stateProbe"
         view.addSubview(stateProbeLabel)
+    }
+
+    private static func makeDeckDotTile() -> UIImage {
+        let size = CGSize(width: 16, height: 16)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.withAlphaComponent(0.065).setFill()
+            ctx.cgContext.fillEllipse(in: CGRect(x: 7, y: 7, width: 2, height: 2))
+        }
     }
 
     private func configureQuickButton(_ btn: UIButton, title: String, identifier: String) {
@@ -341,21 +374,47 @@ public final class CabinetViewController: UIViewController {
             }
         }
 
-        coordinator.onDeckPuckUpdate = { [weak self] visible, anchor, puck in
+        coordinator.onDeckPuckUpdate = { [weak self] alpha, anchor, puck in
             guard let self else { return }
-            if visible {
-                self.deckAnchorView.center = anchor
-                self.deckPuckView.center = puck
-                if !self.lastDeckPuckVisible {
-                    self.deckAnchorView.alpha = 0.45
-                    self.deckPuckView.alpha = 0.85
-                    self.lastDeckPuckVisible = true
-                }
-            } else if self.lastDeckPuckVisible {
+            if alpha <= 0.001 {
+                guard self.lastDeckAlpha > 0.001 else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 self.deckAnchorView.alpha = 0
                 self.deckPuckView.alpha = 0
-                self.lastDeckPuckVisible = false
+                self.deckLineLayer.opacity = 0
+                CATransaction.commit()
+                self.lastDeckAlpha = 0
+                self.lastDeckAnchor = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
+                self.lastDeckPuck = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
+                return
             }
+
+            let moved = (anchor != self.lastDeckAnchor || puck != self.lastDeckPuck)
+            let alphaChanged = abs(alpha - self.lastDeckAlpha) > 0.004
+            guard moved || alphaChanged else { return }
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if moved {
+                self.deckAnchorView.center = anchor
+                self.deckPuckView.center = puck
+                if hypot(puck.x - anchor.x, puck.y - anchor.y) > 1.0 {
+                    let path = CGMutablePath()
+                    path.move(to: anchor)
+                    path.addLine(to: puck)
+                    self.deckLineLayer.path = path
+                } else {
+                    self.deckLineLayer.path = nil
+                }
+                self.lastDeckAnchor = anchor
+                self.lastDeckPuck = puck
+            }
+            self.deckAnchorView.alpha = 0.45 * alpha
+            self.deckPuckView.alpha = 0.85 * alpha
+            self.deckLineLayer.opacity = Float(0.42 * alpha)
+            self.lastDeckAlpha = alpha
+            CATransaction.commit()
         }
 
         coordinator.onProbeUpdate = { [weak self] summary in
@@ -390,9 +449,17 @@ public final class CabinetViewController: UIViewController {
         view.backgroundColor = crtBg
         wellView.backgroundColor = crtBg
         crtScreenView.backgroundColor = crtBg
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        deckGlowLayer.colors = [
+            accent.withAlphaComponent(0.055).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        deckLineLayer.strokeColor = accent.cgColor
         deckAnchorView.layer.borderColor = accent.cgColor
         deckPuckView.layer.borderColor = accent.cgColor
-        deckPuckView.backgroundColor = accent.withAlphaComponent(0.16)
+        deckPuckView.layer.shadowColor = accent.cgColor
+        CATransaction.commit()
 
         let compact = (s.layoutMode == .portrait || s.layoutMode == .landscape)
         let usesNotchEars = (s.layoutMode == .portrait && view.safeAreaInsets.top >= 44)
@@ -401,7 +468,7 @@ public final class CabinetViewController: UIViewController {
 
         quickPauseBtn.setTitle(s.gameState == .paused ? ">" : "||", for: .normal)
         quickPauseBtn.setTitleColor(s.gameState == .paused ? accent : UIColor(red: 0.78, green: 0.83, blue: 0.87, alpha: 1.0), for: .normal)
-        touchDeckHint.alpha = (s.gameState == .playing) ? 0.22 : 0.52
+        touchDeckHint.alpha = (s.gameState == .playing || s.gameState == .freeSky) ? 0.22 : 0.52
     }
 
     // MARK: - Unified Frameless, Edgeless Adaptive Layout (Phones, Tablets & iPhone Duo)
@@ -883,6 +950,18 @@ public final class CabinetViewController: UIViewController {
 
         let canvasInStage = crtScreenView.convert(crtScreenView.bounds, to: stageView)
         let deckInStage = touchDeckView.isHidden ? .zero : touchDeckView.convert(touchDeckView.bounds, to: stageView)
+
+        if !touchDeckView.isHidden {
+            let deckBounds = touchDeckView.bounds
+            if deckDotsLayer.frame != deckBounds {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                deckDotsLayer.frame = deckBounds
+                deckGlowLayer.frame = deckBounds
+                deckLineLayer.frame = deckBounds
+                CATransaction.commit()
+            }
+        }
 
         coordinator.updateViewportMetrics(
             cssW: cssW,

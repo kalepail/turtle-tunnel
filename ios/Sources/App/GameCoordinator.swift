@@ -100,7 +100,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     // Direct zero-Combine callbacks (flushed once per frame, never per coalesced touch)
     public var onActiveFlightChanged: ((Bool) -> Void)?
-    public var onDeckPuckUpdate: ((_ visible: Bool, _ anchor: CGPoint, _ puck: CGPoint) -> Void)?
+    public var onDeckPuckUpdate: ((_ alpha: CGFloat, _ anchor: CGPoint, _ puck: CGPoint) -> Void)?
     public var onProbeUpdate: ((String) -> Void)?
     public var onInitialsDismissed: (() -> Void)?
 
@@ -156,7 +156,6 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     private var touchAnchorStage = CGPoint.zero
     private var touchCurrStage = CGPoint.zero
     private var touchVisualAlpha: Double = 0
-    private var deckPuckShouldShow: Bool = false
 
     // Visual FX scalars (collections live directly on frameState to avoid CoW copies!)
     private let maxParticles: Int = 96
@@ -810,20 +809,17 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 primaryTouchId = nil
                 pendingReleaseFlush = false
                 hasUnsteppedPointerMove = false
-                deckPuckShouldShow = false
                 continue
             }
 
             if hasUnsteppedPointerMove {
                 pendingReleaseFlush = true
                 primaryTouchId = nil
-                deckPuckShouldShow = false
             } else {
                 pointerActive = false
                 primaryTouchId = nil
                 pendingReleaseFlush = false
                 hasUnsteppedPointerMove = false
-                deckPuckShouldShow = false
             }
         }
     }
@@ -858,7 +854,6 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         pointerTargetX = baseX
         pointerTargetY = baseY
         if isTouch { touchVisualAlpha = 1.0 }
-        deckPuckShouldShow = true
     }
 
     private func reanchorActivePointerToTurtle() {
@@ -871,7 +866,6 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         hasUnsteppedPointerMove = true
         syncLockedRelativeTarget()
         if isTouchInput { touchVisualAlpha = 1.0 }
-        deckPuckShouldShow = true
     }
 
     private func syncLockedRelativeTarget() {
@@ -915,24 +909,29 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             pendingReleaseFlush = false
             pointerActive = false
             primaryTouchId = nil
-            deckPuckShouldShow = false
         }
     }
 
     private func flushDeckPuckOncePerFrame() {
         let dr = touchDeckFrameInStage
-        let inDeck = deckPuckShouldShow && touchDeckVisible && isTouchInput && dr.width > 10 &&
-            touchCurrStage.x >= dr.minX - 10 && touchCurrStage.x <= dr.maxX + 10 &&
-            touchCurrStage.y >= dr.minY - 10 && touchCurrStage.y <= dr.maxY + 10
-        if !inDeck {
-            onDeckPuckUpdate?(false, .zero, .zero)
+        let activePlay = (sim.state == .playing || sim.state == .freeSky)
+        guard activePlay && touchDeckVisible && isTouchInput && touchVisualAlpha > 0.02 && dr.width > 10 else {
+            onDeckPuckUpdate?(0, .zero, .zero)
             return
         }
-        let ax = max(8, min(dr.width - 8, touchAnchorStage.x - dr.minX))
-        let ay = max(8, min(dr.height - 8, touchAnchorStage.y - dr.minY))
-        let px = max(12, min(dr.width - 12, touchCurrStage.x - dr.minX))
-        let py = max(12, min(dr.height - 12, touchCurrStage.y - dr.minY))
-        onDeckPuckUpdate?(true, CGPoint(x: ax, y: ay), CGPoint(x: px, y: py))
+        let ax = touchAnchorStage.x - dr.minX
+        let ay = touchAnchorStage.y - dr.minY
+        let px = touchCurrStage.x - dr.minX
+        let py = touchCurrStage.y - dr.minY
+        let pad: CGFloat = 38
+        let visibleInDeck =
+            max(ax, px) >= -pad && min(ax, px) <= dr.width + pad &&
+            max(ay, py) >= -pad && min(ay, py) <= dr.height + pad
+        guard visibleInDeck else {
+            onDeckPuckUpdate?(0, .zero, .zero)
+            return
+        }
+        onDeckPuckUpdate?(CGFloat(touchVisualAlpha), CGPoint(x: ax, y: ay), CGPoint(x: px, y: py))
     }
 
     public func clearAllInputs() {
@@ -947,8 +946,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         pointerActive = false
         pendingReleaseFlush = false
         hasUnsteppedPointerMove = false
-        deckPuckShouldShow = false
-        onDeckPuckUpdate?(false, .zero, .zero)
+        touchVisualAlpha = 0
+        onDeckPuckUpdate?(0, .zero, .zero)
     }
 
     // MARK: - CADisplayLink & MTKViewDelegate (Exact V3 Fixed-Step Loop)
