@@ -550,24 +550,19 @@ public final class CabinetViewController: UIViewController {
 
         // Active fold layout (iPhone Duo Tabletop / Book pose via UIView.ReservedRegion.Kind.division).
         // Only split when both panes have playable room (guards against partial Split View intersections).
-        if let div = regions.activeDivision, div.width > 1, div.height > 1 {
-            let isHoriz = div.width > div.height
-            let hasValidSplit = isHoriz
-                ? (Double(div.minY) >= 160 && (H - Double(div.maxY)) >= 120)
-                : (Double(div.minX) >= 170 && (W - Double(div.maxX)) >= 150)
-            if hasValidSplit {
-                layoutFoldedCabinet(W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
-                return
-            }
+        if let div = regions.activeDivision, CabinetLayoutMath.hasValidFoldSplit(division: div, width: W, height: H) {
+            layoutFoldedCabinet(W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
+            return
         }
 
         // Determine unified layout mode from FULL edge-to-edge bounds (never shrinking by iPhone Duo's
         // 84pt empty side-bar safeAreaInset when status bar is hidden!).
         // Honor regular horizontalSizeClass so iPhone Duo flat inner portrait (669x951) keeps the full 6-button bezel.
-        let isShortLandscape = (H < 635) && (W > H * 1.15)
-        let isRegularWidth = (traitCollection.horizontalSizeClass == .regular)
-        let isCompactPortrait = !isShortLandscape && (W < 640 || (!isRegularWidth && W < 680))
-        let mode: LayoutMode = isShortLandscape ? .landscape : (isCompactPortrait ? .portrait : .tablet)
+        let mode = CabinetLayoutMath.classifyLayoutMode(
+            width: W,
+            height: H,
+            isRegularWidth: traitCollection.horizontalSizeClass == .regular
+        )
 
         var cssW: Double = 320
         var cssH: Double = 400
@@ -627,43 +622,24 @@ public final class CabinetViewController: UIViewController {
             controlsBar.isHidden = true
         } else if mode == .portrait {
             // Portrait Full-Bleed: phones (SE, Notch, Dynamic Island) + iPhone Duo Outer Portrait.
-            // Split top-band occlusions into:
-            //   1) Full-width bands (occ.width >= 60% W: iOS 27.2 Notch/Dynamic Island/Live Activity/window bar)
-            //      -> push the slim 38pt controls row strictly below the band while topBarView bleeds from y=0.
-            //   2) Corner occlusions (occ.width < 60% W: e.g. iPhone Duo outer corner camera (382,0,84,82))
-            //      -> clear horizontally inside the bar and keep CRT below occ.maxY.
-            let topBandOcclusions = regions.occlusions.filter { Double($0.minY) < 96 && Double($0.maxY) > 2 }
-            var fullWidthTopMaxY = 0.0
-            var cornerOcclusions: [CGRect] = []
-            for occ in topBandOcclusions {
-                if Double(occ.width) >= W * 0.60 {
-                    fullWidthTopMaxY = max(fullWidthTopMaxY, Double(occ.maxY))
-                } else {
-                    cornerOcclusions.append(occ)
-                }
-            }
+            let occResult = CabinetLayoutMath.resolveTopBandOcclusions(
+                occlusions: regions.occlusions,
+                paneWidth: W,
+                maxMinY: 96,
+                baseLeftPad: 12.0,
+                baseRightPad: Double(safe.right) >= 40 ? 22.0 : 12.0
+            )
 
             let rowH = 38.0
-            let topPad = max(fullWidthTopMaxY, safeTop > 0 ? safeTop : 4.0)
-            let cornerMaxY = cornerOcclusions.map { Double($0.maxY) }.max() ?? 0.0
+            let topPad = max(occResult.fullWidthMaxY, safeTop > 0 ? safeTop : 4.0)
+            let cornerMaxY = occResult.cornerMaxY
             let topBarH = max(topPad + rowH, cornerMaxY > 0 ? ceil(cornerMaxY) + 2.0 : 0.0)
 
             topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
             topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
 
-            var leftClear = 12.0
-            var rightClear = 12.0
-            for occ in cornerOcclusions {
-                if Double(occ.midX) < W * 0.5 {
-                    leftClear = max(leftClear, Double(occ.maxX) + 8)
-                } else {
-                    rightClear = max(rightClear, (W - Double(occ.minX)) + 8)
-                }
-            }
-            // Extra corner clearance on curved wide outer displays (e.g. iPhone Duo 59pt right corner)
-            if Double(safe.right) >= 40 && rightClear < 22 {
-                rightClear = 22
-            }
+            let leftClear = occResult.leftClear
+            let rightClear = occResult.rightClear
 
             quickPauseBtn.isHidden = false
             sysBtn.isHidden = false
@@ -742,22 +718,18 @@ public final class CabinetViewController: UIViewController {
             // Wide / Tablet / iPhone Duo Inner Flat: Full-Bleed Edge-to-Edge Arcade Cabinet
             // Respect full-width top occlusions (e.g., iPadOS 26/27 Windowed Apps traffic-light bar (0,0,W,32))
             // and corner occlusions (e.g., active inner camera) so controls never collide.
-            let tabletTopOccs = regions.occlusions.filter { Double($0.minY) < 84 && Double($0.maxY) > 2 }
-            var fullWidthTopMaxY = 0.0
-            var leftPad = 14.0
-            var rightPad = 14.0
-            for occ in tabletTopOccs {
-                if Double(occ.width) >= W * 0.60 {
-                    fullWidthTopMaxY = max(fullWidthTopMaxY, Double(occ.maxY))
-                } else if Double(occ.midX) < W * 0.5 {
-                    leftPad = max(leftPad, Double(occ.maxX) + 8)
-                } else {
-                    rightPad = max(rightPad, (W - Double(occ.minX)) + 8)
-                }
-            }
-            let topPad = max(10, max(safeTop, fullWidthTopMaxY))
+            let occResult = CabinetLayoutMath.resolveTopBandOcclusions(
+                occlusions: regions.occlusions,
+                paneWidth: W,
+                maxMinY: 84,
+                baseLeftPad: 14.0,
+                baseRightPad: 14.0
+            )
+            let leftPad = occResult.leftClear
+            let rightPad = occResult.rightClear
+            let topPad = max(10, max(safeTop, occResult.fullWidthMaxY))
             let topRowH = 38.0
-            let topBarH = topPad + topRowH
+            let topBarH = max(topPad + topRowH, occResult.cornerMaxY > 0 ? ceil(occResult.cornerMaxY) + 2.0 : 0.0)
             let botPad = max(10, safeBottom)
             let controlsBarH = 44.0
 
@@ -843,23 +815,18 @@ public final class CabinetViewController: UIViewController {
             // Tabletop / Clamshell: Upper pane = pure unobstructed CRT, Lower pane = Touch Deck + Hardware Console
             let topPaneH = max(160, Double(division.minY))
             let topRowH = 34.0
-            let topBandOccs = occlusions.filter { Double($0.minY) < max(14, safeTop) + topRowH + 8 }
-            var fullWidthTopMaxY = 0.0
             // 24pt side inset clears iPhone Duo Inner's 55pt symmetric top corners
-            var leftPad = 24.0
-            var rightPad = 24.0
-            var cornerMaxY = 0.0
-            for occ in topBandOccs {
-                if Double(occ.width) >= W * 0.60 {
-                    fullWidthTopMaxY = max(fullWidthTopMaxY, Double(occ.maxY))
-                } else {
-                    cornerMaxY = max(cornerMaxY, Double(occ.maxY))
-                    if Double(occ.midX) < W * 0.5 { leftPad = max(leftPad, Double(occ.maxX) + 8) }
-                    else { rightPad = max(rightPad, (W - Double(occ.minX)) + 8) }
-                }
-            }
-            let topPad = max(14, max(safeTop, fullWidthTopMaxY))
-            let topBarH = max(topPad + topRowH, cornerMaxY > 0 ? ceil(cornerMaxY) + 4.0 : 0.0)
+            let occResult = CabinetLayoutMath.resolveTopBandOcclusions(
+                occlusions: occlusions,
+                paneWidth: W,
+                maxMinY: max(14, safeTop) + topRowH + 8,
+                baseLeftPad: 24.0,
+                baseRightPad: 24.0
+            )
+            let leftPad = occResult.leftClear
+            let rightPad = occResult.rightClear
+            let topPad = max(14, max(safeTop, occResult.fullWidthMaxY))
+            let topBarH = max(topPad + topRowH, occResult.cornerMaxY > 0 ? ceil(occResult.cornerMaxY) + 4.0 : 0.0)
 
             topBarView.frame = CGRect(x: 0, y: 0, width: W, height: topBarH)
             topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: W, height: hairlineH)
@@ -905,28 +872,32 @@ public final class CabinetViewController: UIViewController {
             let rightPaneX = Double(division.maxX)
             let rightPaneW = max(150, W - rightPaneX)
 
-            let topPad = max(14, safeTop)
             let rowH = 38.0
-            let rightTopOccs = occlusions.filter { Double($0.minY) < topPad + rowH + 8 && Double($0.maxX) > rightPaneX }
-            let rightOccMaxY = rightTopOccs.map { Double($0.maxY) }.max() ?? 0.0
-            let topBarH = max(topPad + rowH, rightOccMaxY > 0 ? ceil(rightOccMaxY) + 4.0 : 0.0)
-            var rightPad = 24.0
-            for occ in rightTopOccs {
-                rightPad = max(rightPad, (W - Double(occ.minX)) + 8)
-            }
+            let rightOcc = CabinetLayoutMath.resolveTopBandOcclusions(
+                occlusions: occlusions,
+                paneMinX: rightPaneX,
+                paneWidth: rightPaneW,
+                maxMinY: max(14, safeTop) + rowH + 8,
+                baseLeftPad: 12.0,
+                baseRightPad: 24.0
+            )
+            let topPad = max(14, max(safeTop, rightOcc.fullWidthMaxY))
+            let topBarH = max(topPad + rowH, rightOcc.cornerMaxY > 0 ? ceil(rightOcc.cornerMaxY) + 4.0 : 0.0)
+            let rightPad = rightOcc.rightClear
 
             topBarView.frame = CGRect(x: rightPaneX, y: 0, width: rightPaneW, height: topBarH)
             topBarHairline.frame = CGRect(x: 0, y: topBarH - hairlineH, width: rightPaneW, height: hairlineH)
             let cy = topBarH - rowH * 0.5
-            brandBadge.frame = CGRect(x: 12, y: cy - 11, width: 48, height: 22)
-            powerLed.frame = CGRect(x: 66, y: cy - 3.5, width: 7, height: 7)
+            brandBadge.frame = CGRect(x: rightOcc.leftClear, y: cy - 11, width: 48, height: 22)
+            powerLed.frame = CGRect(x: Double(brandBadge.frame.maxX) + 6, y: cy - 3.5, width: 7, height: 7)
             quickPauseBtn.isHidden = false
             sysBtn.isHidden = false
             quickPauseBtn.hitSlop = UIEdgeInsets(top: -10, left: -8, bottom: -10, right: -2)
             sysBtn.hitSlop = UIEdgeInsets(top: -10, left: -2, bottom: -10, right: -10)
             sysBtn.frame = CGRect(x: rightPaneW - rightPad - 48, y: cy - 17, width: 48, height: 34)
             quickPauseBtn.frame = CGRect(x: Double(sysBtn.frame.minX) - 6 - 42, y: cy - 17, width: 42, height: 34)
-            seedLabel.frame = CGRect(x: 78, y: cy - 11, width: max(36, Double(quickPauseBtn.frame.minX) - 84), height: 22)
+            let seedX = Double(powerLed.frame.maxX) + 5
+            seedLabel.frame = CGRect(x: seedX, y: cy - 11, width: max(36, Double(quickPauseBtn.frame.minX) - seedX - 6), height: 22)
             seedLabel.textAlignment = .left
 
             let leftTopOccMaxY = occlusions
@@ -1003,4 +974,75 @@ public final class CabinetViewController: UIViewController {
     @objc private func handleSfx() { coordinator.toggleSfx() }
     @objc private func handlePause() { coordinator.togglePause() }
     @objc private func handlePerf() { coordinator.togglePerfHud() }
+}
+
+// MARK: - Pure Frameless Layout & Occlusion Math (Shared by CabinetViewController & Unit Tests)
+
+struct TopBandOcclusionResult: Equatable {
+    let fullWidthMaxY: Double
+    let cornerMaxY: Double
+    let leftClear: Double
+    let rightClear: Double
+}
+
+enum CabinetLayoutMath {
+    static func classifyLayoutMode(
+        width: Double,
+        height: Double,
+        isRegularWidth: Bool
+    ) -> LayoutMode {
+        let isShortLandscape = (height < 635) && (width > height * 1.15)
+        let isCompactPortrait = !isShortLandscape && (width < 640 || (!isRegularWidth && width < 680))
+        return isShortLandscape ? .landscape : (isCompactPortrait ? .portrait : .tablet)
+    }
+
+    static func hasValidFoldSplit(division: CGRect, width: Double, height: Double) -> Bool {
+        guard division.width > 1, division.height > 1 else { return false }
+        let isHoriz = division.width > division.height
+        return isHoriz
+            ? (Double(division.minY) >= 160 && (height - Double(division.maxY)) >= 120)
+            : (Double(division.minX) >= 170 && (width - Double(division.maxX)) >= 150)
+    }
+
+    static func resolveTopBandOcclusions(
+        occlusions: [CGRect],
+        paneMinX: Double = 0,
+        paneWidth: Double,
+        maxMinY: Double,
+        baseLeftPad: Double,
+        baseRightPad: Double
+    ) -> TopBandOcclusionResult {
+        let paneMaxX = paneMinX + paneWidth
+        var fullWidthMaxY = 0.0
+        var cornerMaxY = 0.0
+        var leftClear = baseLeftPad
+        var rightClear = baseRightPad
+
+        for occ in occlusions {
+            guard Double(occ.minY) < maxMinY, Double(occ.maxY) > 2 else { continue }
+            let clippedMinX = max(paneMinX, Double(occ.minX))
+            let clippedMaxX = min(paneMaxX, Double(occ.maxX))
+            let clippedW = clippedMaxX - clippedMinX
+            guard clippedW > 1 else { continue }
+
+            if clippedW >= paneWidth * 0.60 {
+                fullWidthMaxY = max(fullWidthMaxY, Double(occ.maxY))
+            } else {
+                cornerMaxY = max(cornerMaxY, Double(occ.maxY))
+                let localMidX = ((clippedMinX + clippedMaxX) * 0.5) - paneMinX
+                if localMidX < paneWidth * 0.5 {
+                    leftClear = max(leftClear, (clippedMaxX - paneMinX) + 8.0)
+                } else {
+                    rightClear = max(rightClear, (paneMaxX - clippedMinX) + 8.0)
+                }
+            }
+        }
+
+        return TopBandOcclusionResult(
+            fullWidthMaxY: fullWidthMaxY,
+            cornerMaxY: cornerMaxY,
+            leftClear: leftClear,
+            rightClear: rightClear
+        )
+    }
 }

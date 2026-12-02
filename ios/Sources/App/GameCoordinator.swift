@@ -345,17 +345,33 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         self.canvasFrameInStage = canvasFrameInStage
         self.touchDeckFrameInStage = touchDeckFrameInStage
 
-        if chrome.layoutMode != layoutMode { chrome.layoutMode = layoutMode }
-        if chrome.touchDeckVisible != touchDeckVisible { chrome.touchDeckVisible = touchDeckVisible }
-        if chrome.modalHostRect != modalHostRect { chrome.modalHostRect = modalHostRect }
+        let chromeChanged =
+            chrome.layoutMode != layoutMode ||
+            chrome.touchDeckVisible != touchDeckVisible ||
+            chrome.modalHostRect != modalHostRect
 
         // Auto-pause cleanly if orientation / layout mode shifts mid-flight
+        let didAutoPause: Bool
         if prevW > 0 && sim.state == .playing && !isAutoPlay &&
             (layoutMode != prevLayout || abs(self.canvasCssW - prevW) >= 100) {
             clearAllInputs()
             sim.state = .paused
             audio.setMusicMode(.paused)
-            syncFlightChrome()
+            didAutoPause = true
+        } else {
+            didAutoPause = false
+        }
+
+        // Defer @Published chrome mutations out of UIViewController.viewDidLayoutSubviews
+        // so SwiftUI never logs "Publishing changes from within view updates is not allowed".
+        if chromeChanged || didAutoPause {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.chrome.layoutMode != self.layoutMode { self.chrome.layoutMode = self.layoutMode }
+                if self.chrome.touchDeckVisible != self.touchDeckVisible { self.chrome.touchDeckVisible = self.touchDeckVisible }
+                if self.chrome.modalHostRect != modalHostRect { self.chrome.modalHostRect = modalHostRect }
+                if didAutoPause { self.syncFlightChrome() }
+            }
         }
 
         markRenderDirty()

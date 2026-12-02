@@ -656,4 +656,151 @@ final class RenderTests: XCTestCase {
             "Consecutive MTKView.draw() calls must acquire distinct CAMetalDrawable instances to prevent Apple Silicon IOFence deadlocks"
         )
     }
+
+    // MARK: - Narrow 0.485 Portrait Aspect Ratio & 2.5x DPR Glyph Atlas Parity
+
+    func testNarrowPortrait0485AtlasAtDpr25And30() {
+        // Tall iPhone portrait reclaims height down to 0.485 cell aspect ratio (e.g. 402pt / 54 cols = 7.444pt cellW)
+        let cellW = 402.0 / Double(SimConst.cols)
+        let cellH = cellW / 0.485
+        let fontSize = GlyphAtlasMetal.computeGlyphFontSize(cellW: cellW, cellH: cellH)
+        XCTAssertGreaterThan(fontSize, 8.0, "0.485 portrait font size should stay crisp and width-bound")
+        XCTAssertLessThan(fontSize, cellH * 0.90, "0.485 portrait font size must stay comfortably inside cellH")
+
+        for dpr in [2.5, 3.0] {
+            let (rgba, m) = GlyphAtlasMetal.bakePixels(
+                cellW: cellW,
+                cellH: cellH,
+                dpr: dpr,
+                fontSize: fontSize,
+                glowScale: 1.0
+            )
+            XCTAssertEqual(rgba.count, m.atlasW * m.atlasH * 4)
+            XCTAssertLessThan(m.tightDrawW, m.glyphDrawW)
+            XCTAssertLessThan(m.tightDrawH, m.glyphDrawH)
+
+            // Verify representative wide & tall ASCII glyphs ('#', 'W', 'M', '@') bake non-empty crisp + bloom channels
+            for ch in [35, 87, 77, 64] {
+                let slot = ch - 32
+                let sCol = slot % GlyphAtlasMetal.atlasCols
+                let sRow = slot / GlyphAtlasMetal.atlasCols
+                let ox = sCol * m.slotPxW
+                let oy = sRow * m.slotPxH
+                var rCount = 0
+                var gCount = 0
+                var bCount = 0
+                for y in 0..<m.slotPxH {
+                    for x in 0..<m.slotPxW {
+                        let idx = ((oy + y) * m.atlasW + (ox + x)) * 4
+                        if rgba[idx] > 0 { rCount += 1 }
+                        if rgba[idx + 1] > 0 { gCount += 1 }
+                        if rgba[idx + 2] > 0 { bCount += 1 }
+                    }
+                }
+                XCTAssertGreaterThan(rCount, 12, "Glyph \(ch) at 0.485 / dpr \(dpr) missing crisp channel")
+                XCTAssertGreaterThan(gCount, rCount, "Glyph \(ch) at 0.485 / dpr \(dpr) missing inner bloom")
+                XCTAssertGreaterThan(bCount, gCount, "Glyph \(ch) at 0.485 / dpr \(dpr) missing outer bloom")
+            }
+        }
+    }
+
+    // MARK: - Frameless Layout Mode, Occlusion & Fold Math Parity
+
+    func testCabinetLayoutModeClassificationAcrossDevices() {
+        // Standard phones & iPhone Duo Outer Portrait
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 402, height: 874, isRegularWidth: false), .portrait)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 390, height: 844, isRegularWidth: false), .portrait)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 466, height: 678, isRegularWidth: false), .portrait)
+
+        // Short landscape phones & Duo Outer Landscape
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 874, height: 402, isRegularWidth: false), .landscape)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 678, height: 466, isRegularWidth: false), .landscape)
+
+        // iPhone Duo Flat Inner Portrait (669x951, .regular) MUST get full 6-button .tablet bezel
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 669, height: 951, isRegularWidth: true), .tablet)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 834, height: 1194, isRegularWidth: true), .tablet)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 1194, height: 834, isRegularWidth: true), .tablet)
+    }
+
+    func testTopBandOcclusionFullWidthVsCornerCutouts() {
+        // 1. iOS 27.2 iPhone 18 Pro full-width Dynamic Island / Live Activity band (0,0,402,54)
+        // Must NEVER inflate horizontal rightClear (which previously pushed SYS/Pause to x=-56/-106!)
+        let phone18 = CabinetLayoutMath.resolveTopBandOcclusions(
+            occlusions: [CGRect(x: 0, y: 0, width: 402, height: 54)],
+            paneWidth: 402,
+            maxMinY: 96,
+            baseLeftPad: 12,
+            baseRightPad: 12
+        )
+        XCTAssertEqual(phone18.fullWidthMaxY, 54, accuracy: 0.001)
+        XCTAssertEqual(phone18.cornerMaxY, 0, accuracy: 0.001)
+        XCTAssertEqual(phone18.leftClear, 12, accuracy: 0.001)
+        XCTAssertEqual(phone18.rightClear, 12, accuracy: 0.001)
+
+        // 2. iOS 27.2 iPhone Duo Outer trailing punch-hole camera (382,0,84,82) on W=466
+        // Must clear horizontally on the right (466 - 382 + 8 = 92pt) and keep fullWidthMaxY = 0
+        let duoOuter = CabinetLayoutMath.resolveTopBandOcclusions(
+            occlusions: [CGRect(x: 382, y: 0, width: 84, height: 82)],
+            paneWidth: 466,
+            maxMinY: 96,
+            baseLeftPad: 12,
+            baseRightPad: 22
+        )
+        XCTAssertEqual(duoOuter.fullWidthMaxY, 0, accuracy: 0.001)
+        XCTAssertEqual(duoOuter.cornerMaxY, 82, accuracy: 0.001)
+        XCTAssertEqual(duoOuter.leftClear, 12, accuracy: 0.001)
+        XCTAssertEqual(duoOuter.rightClear, 92, accuracy: 0.001)
+
+        // 3. iPadOS 27.2 Windowed Apps full-width top bar (0,0,834,32)
+        let ipadWin = CabinetLayoutMath.resolveTopBandOcclusions(
+            occlusions: [CGRect(x: 0, y: 0, width: 834, height: 32)],
+            paneWidth: 834,
+            maxMinY: 84,
+            baseLeftPad: 14,
+            baseRightPad: 14
+        )
+        XCTAssertEqual(ipadWin.fullWidthMaxY, 32, accuracy: 0.001)
+        XCTAssertEqual(ipadWin.leftClear, 14, accuracy: 0.001)
+        XCTAssertEqual(ipadWin.rightClear, 14, accuracy: 0.001)
+
+        // 4. Book pose right pane with full-width top band (0,0,951,32) — must stay vertical, NEVER clip buttons!
+        let bookRight = CabinetLayoutMath.resolveTopBandOcclusions(
+            occlusions: [CGRect(x: 0, y: 0, width: 951, height: 32)],
+            paneMinX: 481,
+            paneWidth: 470,
+            maxMinY: 60,
+            baseLeftPad: 12,
+            baseRightPad: 24
+        )
+        XCTAssertEqual(bookRight.fullWidthMaxY, 32, accuracy: 0.001)
+        XCTAssertEqual(bookRight.leftClear, 12, accuracy: 0.001)
+        XCTAssertEqual(bookRight.rightClear, 24, accuracy: 0.001)
+    }
+
+    func testFoldSplitValidityGuards() {
+        // Valid Tabletop (horizontal hinge)
+        XCTAssertTrue(CabinetLayoutMath.hasValidFoldSplit(
+            division: CGRect(x: 0, y: 470, width: 951, height: 11),
+            width: 951,
+            height: 951
+        ))
+        // Valid Book (vertical hinge)
+        XCTAssertTrue(CabinetLayoutMath.hasValidFoldSplit(
+            division: CGRect(x: 470, y: 0, width: 11, height: 951),
+            width: 951,
+            height: 951
+        ))
+        // Invalid partial Split View intersection (top pane too small: 100 < 160)
+        XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
+            division: CGRect(x: 0, y: 100, width: 400, height: 10),
+            width: 400,
+            height: 900
+        ))
+        // Invalid tiny side pane (right pane too small: 90 < 150)
+        XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
+            division: CGRect(x: 300, y: 0, width: 10, height: 900),
+            width: 400,
+            height: 900
+        ))
+    }
 }

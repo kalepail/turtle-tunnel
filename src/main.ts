@@ -368,7 +368,7 @@ function resizeCanvas() {
   lastViewportW = vw;
   const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   const isShortLandscape = (vh < 635 || (isCoarse && vh <= 670)) && vw > vh * 1.15;
-  const isCompactPortrait = vw < 680 && !isShortLandscape;
+  const isCompactPortrait = vw < 640 && !isShortLandscape;
   const isTablet = !isShortLandscape && !isCompactPortrait && (vw < 1080 || isCoarse);
 
   layoutMode = isShortLandscape ? 'landscape'
@@ -408,7 +408,7 @@ function resizeCanvas() {
   // In portrait mode, .crt-screen's conditional bottom safe-area padding depends on .touch-deck.visible;
   // exclude it from chromeY so landscape->portrait rotation and Duo Outer PWA never hit a feedback loop.
   const screenPadY = layoutMode === 'portrait' ? 0 : sumPadBorder(crtScreen, 'y');
-  const edgeSlack = (layoutMode === 'portrait' || layoutMode === 'landscape') ? 0 : 2;
+  const edgeSlack = layoutMode === 'desktop' ? 2 : 0;
 
   const chromeX = wrapPadX + housingPadX + wellPadX + screenPadX + edgeSlack;
   const chromeY = wrapPadY + housingPadY + wellPadY + screenPadY + edgeSlack;
@@ -422,9 +422,10 @@ function resizeCanvas() {
     const topH = Math.max(44, crtTopBar.getBoundingClientRect().height || 58);
     availH = Math.max(180, vh - chromeY - topH);
     const maxPhoneDeckH = 144;
+    const minPhoneDeckH = 80;
     // Slightly taller VGA-style monospace ratio maximizes glyph size on narrow phones;
     // on tall / standalone PWA viewports without browser toolbars, cap the thumb pad at 144px
-    // and reclaim surplus vertical room into a taller CRT down to classic 0.495 terminal proportions.
+    // and reclaim surplus vertical room into a taller CRT down to classic 0.485 terminal proportions.
     const baseRatio = vw <= 430 ? 0.565 : 0.585;
     targetRatio = baseRatio;
 
@@ -440,17 +441,44 @@ function resizeCanvas() {
 
     if (remainingH >= 54) {
       touchDeckVisible = true;
-      const deckReserve = Math.min(maxPhoneDeckH, Math.max(50, remainingH - 6));
-      availH = Math.max(fullWidthCanvasH, availH - deckReserve);
+      const deckReserve = Math.min(maxPhoneDeckH, Math.max(minPhoneDeckH, remainingH));
+      availH = Math.max(152, availH - deckReserve);
+    } else if (availH >= 420 + minPhoneDeckH) {
+      // Wide/short portrait like iPhone Duo Outer (466x678): preserve a clean 80px+ thumb pad
+      touchDeckVisible = true;
+      availH = Math.max(152, availH - minPhoneDeckH);
     }
+    touchDeck.style.height = '';
     touchDeck.classList.toggle('visible', touchDeckVisible);
   } else if (layoutMode === 'landscape') {
+    touchDeck.style.height = '';
     touchDeck.classList.remove('visible');
     const railMin = Math.min(120, Math.max(76, Math.floor(vw * 0.135)));
     availW = Math.max(180, vw - chromeX - railMin * 2);
     availH = Math.max(160, vh - chromeY);
     targetRatio = 0.605;
+  } else if (layoutMode === 'tablet') {
+    const topH = Math.max(44, crtTopBar.getBoundingClientRect().height || 52);
+    const ctrlH = Math.max(52, crtControls.getBoundingClientRect().height || 62);
+    availH = Math.max(220, vh - chromeY - topH - ctrlH);
+    targetRatio = 0.605;
+
+    // Portrait tablet (e.g., iPad portrait / Duo Inner portrait): add seamless touch deck when vertical room allows
+    let tabletDeckH = 0;
+    if (vh > vw * 1.1) {
+      const fullWidthCellW = availW / COLS;
+      const fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
+      const remainingH = availH - fullWidthCanvasH;
+      if (remainingH >= 80) {
+        touchDeckVisible = true;
+        tabletDeckH = Math.round(Math.min(144, Math.max(80, remainingH - 8)));
+        availH = Math.max(fullWidthCanvasH, availH - tabletDeckH);
+      }
+    }
+    touchDeck.style.height = touchDeckVisible ? `${tabletDeckH}px` : '';
+    touchDeck.classList.toggle('visible', touchDeckVisible);
   } else {
+    touchDeck.style.height = '';
     touchDeck.classList.remove('visible');
     // Measure top bar & bottom controls; temporarily ensure controls width doesn't bloat measurement
     const topH = Math.max(26, crtTopBar.getBoundingClientRect().height || 30);
@@ -477,12 +505,13 @@ function resizeCanvas() {
     cssH = Math.floor(cssH * k);
   }
 
-  // Apply provisional CSS dimensions so desktop/tablet controls wrap can be measured before buffer/DPR sizing
+  // Apply provisional CSS dimensions so desktop controls wrap can be measured before buffer/DPR sizing
   canvas.style.width = cssW + 'px';
   canvas.style.height = cssH + 'px';
 
-  // Keep bezel width snug around CRT glass on desktop/tablet (eliminates dead black side gutters)
-  if (layoutMode === 'desktop' || layoutMode === 'tablet') {
+  // Keep bezel width snug around CRT glass on desktop (eliminates dead black side gutters);
+  // frameless tablet spans full viewport width cleanly without pinching hardware buttons.
+  if (layoutMode === 'desktop') {
     crtControls.style.maxWidth = `${cssW + 18}px`;
     const actualCtrlH = crtControls.getBoundingClientRect().height;
     const housingRect = crtHousing.getBoundingClientRect();
@@ -2090,7 +2119,7 @@ function closeSettings() {
   pausedBySettings = false;
   syncSfxChrome();
   markRenderDirty();
-  if (layoutMode === 'portrait' || layoutMode === 'landscape') {
+  if (layoutMode === 'portrait' || layoutMode === 'landscape' || layoutMode === 'tablet') {
     btnSettings.focus();
   }
 }
