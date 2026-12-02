@@ -202,7 +202,9 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertEqual(audio.currentMasterGainTarget, 1.0, accuracy: 1e-4)
 
         let enableSamples = audio.dsp.renderOffline(frameCount: 2400)
-        XCTAssertGreaterThan(enableSamples.map(abs).max() ?? 0, 0.01, "Enable chirp must render audible waveform")
+        let firstEnablePeak = enableSamples.map(abs).max() ?? 0
+        XCTAssertGreaterThan(firstEnablePeak, 0.01, "Enable chirp must render audible waveform")
+        XCTAssertEqual(audio.currentMasterGainLevel, 1.0, accuracy: 1e-4)
 
         // Let enable chirp finish
         _ = audio.dsp.renderOffline(frameCount: 4000)
@@ -217,15 +219,28 @@ final class AudioAndServiceTests: XCTestCase {
         let farewellSamples = audio.dsp.renderOffline(frameCount: 2800)
         XCTAssertGreaterThan(farewellSamples.map(abs).max() ?? 0, 0.01, "Farewell chirp must render audible waveform")
 
-        // Wait past 85ms and verify delayed mute ramp executed
+        // Wait past 85ms + 30ms mute ramp and verify delayed mute ramp executed
         let exp = expectation(description: "Farewell mute ramp fires after 85ms")
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.14) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.18) {
             exp.fulfill()
         }
         wait(for: [exp], timeout: 1.0)
 
         XCTAssertFalse(audio.hasPendingMuteTimer)
         XCTAssertLessThan(audio.currentMasterGainTarget, 0.001, "Master gain must mute after 85ms farewell delay")
+        _ = audio.dsp.renderOffline(frameCount: 4000)
+        XCTAssertLessThan(audio.currentMasterGainLevel, 0.01, "Master level must settle at silence after farewell mute")
+
+        // Toggle OFF -> ON a second time: master must open immediately so the re-enable chirp matches toggle #1
+        XCTAssertTrue(audio.toggle())
+        XCTAssertEqual(audio.currentMasterGainLevel, 1.0, accuracy: 1e-4, "Re-enable must open master immediately without 16ms silence hole")
+        let reEnableSamples = audio.dsp.renderOffline(frameCount: 2400)
+        let secondEnablePeak = reEnableSamples.map(abs).max() ?? 0
+        XCTAssertGreaterThanOrEqual(
+            secondEnablePeak,
+            firstEnablePeak * 0.95,
+            "Re-enable chirp peak (\(secondEnablePeak)) must match initial enable chirp peak (\(firstEnablePeak))"
+        )
     }
 
     func testAudioEngineFarewellMuteCancelledWhenReEnabledOrBackgrounded() {

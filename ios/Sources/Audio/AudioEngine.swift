@@ -164,6 +164,12 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         return masterGainTarget
     }
 
+    var currentMasterGainLevel: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return masterGainCurrent
+    }
+
     var currentMusicFadeTarget: Double {
         lock.lock()
         defer { lock.unlock() }
@@ -236,7 +242,10 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             clearPendingMuteLocked()
             enabled = true
             ensureEngineRunningLocked()
-            setSmoothMasterGainLocked(target: backgrounded ? 0.0001 : 1.0, rampSec: 0.015)
+            // Unmute master gain immediately on enable so the 55ms enable chirp's 8ms attack is never
+            // swallowed by a 16ms rampTimer tick when re-enabling after a previous mute (music stays
+            // click-free via its own 30ms fade-in and the chirp starts from 0 with an 8ms attack).
+            setSmoothMasterGainLocked(target: backgrounded ? 0.0001 : 1.0, rampSec: 0.0)
 
             if shouldPlayMusicLocked() {
                 pendingEnableChirpAt = 0.0

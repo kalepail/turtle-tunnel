@@ -828,7 +828,9 @@ export function createAudioEngine(): AudioEngineApi {
         clearPendingMute();
         enabled = true;
         init();
-        setSmoothGain(masterSumGain, backgrounded ? 0.0001 : 1.0, 0.015);
+        // Unmute master immediately on enable so re-enable's 55ms chirp attack matches toggle #1
+        // (music fades in cleanly over 30ms via musicFadeGain and the chirp has its own 8ms attack).
+        setSmoothGain(masterSumGain, backgrounded ? 0.0001 : 1.0, 0);
         if (shouldPlayMusic()) {
           pendingEnableChirpAt = 0;
           startMediaElementPlayback(0.03);
