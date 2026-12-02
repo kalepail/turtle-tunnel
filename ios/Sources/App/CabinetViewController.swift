@@ -169,6 +169,10 @@ public final class CabinetViewController: UIViewController {
     }
     public override var canBecomeFirstResponder: Bool { true }
 
+    public override func loadView() {
+        view = CabinetRootView()
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 4.0 / 255.0, green: 7.0 / 255.0, blue: 6.0 / 255.0, alpha: 1.0)
@@ -176,26 +180,10 @@ public final class CabinetViewController: UIViewController {
         bindCoordinator()
         coordinator.attachMetalView(mtkView)
         if #available(iOS 27.1, *) {
-            // Re-run layout when fold status/angle changes on iPhone Duo even when bounds stay unchanged
-            let hinge = UIHingeInteraction { [weak self] _, _ in
-                self?.view.setNeedsUpdateConstraints()
-                self?.view.setNeedsLayout()
-            }
-            view.addInteraction(hinge)
+            // Trigger initial UIView.updateConstraints() so UIKit tracks reservedRegions(.occlusion/.division)
+            view.setNeedsUpdateConstraints()
         }
-        view.setNeedsUpdateConstraints()
         becomeFirstResponder()
-    }
-
-    public override func updateViewConstraints() {
-        super.updateViewConstraints()
-        // Apple's UIView.reservedRegions(kind:) guidance tracks active regions during updateConstraints();
-        // reading regions here keeps layout fresh on camera/occlusion-only changes without bounds shifts.
-        if #available(iOS 27.1, *) {
-            _ = view.reservedRegions(kind: .occlusion)
-            _ = view.reservedRegions(kind: .division)
-        }
-        view.setNeedsLayout()
     }
 
     public override func viewDidAppear(_ animated: Bool) {
@@ -524,22 +512,15 @@ public final class CabinetViewController: UIViewController {
                 .frame
         }
 
-        // Fallback occlusion inference on iOS 17–26 (or before regions populate on first pass).
-        // Treat top Notch / Dynamic Island as a full-width top band (matching iOS 27.2's real
-        // UIView.ReservedRegion.occlusion semantics) so buttons NEVER collide with expanded
-        // Live Activities (230-250pt) or wide legacy notches (iPhone 11/12/mini up to 246pt).
-        if occlusions.isEmpty {
+        // Fallback landscape side-notch occlusion inference on iOS 17–26 (portrait/tablet already honor safe.top).
+        if occlusions.isEmpty, bounds.width > bounds.height {
             let w = bounds.width
             let h = bounds.height
-            if h >= w && safe.top >= 40 {
-                occlusions.append(CGRect(x: 0, y: 0, width: w, height: safe.top))
-            } else if w > h {
-                if safe.left >= 40 {
-                    occlusions.append(CGRect(x: 0, y: (h - 166) * 0.5, width: safe.left, height: 166))
-                }
-                if safe.right >= 40 {
-                    occlusions.append(CGRect(x: w - safe.right, y: (h - 166) * 0.5, width: safe.right, height: 166))
-                }
+            if safe.left >= 40 {
+                occlusions.append(CGRect(x: 0, y: (h - 166) * 0.5, width: safe.left, height: 166))
+            }
+            if safe.right >= 40 {
+                occlusions.append(CGRect(x: w - safe.right, y: (h - 166) * 0.5, width: safe.right, height: 166))
             }
         }
 
@@ -549,61 +530,27 @@ public final class CabinetViewController: UIViewController {
     private func layoutCabinet() {
         let safe = view.safeAreaInsets
         let fullBounds = view.bounds
-        let fullW = Double(fullBounds.width)
-        let fullH = Double(fullBounds.height)
-        guard fullW > 100, fullH > 100 else { return }
+        let W = Double(fullBounds.width)
+        let H = Double(fullBounds.height)
+        guard W > 100, H > 100 else { return }
 
         stageView.frame = fullBounds
         housingView.frame = fullBounds
 
         let regions = resolveDisplayRegions(bounds: fullBounds, safe: safe)
-        let fullSafeTop = Double(safe.top)
-        let fullSafeBottom = Double(safe.bottom)
+        let safeTop = Double(safe.top)
+        let safeBottom = Double(safe.bottom)
         let hairlineH: Double = 1.0 / Double(max(1.0, view.window?.screen.scale ?? UIScreen.main.scale))
 
         // Active fold layout (iPhone Duo Tabletop / Book pose via UIView.ReservedRegion.Kind.division).
-        // Split across both panes when both have playable room; if an active fold leaves only ONE
-        // playable pane (e.g. a narrow partial Split View / Book fold), constrain the flat cabinet
-        // inside that unobstructed pane so the CRT never crosses the hinge.
-        var activeBounds = fullBounds
-        var activeOcclusions = regions.occlusions
-        var modalHostRect: CGRect = .zero
-        var safeTop = fullSafeTop
-        var safeBottom = fullSafeBottom
-
-        if let div = regions.activeDivision, div.width > 1, div.height > 1 {
-            if CabinetLayoutMath.hasValidFoldSplit(division: div, width: fullW, height: fullH, safeTop: fullSafeTop) {
-                layoutFoldedCabinet(W: fullW, H: fullH, safeTop: fullSafeTop, safeBottom: fullSafeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
-                return
-            }
-            if let pane = CabinetLayoutMath.singlePlayablePaneIfActiveFold(division: div, bounds: fullBounds) {
-                activeBounds = pane
-                housingView.frame = pane
-                activeOcclusions = regions.occlusions.compactMap { occ in
-                    let inter = occ.intersection(pane)
-                    guard !inter.isNull, inter.width > 1, inter.height > 1 else { return nil }
-                    return inter.offsetBy(dx: -pane.minX, dy: -pane.minY)
-                }
-                safeTop = max(0, fullSafeTop - Double(pane.minY))
-                safeBottom = max(0, fullSafeBottom - Double(fullBounds.maxY - pane.maxY))
-                modalHostRect = pane
-            }
+        // Split across both panes when both have playable room; otherwise fall back cleanly to flat layout.
+        if let div = regions.activeDivision, CabinetLayoutMath.hasValidFoldSplit(division: div, width: W, height: H, safeTop: safeTop) {
+            layoutFoldedCabinet(W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, hairlineH: hairlineH, division: div, occlusions: regions.occlusions)
+            return
         }
 
-        let paneW = Double(activeBounds.width)
-        let paneH = Double(activeBounds.height)
-
-        // Determine unified layout mode from active edge-to-edge bounds (never shrinking by iPhone Duo's
-        // 84pt empty side-bar safeAreaInset when status bar is hidden!).
-        // Honor regular horizontalSizeClass so iPhone Duo flat inner portrait (669x951) keeps the full 6-button bezel.
-        let mode = CabinetLayoutMath.classifyLayoutMode(
-            width: paneW,
-            height: paneH,
-            isRegularWidth: traitCollection.horizontalSizeClass == .regular && activeBounds == fullBounds
-        )
-        let W = paneW
-        let H = paneH
-        let occlusions = activeOcclusions
+        let mode = CabinetLayoutMath.classifyLayoutMode(width: W, height: H)
+        let occlusions = regions.occlusions
 
         var cssW: Double = 320
         var cssH: Double = 400
@@ -835,7 +782,7 @@ public final class CabinetViewController: UIViewController {
             controlsBar.frame = CGRect(x: floor((W - barW) * 0.5), y: controlsY, width: barW, height: controlsBarH)
         }
 
-        finishMetalLayout(cssW: cssW, cssH: cssH, mode: mode, showDeck: showDeck, modalHostRect: modalHostRect)
+        finishMetalLayout(cssW: cssW, cssH: cssH, mode: mode, showDeck: showDeck)
     }
 
     private func layoutFoldedCabinet(
@@ -1016,6 +963,20 @@ public final class CabinetViewController: UIViewController {
     @objc private func handlePerf() { coordinator.togglePerfHud() }
 }
 
+/// Root view that reads `UIView.reservedRegions(kind:)` inside `UIView.updateConstraints()` per
+/// Apple's UIKit documentation so UIKit automatically re-triggers layout when occlusions or fold
+/// divisions change without needing `UIHingeInteraction`.
+private final class CabinetRootView: UIView {
+    override func updateConstraints() {
+        if #available(iOS 27.1, *) {
+            _ = reservedRegions(kind: .occlusion)
+            _ = reservedRegions(kind: .division)
+            setNeedsLayout()
+        }
+        super.updateConstraints()
+    }
+}
+
 // MARK: - Pure Frameless Layout & Occlusion Math (Shared by CabinetViewController & Unit Tests)
 
 struct TopBandOcclusionResult: Equatable {
@@ -1026,13 +987,9 @@ struct TopBandOcclusionResult: Equatable {
 }
 
 enum CabinetLayoutMath {
-    static func classifyLayoutMode(
-        width: Double,
-        height: Double,
-        isRegularWidth: Bool
-    ) -> LayoutMode {
+    static func classifyLayoutMode(width: Double, height: Double) -> LayoutMode {
         let isShortLandscape = (height < 635) && (width > height * 1.15)
-        let isCompactPortrait = !isShortLandscape && (width < 640 || (!isRegularWidth && width < 680))
+        let isCompactPortrait = !isShortLandscape && width < 640
         return isShortLandscape ? .landscape : (isCompactPortrait ? .portrait : .tablet)
     }
 
@@ -1049,25 +1006,6 @@ enum CabinetLayoutMath {
         return isHoriz
             ? (Double(division.minY) >= minTopPaneH && (height - Double(division.maxY)) >= 120)
             : (Double(division.minX) >= 170 && (width - Double(division.maxX)) >= 150)
-    }
-
-    /// When an active hinge intersects the window but only one side is large enough to hold
-    /// the cabinet (e.g. a partial 500x669 Book split with left=120pt and right=356pt),
-    /// returns that unobstructed playable pane so flat layout never draws across the hinge.
-    static func singlePlayablePaneIfActiveFold(division: CGRect, bounds: CGRect) -> CGRect? {
-        guard division.width > 1, division.height > 1 else { return nil }
-        let isHoriz = division.width > division.height
-        let paneA: CGRect
-        let paneB: CGRect
-        if isHoriz {
-            paneA = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(0, division.minY - bounds.minY))
-            paneB = CGRect(x: bounds.minX, y: division.maxY, width: bounds.width, height: max(0, bounds.maxY - division.maxY))
-        } else {
-            paneA = CGRect(x: bounds.minX, y: bounds.minY, width: max(0, division.minX - bounds.minX), height: bounds.height)
-            paneB = CGRect(x: division.maxX, y: bounds.minY, width: max(0, bounds.maxX - division.maxX), height: bounds.height)
-        }
-        let best = (paneA.width * paneA.height >= paneB.width * paneB.height) ? paneA : paneB
-        return (best.width >= 200 && best.height >= 240) ? best : nil
     }
 
     /// Computes the visible modal host rectangle, intersecting a folded pane with the keyboard-reduced

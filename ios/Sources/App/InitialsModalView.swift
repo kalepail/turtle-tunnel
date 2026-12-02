@@ -34,12 +34,11 @@ struct InitialsModalView: View {
                 .opacity(0.80)
                 .ignoresSafeArea()
 
-            ViewThatFits(in: .vertical) {
+            ScrollView(.vertical, showsIndicators: false) {
                 cardContent
-                ScrollView(.vertical, showsIndicators: false) {
-                    cardContent
-                }
+                    .containerRelativeFrame(.vertical, alignment: .center)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .onAppear { isFocused = true }
         .accessibilityIdentifier("initialsOverlay")

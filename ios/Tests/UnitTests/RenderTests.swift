@@ -708,18 +708,19 @@ final class RenderTests: XCTestCase {
 
     func testCabinetLayoutModeClassificationAcrossDevices() {
         // Standard phones & iPhone Duo Outer Portrait
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 402, height: 874, isRegularWidth: false), .portrait)
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 390, height: 844, isRegularWidth: false), .portrait)
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 466, height: 678, isRegularWidth: false), .portrait)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 402, height: 874), .portrait)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 390, height: 844), .portrait)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 466, height: 678), .portrait)
 
         // Short landscape phones & Duo Outer Landscape
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 874, height: 402, isRegularWidth: false), .landscape)
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 678, height: 466, isRegularWidth: false), .landscape)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 874, height: 402), .landscape)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 678, height: 466), .landscape)
 
-        // iPhone Duo Flat Inner Portrait (669x951, .regular) MUST get full 6-button .tablet bezel
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 669, height: 951, isRegularWidth: true), .tablet)
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 834, height: 1194, isRegularWidth: true), .tablet)
-        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 1194, height: 834, isRegularWidth: true), .tablet)
+        // iPhone Duo Flat Inner (669x951 & 951x669) & iPad MUST get full 6-button .tablet bezel
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 669, height: 951), .tablet)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 951, height: 669), .tablet)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 834, height: 1194), .tablet)
+        XCTAssertEqual(CabinetLayoutMath.classifyLayoutMode(width: 1194, height: 834), .tablet)
     }
 
     func testTopBandOcclusionFullWidthVsCornerCutouts() {
@@ -804,29 +805,18 @@ final class RenderTests: XCTestCase {
             height: 951
         ))
         // Partial Tabletop with 160pt upper pane cannot fit 48pt top bar + 152pt CRT without crossing hinge
-        let tightTabletop = CGRect(x: 0, y: 160, width: 951, height: 11)
         XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
-            division: tightTabletop,
+            division: CGRect(x: 0, y: 160, width: 951, height: 11),
             width: 951,
             height: 669,
             safeTop: 0
         ))
-        XCTAssertEqual(
-            CabinetLayoutMath.singlePlayablePaneIfActiveFold(division: tightTabletop, bounds: CGRect(x: 0, y: 0, width: 951, height: 669)),
-            CGRect(x: 0, y: 171, width: 951, height: 498)
-        )
-        // Partial Book fold (500x669 with left=120pt, hinge=120..144, right=356pt):
-        // Must reject split AND constrain flat layout to unobstructed right pane x=144..500
-        let partialBook = CGRect(x: 120, y: 0, width: 24, height: 669)
+        // Partial Book fold (left=120pt < 170pt) rejects split cleanly
         XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
-            division: partialBook,
+            division: CGRect(x: 120, y: 0, width: 24, height: 669),
             width: 500,
             height: 669
         ))
-        XCTAssertEqual(
-            CabinetLayoutMath.singlePlayablePaneIfActiveFold(division: partialBook, bounds: CGRect(x: 0, y: 0, width: 500, height: 669)),
-            CGRect(x: 144, y: 0, width: 356, height: 669)
-        )
         // Invalid tiny side pane (right pane too small: 90 < 150)
         XCTAssertFalse(CabinetLayoutMath.hasValidFoldSplit(
             division: CGRect(x: 300, y: 0, width: 10, height: 900),
