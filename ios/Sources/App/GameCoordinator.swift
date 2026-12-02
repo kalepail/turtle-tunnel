@@ -86,7 +86,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     // Geometry & layout metrics (updated by CabinetViewController)
     public private(set) var canvasCssW: Double = 648
-    public private(set) var canvasCssH: Double = 722
+    public private(set) var canvasCssH: Double = 798
     public private(set) var cellW: Double = 12
     public private(set) var cellH: Double = 19
     public private(set) var dpr: Double = 2.0
@@ -229,7 +229,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             emitEvents: true,
             ignorePowerups: false
         ))
-        self.autopilot = HumanAutopilot(options: SkilledSolverOptions(safetyPad: 0.25, preferredY: 21.0))
+        self.autopilot = HumanAutopilot(options: SkilledSolverOptions(safetyPad: 0.25, preferredY: 23.5))
         self.audio = AudioEngine()
         self.haptics = HapticsEngine(isEnabled: true)
         self.leaderboard = LeaderboardService()

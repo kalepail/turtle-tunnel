@@ -21,7 +21,7 @@ import type {
 } from './types.ts';
 
 export const COLS = 54;
-export const ROWS = 38;
+export const ROWS = 42;
 export const HUD_TOP_ROWS = 3;
 export const HUD_BOT_ROWS = 2;
 export const PLAY_TOP = HUD_TOP_ROWS;
@@ -503,7 +503,7 @@ export class TerrapinSim {
     this.currents = [];
     this.collectibles = [];
     this.turtle.x = COLS / 2;
-    this.turtle.y = 20.5;
+    this.turtle.y = 23.0;
     this.turtle.vx = 0;
     this.turtle.vy = 0;
     this.turtle.invulnTimer = 3.5;
@@ -743,13 +743,13 @@ export class TerrapinSim {
   }
 
   /**
-   * Pick an initial LASER phase so at least one altitude in [16.0, 27.5] stays
+   * Pick an initial LASER phase so at least one altitude in [18.0, 31.5] stays
    * OFF/WARNING across its crossing window (+/- 0.20s) at nominal scroll speed.
    */
   pickLegalLaserPhase(rng: () => number, nominalSpeed: number): number {
     const margin = 0.20;
-    const bandMinY = 16.0;
-    const bandMaxY = 27.5;
+    const bandMinY = 18.0;
+    const bandMaxY = 31.5;
     const isPhasePassable = (p0: number): boolean => {
       for (let y = bandMinY; y <= bandMaxY; y += 1.0) {
         const tStart = (y - 0.95 - SPAWN_Y) / nominalSpeed - margin;
@@ -773,7 +773,7 @@ export class TerrapinSim {
     }
 
     // Deterministic fallback: align safe window to cross either upper-mid or lower-mid
-    const targetY = rng() < 0.5 ? 17.0 : 26.5;
+    const targetY = rng() < 0.5 ? 19.0 : 30.5;
     const tMid = (targetY - SPAWN_Y) / nominalSpeed;
     return (((0.65 - tMid) % LASER_PERIOD) + LASER_PERIOD) % LASER_PERIOD;
   }

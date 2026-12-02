@@ -21,7 +21,7 @@ public struct SeedBank: Sendable {
         "TERRAPIN-15",
         "TERRAPIN-21",
         "TERRAPIN-28",
-        "TERRAPIN-30",
+        "TERRAPIN-31",
         "TERRAPIN-35",
     ]
 

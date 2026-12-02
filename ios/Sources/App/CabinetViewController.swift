@@ -622,12 +622,12 @@ public final class CabinetViewController: UIViewController {
             let fullWidthCellW = availW / Double(SimConst.cols)
             var fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
 
-            // Reclaim tall portrait height into a maximal CRT down to 0.415 cell aspect ratio
-            // (fontPx stays width-bound so glyphs stay undistorted with crisp CRT line spacing)
+            // With 42 rows (3:4 vertical arcade proportions), tall portrait phones fill vertical
+            // height cleanly down to 0.465 without excessive stretching while keeping a sleek thumb pad.
             let targetCrtH = availH - maxDeckTotal
             if targetCrtH > fullWidthCanvasH {
                 let idealRatio = (fullWidthCellW * Double(SimConst.rows)) / targetCrtH
-                targetRatio = max(0.415, min(baseRatio, idealRatio))
+                targetRatio = max(0.465, min(baseRatio, idealRatio))
                 fullWidthCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
             }
 
@@ -638,8 +638,11 @@ public final class CabinetViewController: UIViewController {
                 crtAvailH = max(152, availH - deckReserve)
             } else if availH >= 420 + minDeckTotal {
                 // Wide/short portrait like iPhone Duo Outer (466x678): keep a clean 60pt+ thumb pad
+                // and flex slightly wider up to 0.635 so the 42-row CRT stays edge-to-edge full-width.
                 showDeck = true
                 crtAvailH = availH - minDeckTotal
+                let wideRatio = (fullWidthCellW * Double(SimConst.rows)) / crtAvailH
+                targetRatio = min(0.635, max(baseRatio, wideRatio))
             }
 
             let cellH = min(crtAvailH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))
@@ -708,12 +711,12 @@ public final class CabinetViewController: UIViewController {
             let availW = max(240, W)
             let availH = max(220, H - topBarH - botPad)
             var targetRatio = 0.605
-            // On portrait tablets / Duo Inner, flex aspect smoothly down to 0.48 so the CRT fills ~94% of screen height
+            // On portrait tablets / Duo Inner, flex aspect smoothly down to 0.52 so the 42-row CRT fills ~94% of screen height
             let fullWidthCellW = availW / Double(SimConst.cols)
             let baseCanvasH = (fullWidthCellW / targetRatio) * Double(SimConst.rows)
             if availH > baseCanvasH {
                 let idealRatio = (fullWidthCellW * Double(SimConst.rows)) / availH
-                targetRatio = max(0.48, min(0.605, idealRatio))
+                targetRatio = max(0.52, min(0.605, idealRatio))
             }
 
             let cellH = min(availH / Double(SimConst.rows), availW / (Double(SimConst.cols) * targetRatio))

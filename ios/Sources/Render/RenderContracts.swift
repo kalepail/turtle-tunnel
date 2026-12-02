@@ -177,7 +177,7 @@ public final class RenderFrameState {
     public var alpha: Double = 1.0
     public var palette: PhosphorPalette = Palettes.rgb
     public var canvasCssW: Double = 648
-    public var canvasCssH: Double = 722
+    public var canvasCssH: Double = 798
     public var cellW: Double = 12
     public var cellH: Double = 19
     public var dpr: Double = 2.0

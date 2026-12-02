@@ -432,8 +432,8 @@ function resizeCanvas() {
     const maxPhoneDeckH = 92;
     const minPhoneDeckH = 64;
     // Slightly taller VGA-style monospace ratio maximizes glyph size on narrow phones;
-    // on tall / standalone PWA viewports, keep the thumb pad sleek (<=92px) and reclaim
-    // maximal vertical height into the CRT playfield down to 0.415 (width-bound glyphs stay crisp).
+    // with 42 rows (3:4 vertical arcade proportions), tall / standalone PWA viewports
+    // keep the thumb pad sleek (<=92px) and fill vertical height cleanly down to 0.465.
     const baseRatio = vw <= 430 ? 0.565 : 0.585;
     targetRatio = baseRatio;
 
@@ -442,7 +442,7 @@ function resizeCanvas() {
     const targetCanvasH = availH - maxPhoneDeckH - 4;
     if (targetCanvasH > fullWidthCanvasH) {
       const idealRatio = (fullWidthCellW * ROWS) / targetCanvasH;
-      targetRatio = Math.max(0.415, Math.min(baseRatio, idealRatio));
+      targetRatio = Math.max(0.465, Math.min(baseRatio, idealRatio));
       fullWidthCanvasH = (fullWidthCellW / targetRatio) * ROWS;
     }
     const remainingH = availH - fullWidthCanvasH;
@@ -453,8 +453,11 @@ function resizeCanvas() {
       availH = Math.max(152, availH - deckReserve);
     } else if (availH >= 420 + minPhoneDeckH) {
       // Wide/short portrait like iPhone Duo Outer (466x678): preserve a clean 64px+ thumb pad
+      // and flex slightly wider up to 0.635 so the 42-row CRT stays edge-to-edge full-width.
       touchDeckVisible = true;
       availH = Math.max(152, availH - minPhoneDeckH);
+      const wideRatio = (fullWidthCellW * ROWS) / availH;
+      targetRatio = Math.min(0.635, Math.max(baseRatio, wideRatio));
     }
     touchDeck.style.height = '';
     touchDeck.classList.toggle('visible', touchDeckVisible);
@@ -467,7 +470,7 @@ function resizeCanvas() {
     targetRatio = 0.605;
   } else if (layoutMode === 'tablet') {
     // Tablet / iPad / Android Tablet / Duo Inner Flat: NO footer bar, NO thumb deck — all system controls
-    // live inside SYS, giving maximal full-screen CRT height (flexing ratio smoothly down to 0.48).
+    // live inside SYS, giving maximal full-screen CRT height (flexing ratio smoothly down to 0.52).
     touchDeck.style.height = '';
     touchDeck.classList.remove('visible');
     const topH = Math.max(36, crtTopBar.getBoundingClientRect().height || 42);
@@ -477,7 +480,7 @@ function resizeCanvas() {
     const baseCanvasH = (fullWidthCellW / targetRatio) * ROWS;
     if (availH > baseCanvasH) {
       const idealRatio = (fullWidthCellW * ROWS) / availH;
-      targetRatio = Math.max(0.48, Math.min(0.605, idealRatio));
+      targetRatio = Math.max(0.52, Math.min(0.605, idealRatio));
     }
   } else {
     touchDeck.style.height = '';
@@ -693,7 +696,7 @@ let verifiedSeeds = [
   'TERRAPIN-01', 'TERRAPIN-02', 'TERRAPIN-03', 'TERRAPIN-04',
   'TERRAPIN-05', 'TERRAPIN-08', 'TERRAPIN-09', 'TERRAPIN-12',
   'TERRAPIN-14', 'TERRAPIN-15', 'TERRAPIN-21', 'TERRAPIN-28',
-  'TERRAPIN-30', 'TERRAPIN-35',
+  'TERRAPIN-31', 'TERRAPIN-35',
 ];
 const urlSeedRaw = urlParams.get('seed');
 const savedSeed = urlSeedRaw ? null : readSavedSeed();

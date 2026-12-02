@@ -8,7 +8,7 @@ import simd
 
 public enum SimConst {
     public static let cols: Int = 54
-    public static let rows: Int = 38
+    public static let rows: Int = 42
     public static let hudTopRows: Int = 3
     public static let hudBotRows: Int = 2
     public static let playTop: Int = hudTopRows
@@ -18,7 +18,7 @@ public enum SimConst {
     public static let topBufferRows: Int = 5
     public static let spawnY: Double = -Double(topBufferRows) + 0.5 // -4.5
     public static let collectibleObsClearY: Double = spawnY + 3.0   // -1.5
-    public static let bufferRows: Int = playRows + topBufferRows + 4 // 42
+    public static let bufferRows: Int = playRows + topBufferRows + 4 // 46
 
     public static let fixedDt: Double = 1.0 / 60.0
     public static let baseSpeed: Double = 12.8

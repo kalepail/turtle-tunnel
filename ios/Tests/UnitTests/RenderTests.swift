@@ -160,7 +160,7 @@ final class RenderTests: XCTestCase {
     func testHitTestAttractSfx() {
         let sim = TerrapinSim(options: SimOptions(initialState: .attract))
         let canvasW = 648.0 // 54 * 12
-        let canvasH = 722.0 // 38 * 19
+        let canvasH = Double(SimConst.rows) * 19.0 // 42 * 19 = 798
         let cellH = canvasH / Double(SimConst.rows)
         let centerX = canvasW * 0.5
         let centerY = SceneDrawConst.attractSfxCenterRow * cellH
@@ -202,7 +202,7 @@ final class RenderTests: XCTestCase {
         let sim = TerrapinSim(options: SimOptions(initialState: .freeSky))
         let f = RenderFrameState(sim: sim)
         f.canvasCssW = 648
-        f.canvasCssH = 722
+        f.canvasCssH = Double(SimConst.rows) * 19.0
         f.cellW = 12
         f.cellH = 19
         f.showVictoryPlaque = true
@@ -564,7 +564,7 @@ final class RenderTests: XCTestCase {
         let f = RenderFrameState(sim: sim)
         f.palette = palette
         f.canvasCssW = 648
-        f.canvasCssH = 722
+        f.canvasCssH = Double(SimConst.rows) * 19.0
         f.cellW = 12
         f.cellH = 19
         f.dpr = 2.0
@@ -660,12 +660,12 @@ final class RenderTests: XCTestCase {
     // MARK: - Narrow 0.485 Portrait Aspect Ratio & 2.5x DPR Glyph Atlas Parity
 
     func testNarrowPortrait0485AtlasAtDpr25And30() {
-        // Tall iPhone portrait reclaims height down to 0.415 cell aspect ratio (e.g. 402pt / 54 cols = 7.444pt cellW)
+        // Tall iPhone portrait with 42 rows reclaims height down to 0.465 cell aspect ratio (e.g. 402pt / 54 cols = 7.444pt cellW)
         let cellW = 402.0 / Double(SimConst.cols)
-        let cellH = cellW / 0.415
+        let cellH = cellW / 0.465
         let fontSize = GlyphAtlasMetal.computeGlyphFontSize(cellW: cellW, cellH: cellH)
-        XCTAssertGreaterThan(fontSize, 8.0, "0.415 portrait font size should stay crisp and width-bound")
-        XCTAssertLessThan(fontSize, cellH * 0.90, "0.415 portrait font size must stay comfortably inside cellH")
+        XCTAssertGreaterThan(fontSize, 8.0, "0.465 portrait font size should stay crisp and width-bound")
+        XCTAssertLessThan(fontSize, cellH * 0.90, "0.465 portrait font size must stay comfortably inside cellH")
 
         for dpr in [2.5, 3.0] {
             let (rgba, m) = GlyphAtlasMetal.bakePixels(

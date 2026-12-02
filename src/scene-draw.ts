@@ -34,8 +34,10 @@ const BOT_RULE_ROW = PLAY_BOT - 0.04;
 // so scrolling walls, entities, and tints run right up to the footer divider just like TOP_RULE.
 export const PLAY_CLIP_BOT = BOT_RULE_ROW + 0.40;
 export const PLAY_CLIP_ROWS = PLAY_CLIP_BOT - PLAY_TOP;
-// Single source of truth for the attract-screen [ ] SFX ASCII toggle row and its vertical glyph center
-export const ATTRACT_SFX_ROW = PLAY_TOP + 2.5 + 14.5;
+// Single source of truth for the attract-screen modal box and [ ] SFX ASCII toggle row
+const ATTRACT_BOX_H = 28;
+const ATTRACT_BOX_Y = PLAY_TOP + (PLAY_ROWS - ATTRACT_BOX_H) / 2;
+export const ATTRACT_SFX_ROW = ATTRACT_BOX_Y + 14.5;
 export const ATTRACT_SFX_CENTER_ROW = ATTRACT_SFX_ROW + 0.5;
 const TITLE_ART = [
   ' _____ _____ ____  ____   ___  ____  ___ _   _ ',
@@ -583,8 +585,8 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
   const { cellW, cellH } = f;
   const bx = 2;
   const bw = COLS - 4;
-  const by = PLAY_TOP + 2.5;
-  const bh = PLAY_ROWS - 5;
+  const by = ATTRACT_BOX_Y;
+  const bh = ATTRACT_BOX_H;
 
   sink.fillRect(bx * cellW, by * cellH, bw * cellW, bh * cellH, BG_DARK_ATTRACT);
 

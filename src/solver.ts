@@ -614,7 +614,7 @@ function rolloutSegment(
   action: ActionOption,
   ticks: number,
   safetyPad: number,
-  preferredY = 21.0,
+  preferredY = 23.5,
 ): RolloutState {
   let { x, y, vx, vy, elapsed, scrolled, stepIdx, minClear, scoreBonus, collectedMask } = state;
   scoreBonus -= actionTransitionCost(state.lastAction, action);
@@ -807,7 +807,7 @@ function scoreTerminal(snap: WorldSnapshot, st: RolloutState, preferredY: number
   // Penalize lingering in the horizontal shadow of non-laser obstacles ahead, and apply
   // the precomputed laser altitude target (if any) or cruise altitude.
   let targetY = snap.activeLaserTargetY !== null ? snap.activeLaserTargetY : preferredY;
-  const laserWaiting = snap.activeLaserTargetY !== null && snap.activeLaserTargetY > 23.0;
+  const laserWaiting = snap.activeLaserTargetY !== null && snap.activeLaserTargetY > 25.5;
   const timeScale = snap.timeScale ?? 1.0;
   for (let i = 0; i < snap.obs.length; i++) {
     const ob = snap.obs[i];
@@ -915,7 +915,7 @@ export class SkilledSolver implements BotController {
     this.safetyPad = options.safetyPad ?? 0.22;        // subtle margin beyond raw hitbox
     this.beamWidth = options.beamWidth ?? 16;
     this.stages = options.stages ?? [4, 8, 14, 18, 24]; // 68 ticks = 1.13s nimble lookahead
-    this.preferredY = options.preferredY ?? 20.5;      // centered inside laser reachable band [16, 27.5]
+    this.preferredY = options.preferredY ?? 23.0;      // centered inside laser reachable band [18, 31.5]
     this.cachedInput = ACTIONS[0].input;
     this.lastAction = ACTIONS[0];
     this.lastDecisionTick = -999;
@@ -1207,7 +1207,7 @@ export class HumanAutopilot implements BotController {
   fallbackCooldown: number;
 
   constructor(options: SkilledSolverOptions = {}) {
-    this.preferredY = options.preferredY ?? 21.0;
+    this.preferredY = options.preferredY ?? 23.5;
     this.planner = new SkilledSolver({
       decisionStride: 2,
       safetyPad: options.safetyPad ?? 0.25,
@@ -1320,7 +1320,7 @@ export class HumanAutopilot implements BotController {
       // Candidate Y targets: stay calmly at cruise altitude unless vertical dodge is genuinely needed!
       const candYs: number[] = snap.activeLaserTargetY !== null
         ? [snap.activeLaserTargetY, this.preferredY]
-        : (snap.needsVerticalDodge ? [this.preferredY, 16.5, 25.0] : [this.preferredY]);
+        : (snap.needsVerticalDodge ? [this.preferredY, 18.5, 28.0] : [this.preferredY]);
 
       // Compute forward corridor center & fork shadow for gentle centering preference
       const lookIdx = Math.max(0, Math.min(snap.nRows - 1, Math.floor((t.y - 14) - baseRowOffset)));

@@ -22,7 +22,7 @@ public struct SkilledSolverOptions: Sendable {
         safetyPad: Double = 0.22,
         beamWidth: Int = 16,
         stages: [Int] = [4, 8, 14, 18, 24],
-        preferredY: Double = 20.5
+        preferredY: Double = 23.0
     ) {
         self.decisionStride = decisionStride
         self.safetyPad = safetyPad
@@ -717,7 +717,7 @@ private func rolloutSegment(
     actionIdx: Int,
     ticks: Int,
     safetyPad: Double,
-    preferredY: Double = 21.0
+    preferredY: Double = 23.5
 ) -> RolloutState {
     var x = state.x
     var y = state.y
@@ -934,7 +934,7 @@ private func scoreTerminal(_ snap: WorldSnapshot, _ st: RolloutState, preferredY
     }
 
     let targetY = snap.activeLaserTargetY ?? preferredY
-    let laserWaiting = snap.activeLaserTargetY != nil && (snap.activeLaserTargetY ?? 0.0) > 23.0
+    let laserWaiting = snap.activeLaserTargetY != nil && (snap.activeLaserTargetY ?? 0.0) > 25.5
     let timeScale = snap.timeScale
     let obsCount = snap.obs.count
     var oi = 0
@@ -1392,7 +1392,7 @@ public final class HumanAutopilot: BotController {
     public var preferredY: Double
     public var fallbackCooldown: Int
 
-    public init(options: SkilledSolverOptions = SkilledSolverOptions(safetyPad: 0.25, preferredY: 21.0)) {
+    public init(options: SkilledSolverOptions = SkilledSolverOptions(safetyPad: 0.25, preferredY: 23.5)) {
         self.preferredY = options.preferredY
         self.planner = SkilledSolver(options: SkilledSolverOptions(
             decisionStride: 2,
@@ -1513,7 +1513,7 @@ public final class HumanAutopilot: BotController {
             if let laserY = snap.activeLaserTargetY {
                 candYs = [laserY, self.preferredY]
             } else if snap.needsVerticalDodge {
-                candYs = [self.preferredY, 16.5, 25.0]
+                candYs = [self.preferredY, 18.5, 28.0]
             } else {
                 candYs = [self.preferredY]
             }

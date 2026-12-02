@@ -55,7 +55,7 @@ final class TerrapinUITests: XCTestCase {
         // 2. Toggle SFX by tapping the pure-ASCII `[ ] SFX` / `[X] SFX` row directly on the CRT canvas
         let crt = app.otherElements["crtCanvas"]
         XCTAssertTrue(crt.waitForExistence(timeout: 2), "Expected crtCanvas to exist")
-        let asciiSfxCoord = crt.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 20.5 / 38.0))
+        let asciiSfxCoord = crt.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 22.5 / 42.0))
         asciiSfxCoord.tap()
         sleep(1)
         let afterAscii = probeText(app)

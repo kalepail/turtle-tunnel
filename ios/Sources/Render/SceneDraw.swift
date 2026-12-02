@@ -8,13 +8,15 @@ import Foundation
 // =============================================================================
 
 public enum SceneDrawConst {
-    public static let botRuleRow: Double = Double(SimConst.playBot) - 0.04 // 35.96
+    public static let botRuleRow: Double = Double(SimConst.playBot) - 0.04 // 39.96
     // Extend visual playfield clip flush to top edge of BOT_RULE (centered at botRuleRow + 0.5)
-    public static let playClipBot: Double = botRuleRow + 0.40 // 36.36
-    public static let playClipRows: Double = playClipBot - Double(SimConst.playTop) // 33.36
-    // Single source of truth for the attract-screen [ ] SFX ASCII toggle row and vertical center
-    public static let attractSfxRow: Double = Double(SimConst.playTop) + 2.5 + 14.5 // 20.0
-    public static let attractSfxCenterRow: Double = attractSfxRow + 0.5 // 20.5
+    public static let playClipBot: Double = botRuleRow + 0.40 // 40.36
+    public static let playClipRows: Double = playClipBot - Double(SimConst.playTop) // 37.36
+    // Single source of truth for the attract-screen modal box and [ ] SFX ASCII toggle row
+    public static let attractBoxH: Int = 28
+    public static let attractBoxY: Double = Double(SimConst.playTop) + Double(SimConst.playRows - attractBoxH) * 0.5 // 7.5
+    public static let attractSfxRow: Double = attractBoxY + 14.5 // 22.0
+    public static let attractSfxCenterRow: Double = attractSfxRow + 0.5 // 22.5
 
     fileprivate static let topRuleBytes: [UInt8] = Array(repeating: 61, count: SimConst.cols) // '='
     fileprivate static let botRuleBytes: [UInt8] = Array(repeating: 45, count: SimConst.cols) // '-'
@@ -996,8 +998,8 @@ private func renderAttractOverlay(
     let cellH = f.cellH
     let bx: Double = 2
     let bw = SimConst.cols - 4
-    let by = Double(SimConst.playTop) + 2.5
-    let bh = SimConst.playRows - 5
+    let by = SceneDrawConst.attractBoxY
+    let bh = SceneDrawConst.attractBoxH
     let centerCol = Double(SimConst.cols) * 0.5
 
     sink.fillRect(

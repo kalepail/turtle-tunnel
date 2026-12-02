@@ -120,7 +120,7 @@ public final class MetalRenderer: SceneDrawSink, CrtRenderer {
     private var cellH: Double = 19
     private var currentAlpha: Float = 1.0
     private var activeCssW: Float = 648
-    private var activeCssH: Float = 722
+    private var activeCssH: Float = 798
     private var activeBufW: Int = 0
     private var activeBufH: Int = 0
     private var activeDpr: Double = 2.0

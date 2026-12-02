@@ -276,7 +276,7 @@ public final class TerrapinSim {
         self.currents.removeAll(keepingCapacity: true)
         self.collectibles.removeAll(keepingCapacity: true)
         self.turtle.x = Double(SimConst.cols) / 2.0
-        self.turtle.y = 20.5
+        self.turtle.y = 23.0
         self.turtle.vx = 0
         self.turtle.vy = 0
         self.turtle.invulnTimer = 3.5
@@ -537,8 +537,8 @@ public final class TerrapinSim {
 
     internal func pickLegalLaserPhase(nominalSpeed: Double) -> Double {
         let margin = 0.20
-        let bandMinY = 16.0
-        let bandMaxY = 27.5
+        let bandMinY = 18.0
+        let bandMaxY = 31.5
 
         func isPhasePassable(_ p0: Double) -> Bool {
             var y = bandMinY
@@ -564,7 +564,7 @@ public final class TerrapinSim {
             if isPhasePassable(candidate) { return candidate }
         }
 
-        let targetY = self.rng.next() < 0.5 ? 17.0 : 26.5
+        let targetY = self.rng.next() < 0.5 ? 19.0 : 30.5
         let tMid = (targetY - SimConst.spawnY) / nominalSpeed
         let raw = 0.65 - tMid
         return ((raw.truncatingRemainder(dividingBy: SimConst.laserPeriod)) + SimConst.laserPeriod)
