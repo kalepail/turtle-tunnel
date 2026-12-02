@@ -366,8 +366,18 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertFalse(audio.isEnabled())
         XCTAssertFalse(audio.getTelemetry().fallbackActive)
 
-        // Toggle ON -> start -> SFX -> background -> foreground -> toggle OFF
+        // Toggle ON and wait for async AVAudioSession activation + AVAudioEngine startup
         XCTAssertTrue(audio.toggle())
+        let startDeadline = Date().addingTimeInterval(2.0)
+        while !audio.getTelemetry().engineRunning && Date() < startDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(audio.getTelemetry().engineRunning, "Hardware AVAudioEngine must reach running state after toggle ON")
+
+        let session = AVAudioSession.sharedInstance()
+        XCTAssertEqual(session.category, .playback, "Audio session must use .playback so explicit SFX opt-in ignores Silent Mode")
+        XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers), "Audio session should preserve .mixWithOthers")
+
         audio.start()
         audio.star(combo: 2)
         audio.tickMusic(dt: 1.0 / 60.0, speedMult: 1.0, chronoActive: true)

@@ -1,6 +1,7 @@
 import AudioToolbox
 import AVFoundation
 import Foundation
+import os
 
 // =============================================================================
 // CALIBRATED NATIVE AVAUDIOENGINE MIXER + LOOPING THEME SOUNDTRACK + 8-BIT SFX
@@ -56,6 +57,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
     ]
 
     // Dependencies / configuration
+    private static let logger = Logger(subsystem: "com.tinyanvil.terrapintunnel", category: "AudioEngine")
     private let resourceBundle: Bundle
     private let enableHardwareAudio: Bool
 
@@ -94,6 +96,8 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
     private var simulatedEngineRunning = false
     private var musicMode: MusicMode = .silent
     private var musicPlayingState = false
+    private var pendingEnableChirpAt: Double = 0.0
+    private var pendingStartJingleAt: Double = 0.0
 
     // Smooth gain & filter ramp state
     private var masterGainCurrent: Double = 0.0001
@@ -235,9 +239,15 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             setSmoothMasterGainLocked(target: backgrounded ? 0.0001 : 1.0, rampSec: 0.015)
 
             if shouldPlayMusicLocked() {
+                pendingEnableChirpAt = 0.0
                 startMusicPlaybackLocked(fadeInSec: 0.03)
-            } else if !backgrounded && (isEngineRunningLocked() || hardwareStartInFlight) {
-                playEnableChirpLocked()
+            } else if !backgrounded {
+                if isEngineRunningLocked() {
+                    pendingEnableChirpAt = 0.0
+                    playEnableChirpLocked()
+                } else {
+                    pendingEnableChirpAt = Self.monotonicNow()
+                }
             }
         } else {
             let playFarewell = !backgrounded && isEngineRunningLocked()
@@ -245,6 +255,8 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
                 playDisableChirpLocked()
             }
             enabled = false
+            pendingEnableChirpAt = 0.0
+            pendingStartJingleAt = 0.0
             clearPendingMuteLocked()
             fadeOutAndPauseMusicLocked(fadeSec: 0.04)
 
@@ -278,6 +290,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         musicMode = mode
 
         if mode != .playing {
+            pendingStartJingleAt = 0.0
             resetChronoFilterLocked(immediate: mode == .silent)
         }
 
@@ -314,6 +327,8 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         backgrounded = hidden
 
         if hidden {
+            pendingEnableChirpAt = 0.0
+            pendingStartJingleAt = 0.0
             clearPendingPauseLocked()
             clearPendingMuteLocked()
             stopRampTimerLocked()
@@ -371,8 +386,12 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         setMusicModeLocked(.playing)
         guard enabled else { return }
         ensureEngineRunningLocked()
-        if isEngineRunningLocked() || hardwareStartInFlight {
+        if isEngineRunningLocked() {
+            pendingStartJingleAt = 0.0
             playLaunchJingleLocked()
+        } else {
+            // Defer launch jingle until AVAudioEngine is actually running after session activation
+            pendingStartJingleAt = Self.monotonicNow()
         }
     }
 
@@ -606,6 +625,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         musicMode = mode
 
         if mode != .playing {
+            pendingStartJingleAt = 0.0
             resetChronoFilterLocked(immediate: mode == .silent)
         }
 
@@ -652,15 +672,61 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         enabled && !backgrounded && !interrupted && isEngineRunningLocked()
     }
 
-    private func configureAudioSessionLocked() {
-        guard enableHardwareAudio else { return }
+    private func configureAudioSessionOnHardwareQueue() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.ambient, mode: .default, options: [])
-            try? session.setPreferredIOBufferDuration(0.005)
+            // Audio defaults OFF and only activates on explicit user opt-in.
+            // .playback ignores the hardware Silent Mode switch (iPhone) and Control Center
+            // Silent Mode (iPad), while .mixWithOthers lets background music/podcasts keep playing.
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        } catch {
+            Self.logger.error("AVAudioSession setCategory(.playback) failed: \(error.localizedDescription, privacy: .public)")
+        }
+        do {
+            try session.setPreferredIOBufferDuration(0.005)
+        } catch {
+            Self.logger.debug("AVAudioSession setPreferredIOBufferDuration failed: \(error.localizedDescription, privacy: .public)")
+        }
+        do {
             try session.setActive(true)
         } catch {
-            // Best effort on simulator / restricted environments
+            Self.logger.error("AVAudioSession setActive(true) failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func teardownGraphNodesLocked() {
+        musicPlayerNode?.stop()
+        musicPlayerNode = nil
+        musicInputMixer = nil
+        musicEQ = nil
+        musicBusMixer = nil
+        masterMixer = nil
+        masterLimiter = nil
+        sfxSourceNode = nil
+        engine = nil
+        graphBuilt = false
+        trackScheduled = false
+        musicPlayingState = false
+        lastAppliedMasterVol = -1
+        lastAppliedMusicBusVol = -1
+        lastAppliedEqFreq = -1
+    }
+
+    private func flushPendingStartupCuesLocked() {
+        let now = Self.monotonicNow()
+        if pendingEnableChirpAt > 0.0 {
+            let age = now - pendingEnableChirpAt
+            pendingEnableChirpAt = 0.0
+            if enabled && !backgrounded && !interrupted && musicMode != .playing && age <= 0.8 {
+                playEnableChirpLocked()
+            }
+        }
+        if pendingStartJingleAt > 0.0 {
+            let age = now - pendingStartJingleAt
+            pendingStartJingleAt = 0.0
+            if enabled && !backgrounded && !interrupted && musicMode == .playing && age <= 1.2 {
+                playLaunchJingleLocked()
+            }
         }
     }
 
@@ -672,80 +738,111 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             return
         }
 
-        if !graphBuilt {
-            buildAudioGraphLocked()
-        }
-
-        guard let engine else {
-            simulatedEngineRunning = true
+        if let engine, engine.isRunning {
             return
         }
 
-        if !engine.isRunning {
-            guard !hardwareStartInFlight else { return }
-            hardwareStartInFlight = true
-            hardwareQueue.async { [weak self] in
-                guard let self else { return }
-                let session = AVAudioSession.sharedInstance()
-                try? session.setCategory(.ambient, mode: .default, options: [])
-                try? session.setPreferredIOBufferDuration(0.005)
-                try? session.setActive(true)
+        guard !hardwareStartInFlight else { return }
+        hardwareStartInFlight = true
+        hardwareQueue.async { [weak self] in
+            guard let self else { return }
 
-                self.lock.lock()
-                if !self.graphBuilt {
-                    self.buildAudioGraphLocked()
-                }
-                guard let eng = self.engine, !self.backgrounded, !self.interrupted else {
-                    self.hardwareStartInFlight = false
-                    self.lock.unlock()
-                    return
-                }
-                self.lock.unlock()
+            // Configure & activate AVAudioSession BEFORE building AVAudioEngine so outputNode
+            // reports the real post-activation hardware format (e.g. 48 kHz on iPhone/iPad).
+            self.configureAudioSessionOnHardwareQueue()
 
-                eng.prepare()
-                let started: Bool
-                do {
-                    try eng.start()
-                    started = true
-                } catch {
-                    started = false
-                }
-
-                self.lock.lock()
-                defer { self.lock.unlock() }
+            self.lock.lock()
+            guard self.enabled && !self.backgrounded && !self.interrupted else {
                 self.hardwareStartInFlight = false
-                guard self.engine === eng else {
-                    if eng.isRunning {
-                        eng.stop()
-                        eng.reset()
-                    }
-                    return
-                }
-                if self.backgrounded || self.interrupted {
-                    if eng.isRunning { eng.pause() }
-                    self.simulatedEngineRunning = false
-                    return
-                }
-                self.simulatedEngineRunning = started
-                if started && self.shouldPlayMusicLocked() {
+                self.lock.unlock()
+                return
+            }
+            if !self.graphBuilt {
+                self.buildAudioGraphLocked()
+            }
+            guard let eng = self.engine else {
+                self.hardwareStartInFlight = false
+                self.simulatedEngineRunning = false
+                self.lock.unlock()
+                return
+            }
+            self.lock.unlock()
+
+            eng.prepare()
+            let started: Bool
+            do {
+                try eng.start()
+                started = true
+            } catch {
+                started = false
+                Self.logger.error("AVAudioEngine.start() failed: \(error.localizedDescription, privacy: .public)")
+            }
+
+            self.lock.lock()
+            var failedEngineToReset: AVAudioEngine?
+            var staleEngineToReset: AVAudioEngine?
+            self.hardwareStartInFlight = false
+            if self.engine !== eng {
+                staleEngineToReset = eng
+            } else if !started {
+                // Reset broken graph so the next retry rebuilds cleanly instead of reusing it.
+                failedEngineToReset = eng
+                self.teardownGraphNodesLocked()
+                self.simulatedEngineRunning = false
+            } else if !self.enabled || self.backgrounded || self.interrupted {
+                if eng.isRunning { eng.pause() }
+                self.simulatedEngineRunning = false
+            } else {
+                self.simulatedEngineRunning = true
+                self.stepRampsLocked(now: Self.monotonicNow())
+                self.applyNodeParametersLocked()
+                self.flushPendingStartupCuesLocked()
+                if self.shouldPlayMusicLocked() {
                     self.startMusicPlaybackLocked(fadeInSec: 0.03)
                 }
+            }
+            self.lock.unlock()
+
+            if let staleEngineToReset, staleEngineToReset.isRunning {
+                staleEngineToReset.stop()
+                staleEngineToReset.reset()
+            }
+            if let failedEngineToReset {
+                failedEngineToReset.stop()
+                failedEngineToReset.reset()
             }
         }
     }
 
     private func buildAudioGraphLocked() {
+        let now = Self.monotonicNow()
+        stepRampsLocked(now: now)
+
         let newEngine = AVAudioEngine()
         let outFormat = newEngine.outputNode.outputFormat(forBus: 0)
-        let sr = outFormat.sampleRate > 0 ? outFormat.sampleRate : 44100.0
+        let sessionSR = AVAudioSession.sharedInstance().sampleRate
+        let sr: Double
+        if outFormat.sampleRate > 0 {
+            sr = outFormat.sampleRate
+        } else if sessionSR > 0 {
+            sr = sessionSR
+        } else {
+            sr = 48000.0
+        }
         graphSampleRate = sr
 
         guard let graphFormat = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2) else {
             return
         }
 
-        // Rebuild SynthDSP at exact hardware graph sample rate, preserving initial master gain
-        let newDSP = SynthDSP(sampleRate: sr, initialMasterGain: Float(masterGainCurrent))
+        // Rebuild SynthDSP at exact post-activation hardware sample rate and sync any active master ramp.
+        let initialDspGain: Float = masterGainCurrent <= 0.0002 ? 0.0 : Float(masterGainCurrent)
+        let newDSP = SynthDSP(sampleRate: sr, initialMasterGain: initialDspGain)
+        if masterRampDuration > 0.0 {
+            let remaining = max(0.0, masterRampDuration - (now - masterRampStartTime))
+            let targetDspGain: Float = masterGainTarget <= 0.0002 ? 0.0 : Float(masterGainTarget)
+            newDSP.setMasterGain(targetDspGain, rampSeconds: Float(remaining))
+        }
         synthDSP = newDSP
 
         // Lock-free SFX source node (render block captures only raw UnsafeMutablePointer<SynthDSPState>)
@@ -777,7 +874,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
 
         // Master bus + Apple PeakLimiter safety stage
         let mMixer = AVAudioMixerNode()
-        mMixer.outputVolume = Float(masterGainCurrent)
+        mMixer.outputVolume = masterGainCurrent <= 0.0002 ? 0.0 : Float(masterGainCurrent)
 
         let limiterDesc = AudioComponentDescription(
             componentType: kAudioUnitType_Effect,
@@ -811,9 +908,9 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         newEngine.connect(limiter, to: newEngine.mainMixerNode, format: graphFormat)
         newEngine.mainMixerNode.outputVolume = 0.87
 
-        // Configure Apple PeakLimiter parameters (2 ms attack, 200 ms decay, 0 dB pre-gain)
+        // Configure Apple PeakLimiter parameters (2 ms attack, 60 ms max valid decay, 0 dB pre-gain)
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.002, 0)
-        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.20, 0)
+        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.06, 0)
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0.0, 0)
 
         self.engine = newEngine
@@ -824,6 +921,9 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         self.musicBusMixer = busMixer
         self.masterMixer = mMixer
         self.masterLimiter = limiter
+        self.lastAppliedMasterVol = mMixer.outputVolume
+        self.lastAppliedMusicBusVol = busMixer.outputVolume
+        self.lastAppliedEqFreq = lpBand.frequency
         self.graphBuilt = true
     }
 
@@ -1335,7 +1435,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
               let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else {
             return
         }
-        // Ignore .categoryChange to prevent re-entrant double-start when we ourselves call setCategory(.ambient)
+        // Ignore .categoryChange to prevent re-entrant double-start when we ourselves call setCategory(.playback)
         switch reason {
         case .oldDeviceUnavailable, .newDeviceAvailable, .override:
             hardwareQueue.async { [weak self] in
@@ -1365,14 +1465,8 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             return
         }
         let wasPlaying = musicPlayingState
-        musicPlayerNode?.stop()
-        trackScheduled = false
-        musicPlayingState = false
-        self.engine = nil
-        graphBuilt = false
-        lastAppliedMasterVol = -1
-        lastAppliedMusicBusVol = -1
-        lastAppliedEqFreq = -1
+        teardownGraphNodesLocked()
+        simulatedEngineRunning = false
         let shouldRestart = enabled && !backgrounded && !interrupted
         lock.unlock()
 
@@ -1393,22 +1487,9 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
     private func handleMediaServicesReset() {
         lock.lock()
         let oldEngine = engine
-        musicPlayerNode = nil
-        musicInputMixer = nil
-        musicEQ = nil
-        musicBusMixer = nil
-        masterMixer = nil
-        masterLimiter = nil
-        sfxSourceNode = nil
-        engine = nil
-        graphBuilt = false
-        trackScheduled = false
-        musicPlayingState = false
+        teardownGraphNodesLocked()
         interrupted = false
         simulatedEngineRunning = false
-        lastAppliedMasterVol = -1
-        lastAppliedMusicBusVol = -1
-        lastAppliedEqFreq = -1
         let shouldRestart = enabled && !backgrounded
         lock.unlock()
 

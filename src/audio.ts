@@ -570,8 +570,26 @@ export function createAudioEngine(): AudioEngineApi {
     ctx.addEventListener('statechange', handleContextStateChange);
   }
 
+  // iOS/iPadOS 17+ Safari routes Web Audio (including MediaElementAudioSourceNode) as
+  // 'ambient' by default, which is silenced by the hardware Silent Mode switch even when
+  // volume is up. Opt into 'playback' once the user explicitly enables SFX.
+  function ensurePlaybackAudioSession(): void {
+    const nav =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { audioSession?: { type: string } })
+        : null;
+    if (nav?.audioSession && nav.audioSession.type !== 'playback') {
+      try {
+        nav.audioSession.type = 'playback';
+      } catch {
+        // Ignore on hosts where audioSession.type is read-only or unsupported
+      }
+    }
+  }
+
   function init(): void {
     if (!enabled) return;
+    ensurePlaybackAudioSession();
     if (
       actx &&
       noiseBuf &&
@@ -662,6 +680,7 @@ export function createAudioEngine(): AudioEngineApi {
       setSmoothGain(musicFadeGain, 0.0001, 0);
       if (musicEl && !musicEl.paused) musicEl.pause();
     } else {
+      if (enabled) ensurePlaybackAudioSession();
       setSmoothGain(masterSumGain, enabled ? 1.0 : 0.0001, 0.03);
       if (shouldPlayMusic()) {
         if (actx && needsContextResume()) {
