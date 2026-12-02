@@ -7,6 +7,7 @@ import simd
 // =============================================================================
 
 public enum SimConst {
+    public static let simVersion: Int = 2
     public static let cols: Int = 54
     public static let rows: Int = 42
     public static let hudTopRows: Int = 3
@@ -492,13 +493,28 @@ public struct HighScoreEntry: Codable, Equatable, Sendable {
     public var depth: Int
     public var seed: String?
     public var ts: Int64?
+    public var verified: Bool?
+    public var pending: Bool?
+    public var rid: String?
 
-    public init(name: String, score: Int, depth: Int, seed: String? = nil, ts: Int64? = nil) {
+    public init(
+        name: String,
+        score: Int,
+        depth: Int,
+        seed: String? = nil,
+        ts: Int64? = nil,
+        verified: Bool? = nil,
+        pending: Bool? = nil,
+        rid: String? = nil
+    ) {
         self.name = name
         self.score = score
         self.depth = depth
         self.seed = seed
         self.ts = ts
+        self.verified = verified
+        self.pending = pending
+        self.rid = rid
     }
 }
 

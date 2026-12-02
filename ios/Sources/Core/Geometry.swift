@@ -47,7 +47,7 @@ public func zoneForDistance(_ m: Double) -> ZoneInfo {
 @inline(__always)
 public func getSweepLaserAngle(_ ob: Obstacle, phaseOverride: Double? = nil) -> Double {
     let ph = phaseOverride ?? ob.phase
-    return ob.baseAngle + sin(ph) * ob.amp
+    return ob.baseAngle + DetMath.sin(ph) * ob.amp
 }
 
 @inline(__always)
@@ -61,8 +61,8 @@ public func getSweepLaserSegment(
     let ax = ob.x
     let ay = yOverride ?? ob.y
     let len = ob.len
-    let bx = ax + cos(ang) * len
-    let by = ay + sin(ang) * len * SimConst.sweepYScale
+    let bx = ax + DetMath.cos(ang) * len
+    let by = ay + DetMath.sin(ang) * len * SimConst.sweepYScale
     return (ax, ay, bx, by, ang)
 }
 

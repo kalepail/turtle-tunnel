@@ -1061,12 +1061,15 @@ private func renderAttractOverlay(
     drawStatic(sink, cellW: cellW, cellH: cellH, "[S] SHIELD   [M] MAGNET   [T] TURBO", col: centerCol, row: by + 17.7, color: p.shield, glow: 6, centered: true)
     drawStatic(sink, cellW: cellW, cellH: cellH, "[C] CHRONO SLOW      [2] 2X SCORE", col: centerCol, row: by + 18.9, color: p.double, glow: 6, centered: true)
 
-    let lbTitle: StaticString = f.leaderboardGlobal ? "-- GLOBAL HIGH SCORES --" : "-- HIGH SCORES --"
+    let lbTitle: StaticString = f.leaderboardGlobal ? "-- GLOBAL HIGH SCORES --" : "-- HIGH SCORES (OFFLINE) --"
     drawStatic(sink, cellW: cellW, cellH: cellH, lbTitle, col: centerCol, row: by + 20.8, color: p.hud, glow: 6, centered: true)
 
     let lbLen = min(5, f.highScores.count)
+    var hasPendingAttract = false
     for idx in 0..<lbLen {
         let entry = f.highScores[idx]
+        let isPending = entry.pending == true
+        if isPending { hasPendingAttract = true }
         state.scratch.removeAll(keepingCapacity: true)
         appendInt(&state.scratch, idx + 1)
         appendStatic(&state.scratch, ". ")
@@ -1076,6 +1079,9 @@ private func renderAttractOverlay(
         appendStatic(&state.scratch, "  ")
         appendInt(&state.scratch, entry.depth, padWidth: 4)
         state.scratch.append(109) // 'm'
+        if isPending {
+            appendStatic(&state.scratch, " *")
+        }
         drawBytes(
             sink,
             cellW: cellW,
@@ -1083,10 +1089,13 @@ private func renderAttractOverlay(
             state.scratch,
             col: centerCol,
             row: by + 22.0 + Double(idx),
-            color: idx == 0 ? p.star : p.hud,
-            glow: idx == 0 ? 7 : 0,
+            color: isPending ? p.hudDim : (idx == 0 ? p.star : p.hud),
+            glow: (idx == 0 && !isPending) ? 7 : 0,
             centered: true
         )
+    }
+    if hasPendingAttract {
+        drawStatic(sink, cellW: cellW, cellH: cellH, "* PENDING SYNC", col: centerCol, row: by + 27.1, color: p.hudDim, glow: 0, centered: true)
     }
 }
 
@@ -1192,12 +1201,15 @@ private func renderGameOverOverlay(
         appendInt(&b, sim.missilesBaited)
     }
 
-    let goLbTitle: StaticString = f.leaderboardGlobal ? "-- GLOBAL LEADERBOARD --" : "-- LEADERBOARD --"
+    let goLbTitle: StaticString = f.leaderboardGlobal ? "-- GLOBAL LEADERBOARD --" : "-- LEADERBOARD (OFFLINE) --"
     drawStatic(sink, cellW: cellW, cellH: cellH, goLbTitle, col: centerCol, row: by + 12.4, color: p.hud, glow: 6, centered: true)
 
     let lbLen = min(5, f.highScores.count)
+    var hasPendingGo = false
     for idx in 0..<lbLen {
         let entry = f.highScores[idx]
+        let isPending = entry.pending == true
+        if isPending { hasPendingGo = true }
         state.scratch.removeAll(keepingCapacity: true)
         appendInt(&state.scratch, idx + 1)
         appendStatic(&state.scratch, ". ")
@@ -1207,6 +1219,9 @@ private func renderGameOverOverlay(
         appendStatic(&state.scratch, "  ")
         appendInt(&state.scratch, entry.depth, padWidth: 4)
         state.scratch.append(109) // 'm'
+        if isPending {
+            appendStatic(&state.scratch, " *")
+        }
         drawBytes(
             sink,
             cellW: cellW,
@@ -1214,10 +1229,13 @@ private func renderGameOverOverlay(
             state.scratch,
             col: centerCol,
             row: by + 13.6 + Double(idx),
-            color: idx == 0 ? p.star : p.hud,
+            color: isPending ? p.hudDim : (idx == 0 ? p.star : p.hud),
             glow: 0,
             centered: true
         )
+    }
+    if hasPendingGo {
+        drawStatic(sink, cellW: cellW, cellH: cellH, "* PENDING SYNC", col: centerCol, row: by + 18.4, color: p.hudDim, glow: 0, centered: true)
     }
 
     let isTouchUi = f.hasSeenTouch || f.layoutMode == .portrait || f.layoutMode == .landscape

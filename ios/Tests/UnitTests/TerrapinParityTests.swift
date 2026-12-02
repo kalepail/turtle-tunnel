@@ -102,8 +102,8 @@ final class TerrapinParityTests: XCTestCase {
         let angle = Double(tick) * 0.08
         return SimInput(
             pointerActive: (tick % 120) < 105,
-            pointerTargetX: 27.0 + sin(angle) * 7.5,
-            pointerTargetY: 22.0 + cos(angle * 0.6) * 4.0
+            pointerTargetX: 27.0 + DetMath.sin(angle) * 7.5,
+            pointerTargetY: 22.0 + DetMath.cos(angle * 0.6) * 4.0
         )
     }
 

@@ -1,16 +1,45 @@
 import Foundation
 
 // =============================================================================
-// TERRAPIN TUNNEL — LEADERBOARD CLIENT & LOCAL HIGH-SCORE CACHE
+// TERRAPIN TUNNEL — LEADERBOARD CLIENT, DURABLE OFFLINE QUEUE & VERIFIED SYNC
 // Exact 1:1 parity with src/leaderboard.ts & functions/api/scores.ts.
+// Stores pending runs atomically as per-run JSON files in Application Support
+// (ordered by JSON `playedAt`, never filesystem timestamps).
 // =============================================================================
+
+private actor SyncSingleFlight {
+    private var inFlight: Task<Void, Never>?
+    private var needsAnotherPass = false
+
+    func run(_ body: @escaping @Sendable () async -> Void) async {
+        if let existing = inFlight {
+            needsAnotherPass = true
+            await existing.value
+            return
+        }
+        let task = Task {
+            repeat {
+                self.needsAnotherPass = false
+                await body()
+            } while self.needsAnotherPass
+        }
+        inFlight = task
+        await task.value
+        inFlight = nil
+    }
+}
 
 public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Sendable {
     public static let defaultEndpointURL = URL(string: "https://terrapin.tyler.link/api/scores")!
     public static let highScoresKey = "terrapin_tunnel_highscores_v2"
     public static let lastInitialsKey = "terrapin_last_initials"
-    public static let maxCachedEntries = 5
+    public static let maxCachedEntries = 10
+    public static let maxPendingFiles = 32
+    public static let maxPendingBytes = 4 * 1024 * 1024
+    public static let maxRejectedFiles = 5
     public static let defaultSeed = "TERRAPIN-01"
+
+    private static let backoffScheduleMs: [Int64] = [5_000, 15_000, 60_000, 300_000]
 
     public static let defaultScores: [HighScoreEntry] = [
         HighScoreEntry(name: "TER", score: 4200, depth: 820, seed: "TERRAPIN-01"),
@@ -24,23 +53,41 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
     private let session: URLSession
     private let defaults: UserDefaults
     private let timeoutInterval: TimeInterval
+    private let storageRootURL: URL
+    private let pendingDirURL: URL
+    private let personalBestURL: URL
+    private let globalMetaURL: URL
+    private let fileLock = NSLock()
+    private let syncActor = SyncSingleFlight()
 
     public init(
         endpointURL: URL = LeaderboardService.defaultEndpointURL,
         session: URLSession = .shared,
         userDefaults: UserDefaults = .standard,
-        timeoutInterval: TimeInterval = 8.0
+        timeoutInterval: TimeInterval = 12.0,
+        storageDirectory: URL? = nil
     ) {
         self.endpointURL = endpointURL
         self.session = session
         self.defaults = userDefaults
         self.timeoutInterval = timeoutInterval
+
+        let baseDir: URL
+        if let storageDirectory {
+            baseDir = storageDirectory
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            baseDir = appSupport.appendingPathComponent("TerrapinTunnel", isDirectory: true)
+        }
+        self.storageRootURL = baseDir
+        self.pendingDirURL = baseDir.appendingPathComponent("PendingRuns", isDirectory: true)
+        self.personalBestURL = baseDir.appendingPathComponent("personal_best.json", isDirectory: false)
+        self.globalMetaURL = baseDir.appendingPathComponent("global_meta.json", isDirectory: false)
     }
 
     // MARK: - Sanitization Helpers
 
-    /// Keeps only ASCII alphanumeric uppercase characters (`[A-Z0-9]`), truncated to 3 chars.
-    /// When `padToThree` is true, pads short non-empty strings with `"A"` (matching `readSavedInitials`).
     public static func sanitizeInitials(_ raw: String, padToThree: Bool = true) -> String {
         let filtered = String(
             raw.uppercased().unicodeScalars.filter { scalar in
@@ -56,7 +103,6 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         return filtered
     }
 
-    /// Cleans seed identifiers to `[A-Z0-9_-]`, max 24 chars, defaulting to `"TERRAPIN-01"`.
     public static func sanitizeSeed(_ raw: String?) -> String {
         guard let raw else { return defaultSeed }
         let cleaned = String(
@@ -68,39 +114,41 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         return cleaned.isEmpty ? defaultSeed : cleaned
     }
 
-    /// Sanitizes typed `HighScoreEntry` values into at most 5 valid entries.
-    public static func sanitizeEntries(_ entries: [HighScoreEntry]) -> [HighScoreEntry] {
+    public static func sanitizeEntries(_ entries: [HighScoreEntry], limit: Int = 5) -> [HighScoreEntry] {
         var out: [HighScoreEntry] = []
-        out.reserveCapacity(min(entries.count, maxCachedEntries))
+        let cap = min(entries.count, limit)
+        out.reserveCapacity(cap)
 
         for item in entries {
-            guard out.count < maxCachedEntries else { break }
+            guard out.count < limit else { break }
             guard item.score >= 0 else { continue }
             let cleanName = sanitizeInitials(item.name, padToThree: false)
             let cleanDepth = max(0, item.depth)
             let cleanSeed = sanitizeSeed(item.seed)
             let cleanTs: Int64? = (item.ts ?? 0) > 0 ? item.ts : nil
+            let cleanRid: String? = item.rid.map { String($0.prefix(8)) }
             out.append(HighScoreEntry(
                 name: cleanName,
                 score: item.score,
                 depth: cleanDepth,
                 seed: cleanSeed,
-                ts: cleanTs
+                ts: cleanTs,
+                verified: item.verified,
+                pending: item.pending,
+                rid: cleanRid
             ))
         }
         return out
     }
 
-    /// Flexibly sanitizes raw JSON array elements (skipping malformed or negative-score items).
-    public static func sanitizeRawJSONArray(_ raw: [Any]) -> [HighScoreEntry] {
+    public static func sanitizeRawJSONArray(_ raw: [Any], limit: Int = 10) -> [HighScoreEntry] {
         var out: [HighScoreEntry] = []
-        out.reserveCapacity(maxCachedEntries)
+        out.reserveCapacity(limit)
 
         for element in raw {
-            guard out.count < maxCachedEntries else { break }
+            guard out.count < limit else { break }
             guard let dict = element as? [String: Any] else { continue }
 
-            // Reject booleans masquerading as NSNumber in JSONSerialization
             guard let rawScore = numericDouble(from: dict["score"]),
                   rawScore.isFinite,
                   rawScore >= 0 else {
@@ -121,12 +169,18 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
                 ts = Int64(floor(rawTs))
             }
 
+            let verified = dict["verified"] as? Bool
+            let rid = (dict["rid"] as? String).map { String($0.prefix(8)) }
+
             out.append(HighScoreEntry(
                 name: cleanName,
                 score: score,
                 depth: depth,
                 seed: seed,
-                ts: ts
+                ts: ts,
+                verified: verified,
+                pending: nil,
+                rid: rid
             ))
         }
         return out
@@ -135,7 +189,6 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
     private static func numericDouble(from value: Any?) -> Double? {
         guard let value else { return nil }
         if let number = value as? NSNumber {
-            // Distinguish Bool (CFBoolean) from real numbers
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 return nil
             }
@@ -147,7 +200,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         return nil
     }
 
-    // MARK: - Local Persistence (UserDefaults)
+    // MARK: - Local Persistence (Global Cache & Initials)
 
     public func loadLocalHighScores() -> [HighScoreEntry] {
         let rawData: Data?
@@ -162,7 +215,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         if let rawData,
            let parsed = try? JSONSerialization.jsonObject(with: rawData) as? [Any],
            !parsed.isEmpty {
-            let clean = Self.sanitizeRawJSONArray(parsed)
+            let clean = Self.sanitizeRawJSONArray(parsed, limit: Self.maxCachedEntries)
             if !clean.isEmpty {
                 return clean
             }
@@ -171,7 +224,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
     }
 
     public func saveLocalHighScores(_ list: [HighScoreEntry]) {
-        let clean = Self.sanitizeEntries(list)
+        let clean = Self.sanitizeEntries(list, limit: Self.maxCachedEntries)
         guard !clean.isEmpty else { return }
         if let encoded = try? JSONEncoder().encode(clean) {
             defaults.set(encoded, forKey: Self.highScoresKey)
@@ -190,7 +243,312 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         defaults.set(clean, forKey: Self.lastInitialsKey)
     }
 
+    // MARK: - Durable File Storage Helpers (Application Support)
+
+    private func ensureDirectoriesUnlocked() throws {
+        try FileManager.default.createDirectory(at: pendingDirURL, withIntermediateDirectories: true)
+    }
+
+    private func pendingFileURL(for runId: String) -> URL {
+        let safe = runId.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        return pendingDirURL.appendingPathComponent("\(safe).json", isDirectory: false)
+    }
+
+    public func loadGlobalCacheMeta() -> GlobalCacheMeta {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        guard let data = try? Data(contentsOf: globalMetaURL),
+              let meta = try? JSONDecoder().decode(GlobalCacheMeta.self, from: data) else {
+            return GlobalCacheMeta()
+        }
+        return meta
+    }
+
+    public func saveGlobalCacheMeta(_ meta: GlobalCacheMeta) {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        do {
+            try ensureDirectoriesUnlocked()
+            let data = try JSONEncoder().encode(meta)
+            try data.write(to: globalMetaURL, options: .atomic)
+        } catch {
+            // ignore non-critical meta write failure
+        }
+    }
+
+    public func loadPersonalBest() -> PersonalBestRecord? {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        guard let data = try? Data(contentsOf: personalBestURL),
+              let pb = try? JSONDecoder().decode(PersonalBestRecord.self, from: data),
+              pb.score > 0 else {
+            return nil
+        }
+        return pb
+    }
+
+    @discardableResult
+    public func updatePersonalBest(_ candidate: PersonalBestRecord) -> PersonalBestRecord {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        let existing: PersonalBestRecord? = {
+            guard let data = try? Data(contentsOf: personalBestURL),
+                  let pb = try? JSONDecoder().decode(PersonalBestRecord.self, from: data),
+                  pb.score > 0 else {
+                return nil
+            }
+            return pb
+        }()
+
+        let isBetter = existing == nil ||
+            candidate.score > existing!.score ||
+            (candidate.score == existing!.score && candidate.depth > existing!.depth)
+        let chosen = isBetter ? candidate : existing!
+        if isBetter {
+            do {
+                try ensureDirectoriesUnlocked()
+                let data = try JSONEncoder().encode(chosen)
+                try data.write(to: personalBestURL, options: .atomic)
+            } catch {
+                // ignore
+            }
+        }
+        return chosen
+    }
+
+    // MARK: - Durable Pending Run Queue (Atomic Per-Run JSON Files)
+
+    public func listPendingRuns() -> [PendingRunRecord] {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        return listPendingRunsUnlocked()
+    }
+
+    private func listPendingRunsUnlocked() -> [PendingRunRecord] {
+        guard let filenames = try? FileManager.default.contentsOfDirectory(atPath: pendingDirURL.path) else {
+            return []
+        }
+        var out: [PendingRunRecord] = []
+        let decoder = JSONDecoder()
+        for name in filenames where name.hasSuffix(".json") {
+            let url = pendingDirURL.appendingPathComponent(name, isDirectory: false)
+            guard let data = try? Data(contentsOf: url),
+                  let rec = try? decoder.decode(PendingRunRecord.self, from: data),
+                  rec.q == 1 else {
+                continue
+            }
+            out.append(rec)
+        }
+        // Order strictly by JSON fields (never filesystem timestamps)
+        out.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.depth != $1.depth { return $0.depth > $1.depth }
+            return $0.playedAt < $1.playedAt
+        }
+        return out
+    }
+
+    public func getPendingRun(_ runId: String) -> PendingRunRecord? {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        let url = pendingFileURL(for: runId)
+        guard let data = try? Data(contentsOf: url),
+              let rec = try? JSONDecoder().decode(PendingRunRecord.self, from: data),
+              rec.runId == runId else {
+            return nil
+        }
+        return rec
+    }
+
+    public func deletePendingRun(_ runId: String) {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        try? FileManager.default.removeItem(at: pendingFileURL(for: runId))
+    }
+
+    @discardableResult
+    public func savePendingRun(_ record: PendingRunRecord) -> Bool {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        do {
+            try ensureDirectoriesUnlocked()
+            let encoded = try JSONEncoder().encode(record)
+            let all = listPendingRunsUnlocked().filter { $0.runId != record.runId }
+
+            // Cap rejected entries first (oldest playedAt first)
+            let rejected = all.filter { $0.state == .rejected }.sorted { $0.playedAt < $1.playedAt }
+            if rejected.count > Self.maxRejectedFiles {
+                for drop in rejected.prefix(rejected.count - Self.maxRejectedFiles) {
+                    try? FileManager.default.removeItem(at: pendingFileURL(for: drop.runId))
+                }
+            }
+
+            let remaining = listPendingRunsUnlocked().filter { $0.runId != record.runId }
+            var totalBytes = encoded.count
+            var sizes: [String: Int] = [:]
+            for r in remaining {
+                let sz = (try? Data(contentsOf: pendingFileURL(for: r.runId)).count) ?? 0
+                sizes[r.runId] = sz
+                totalBytes += sz
+            }
+
+            var count = remaining.count
+            if count >= Self.maxPendingFiles || totalBytes > Self.maxPendingBytes {
+                // Never evict a higher-scoring unacknowledged run for a lower-scoring one
+                let evictable = remaining
+                    .filter {
+                        $0.state == .rejected ||
+                        $0.score < record.score ||
+                        ($0.score == record.score && $0.depth < record.depth)
+                    }
+                    .sorted {
+                        if $0.state == .rejected && $1.state != .rejected { return true }
+                        if $1.state == .rejected && $0.state != .rejected { return false }
+                        if $0.score != $1.score { return $0.score < $1.score }
+                        return $0.depth < $1.depth
+                    }
+                for cand in evictable {
+                    if count < Self.maxPendingFiles && totalBytes <= Self.maxPendingBytes { break }
+                    try? FileManager.default.removeItem(at: pendingFileURL(for: cand.runId))
+                    totalBytes -= sizes[cand.runId] ?? 0
+                    count -= 1
+                }
+            }
+
+            guard count < Self.maxPendingFiles && totalBytes <= Self.maxPendingBytes else {
+                return false
+            }
+
+            try encoded.write(to: pendingFileURL(for: record.runId), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    public func persistCompletedRunSync(
+        runId: String,
+        seed: String,
+        simV: Int,
+        score: Int,
+        depth: Int,
+        end: ReplayEndKind,
+        snapshot: CanonicalTickArrays,
+        defaultName: String,
+        client: String = "ios-v3"
+    ) -> PendingRunRecord? {
+        let wire = ReplayCodec.encodeForWire(snapshot)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let record = PendingRunRecord(
+            q: 1,
+            runId: runId,
+            state: .awaitingInitials,
+            name: Self.sanitizeInitials(defaultName, padToThree: true),
+            seed: Self.sanitizeSeed(seed),
+            simV: simV,
+            ticks: snapshot.ticks,
+            score: max(0, score),
+            depth: max(0, depth),
+            end: end,
+            enc: wire.enc,
+            inputs: wire.inputs,
+            requestDigest: "",
+            client: client,
+            playedAt: nowMs,
+            attempts: 0,
+            nextAttemptAt: 0
+        )
+        return savePendingRun(record) ? record : nil
+    }
+
+    @discardableResult
+    public func finalizePendingRunForUpload(runId: String, initials: String) -> PendingRunRecord? {
+        guard var existing = getPendingRun(runId) else { return nil }
+        let cleanName = Self.sanitizeInitials(initials, padToThree: true)
+        let digest = ReplayCodec.computeRequestDigest(
+            runId: existing.runId,
+            name: cleanName,
+            seed: existing.seed,
+            simV: existing.simV,
+            ticks: existing.ticks,
+            score: existing.score,
+            depth: existing.depth,
+            end: existing.end,
+            enc: existing.enc,
+            inputs: existing.inputs
+        )
+        existing.state = .queued
+        existing.name = cleanName
+        existing.requestDigest = digest
+        existing.nextAttemptAt = 0
+
+        updatePersonalBest(PersonalBestRecord(
+            name: cleanName,
+            score: existing.score,
+            depth: existing.depth,
+            seed: existing.seed,
+            playedAt: existing.playedAt,
+            runId: existing.runId
+        ))
+
+        return savePendingRun(existing) ? existing : nil
+    }
+
+    public static func mergeLeaderboardDisplay(
+        globalScores: [HighScoreEntry],
+        pendingRuns: [PendingRunRecord]
+    ) -> [HighScoreEntry] {
+        var seenRids = Set<String>()
+        var combined: [HighScoreEntry] = []
+        combined.reserveCapacity(globalScores.count + pendingRuns.count)
+
+        for var s in globalScores {
+            if let rid = s.rid, !rid.isEmpty { seenRids.insert(rid) }
+            s.pending = false
+            combined.append(s)
+        }
+
+        for p in pendingRuns where p.state == .queued {
+            let rid = String(p.runId.prefix(8))
+            if seenRids.contains(rid) { continue }
+            seenRids.insert(rid)
+            combined.append(HighScoreEntry(
+                name: p.name,
+                score: p.score,
+                depth: p.depth,
+                seed: p.seed,
+                ts: p.playedAt,
+                verified: false,
+                pending: true,
+                rid: rid
+            ))
+        }
+
+        combined.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.depth > $1.depth
+        }
+        return Array(combined.prefix(5))
+    }
+
     // MARK: - Remote Global Leaderboard API
+
+    private func requeueRejectedIfVerifierUpdated(_ serverVerifier: String?) {
+        guard let serverVerifier, !serverVerifier.isEmpty else { return }
+        var meta = loadGlobalCacheMeta()
+        if meta.verifier == serverVerifier { return }
+        meta.verifier = serverVerifier
+        saveGlobalCacheMeta(meta)
+
+        for var rec in listPendingRuns() where rec.state == .rejected && rec.lastVerifier != serverVerifier && !rec.requestDigest.isEmpty {
+            rec.state = .queued
+            rec.attempts = 0
+            rec.nextAttemptAt = 0
+            rec.lastVerifier = serverVerifier
+            savePendingRun(rec)
+        }
+    }
 
     public func fetchGlobalScores() async -> LeaderboardResponse? {
         var request = URLRequest(url: endpointURL)
@@ -201,6 +559,9 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
 
         do {
             let (data, response) = try await session.data(for: request)
+            if let http = response as? HTTPURLResponse {
+                requeueRejectedIfVerifierUpdated(http.value(forHTTPHeaderField: "X-TT-Verifier"))
+            }
             return Self.parseRemoteResponse(data: data, response: response)
         } catch {
             return nil
@@ -232,6 +593,207 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         }
     }
 
+    public func syncPendingRuns(
+        forceRetryDue: Bool = false,
+        onAck: (@Sendable (SyncAckEvent) -> Void)? = nil,
+        onQueueChanged: (@Sendable () -> Void)? = nil
+    ) async {
+        await syncActor.run { [weak self] in
+            guard let self else { return }
+            await self.drainPendingQueueOnce(
+                forceRetryDue: forceRetryDue,
+                onAck: onAck,
+                onQueueChanged: onQueueChanged
+            )
+        }
+    }
+
+    public func nextPendingRetryDelaySeconds() -> TimeInterval? {
+        let queued = listPendingRuns().filter { $0.state == .queued && !$0.requestDigest.isEmpty }
+        guard !queued.isEmpty else { return nil }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        var minDue = Int64.max
+        for r in queued where r.nextAttemptAt < minDue {
+            minDue = r.nextAttemptAt
+        }
+        return max(1.0, Double(minDue - nowMs) / 1000.0)
+    }
+
+    private func drainPendingQueueOnce(
+        forceRetryDue: Bool,
+        onAck: (@Sendable (SyncAckEvent) -> Void)?,
+        onQueueChanged: (@Sendable () -> Void)?
+    ) async {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let candidates = listPendingRuns().filter {
+            $0.state == .queued &&
+            !$0.requestDigest.isEmpty &&
+            (forceRetryDue || $0.nextAttemptAt <= nowMs)
+        }
+        guard !candidates.isEmpty else { return }
+
+        for candidate in candidates {
+            guard var current = getPendingRun(candidate.runId), current.state == .queued else { continue }
+
+            let bodyDict: [String: Any] = [
+                "v": ReplayConst.protoVersion,
+                "runId": current.runId,
+                "name": current.name,
+                "seed": current.seed,
+                "simV": current.simV,
+                "ticks": current.ticks,
+                "score": current.score,
+                "depth": current.depth,
+                "end": current.end.rawValue,
+                "enc": current.enc.rawValue,
+                "inputs": current.inputs,
+                "client": current.client,
+                "playedAt": current.playedAt,
+            ]
+
+            guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyDict) else {
+                continue
+            }
+
+            var request = URLRequest(url: endpointURL)
+            request.httpMethod = "POST"
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = timeoutInterval
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.httpBody = bodyData
+
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    scheduleRetry(&current, error: "invalid_response", retryAfterMs: nil)
+                    onQueueChanged?()
+                    break
+                }
+
+                let verifier = http.value(forHTTPHeaderField: "X-TT-Verifier")
+                requeueRejectedIfVerifierUpdated(verifier)
+                let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+
+                // 1. GUARANTEED SAFE TO FLUSH: 200/201 + matching proto v2 final receipt
+                if http.statusCode == 200 || http.statusCode == 201 {
+                    if let matched = Self.parseMatchingFinalReceipt(root: root, entry: current) {
+                        // Commit order: (1) PB, (2) global cache, (3) delete pending file
+                        updatePersonalBest(PersonalBestRecord(
+                            name: matched.ack.name,
+                            score: matched.ack.score,
+                            depth: matched.ack.depth,
+                            seed: current.seed,
+                            playedAt: current.playedAt,
+                            runId: current.runId
+                        ))
+                        if !matched.scores.isEmpty {
+                            let meta = loadGlobalCacheMeta()
+                            if matched.boardRevision == 0 || matched.boardRevision >= meta.boardRevision {
+                                saveLocalHighScores(matched.scores)
+                                saveGlobalCacheMeta(GlobalCacheMeta(
+                                    boardRevision: max(meta.boardRevision, matched.boardRevision),
+                                    fetchedAt: Int64(Date().timeIntervalSince1970 * 1000.0),
+                                    verifier: verifier ?? meta.verifier
+                                ))
+                            }
+                        }
+                        deletePendingRun(current.runId)
+                        onAck?(SyncAckEvent(
+                            entry: current,
+                            ack: matched.ack,
+                            scores: matched.scores,
+                            boardRevision: matched.boardRevision
+                        ))
+                        onQueueChanged?()
+                        continue
+                    }
+
+                    // Bare 2xx without matching v2 receipt (e.g. captive portal): MUST KEEP
+                    scheduleRetry(&current, error: "missing_receipt_ack", retryAfterMs: nil)
+                    onQueueChanged?()
+                    break
+                }
+
+                // 2. Permanent proto v2 rejection (400 / 409 / 413 / 422): preserve locally in rejected state
+                let isProtoV2 = (root?["proto"] as? Int) == 2
+                if isProtoV2 && (http.statusCode == 400 || http.statusCode == 409 || http.statusCode == 413 || http.statusCode == 422) {
+                    current.state = .rejected
+                    current.attempts += 1
+                    current.lastError = (root?["error"] as? String) ?? "http_\(http.statusCode)"
+                    current.lastVerifier = verifier
+                    savePendingRun(current)
+                    onQueueChanged?()
+                    continue
+                }
+
+                // 3. Transient failure (408, 429, 5xx, 401/403/404, etc.): keep & retry with backoff
+                let retryAfterMs = Self.parseRetryAfterMs(http.value(forHTTPHeaderField: "Retry-After"))
+                scheduleRetry(&current, error: "http_\(http.statusCode)", retryAfterMs: retryAfterMs)
+                onQueueChanged?()
+                break
+            } catch {
+                scheduleRetry(&current, error: "network_error", retryAfterMs: nil)
+                onQueueChanged?()
+                break
+            }
+        }
+    }
+
+    private func scheduleRetry(_ rec: inout PendingRunRecord, error: String, retryAfterMs: Int64?) {
+        rec.attempts += 1
+        rec.lastError = error
+        let idx = min(max(0, rec.attempts - 1), Self.backoffScheduleMs.count - 1)
+        let base = Double(Self.backoffScheduleMs[idx])
+        let jittered = Int64(base * Double.random(in: 0.8...1.2))
+        let delayMs = retryAfterMs.map { max($0, jittered) } ?? jittered
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        rec.nextAttemptAt = nowMs + delayMs
+        savePendingRun(rec)
+    }
+
+    private static func parseRetryAfterMs(_ raw: String?) -> Int64? {
+        guard let raw else { return nil }
+        if let sec = Double(raw), sec.isFinite, sec > 0 {
+            return min(300_000, Int64(sec * 1000.0))
+        }
+        return nil
+    }
+
+    private static func parseMatchingFinalReceipt(
+        root: [String: Any]?,
+        entry: PendingRunRecord
+    ) -> (ack: ServerReceiptAck, scores: [HighScoreEntry], boardRevision: Int)? {
+        guard let root,
+              (root["proto"] as? Int) == 2,
+              (root["global"] as? Bool) == true,
+              let ackDict = root["ack"] as? [String: Any],
+              let ackRunId = ackDict["runId"] as? String,
+              ackRunId == entry.runId,
+              let ackReqDigest = ackDict["requestDigest"] as? String,
+              ackReqDigest == entry.requestDigest,
+              let dispRaw = ackDict["disposition"] as? String,
+              let disposition = ReceiptDisposition(rawValue: dispRaw) else {
+            return nil
+        }
+
+        let scores = (root["scores"] as? [Any]).map { sanitizeRawJSONArray($0, limit: maxCachedEntries) } ?? []
+        let boardRev = (root["boardRevision"] as? Int) ?? (ackDict["boardRevision"] as? Int) ?? 0
+        let ack = ServerReceiptAck(
+            runId: ackRunId,
+            requestDigest: ackReqDigest,
+            proofDigest: ackDict["proofDigest"] as? String,
+            canonicalRunId: (ackDict["canonicalRunId"] as? String) ?? entry.runId,
+            disposition: disposition,
+            score: (ackDict["score"] as? Int) ?? entry.score,
+            depth: (ackDict["depth"] as? Int) ?? entry.depth,
+            name: (ackDict["name"] as? String) ?? entry.name,
+            rank: ackDict["rank"] as? Int,
+            boardRevision: boardRev
+        )
+        return (ack, scores, boardRev)
+    }
+
     private static func parseRemoteResponse(data: Data, response: URLResponse) -> LeaderboardResponse? {
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
@@ -242,11 +804,12 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
               !rawScores.isEmpty else {
             return nil
         }
-        let cleanScores = sanitizeRawJSONArray(rawScores)
+        let cleanScores = sanitizeRawJSONArray(rawScores, limit: maxCachedEntries)
         guard !cleanScores.isEmpty else {
             return nil
         }
         let isGlobal = (root["global"] as? Bool) ?? false
-        return LeaderboardResponse(scores: cleanScores, isGlobal: isGlobal)
+        let boardRev = (root["boardRevision"] as? Int) ?? 0
+        return LeaderboardResponse(scores: cleanScores, isGlobal: isGlobal, boardRevision: boardRev)
     }
 }

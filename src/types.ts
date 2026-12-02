@@ -218,6 +218,9 @@ export interface HighScoreEntry {
   depth: number;
   seed?: string;
   ts?: number;
+  verified?: boolean;
+  pending?: boolean;
+  rid?: string;
 }
 
 export interface SeedManifestEntry {

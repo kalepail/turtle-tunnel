@@ -1,5 +1,21 @@
+import { SIM_VERSION, normalizeSeedLabel } from '../../src/game-core.ts';
+import {
+  MAX_REPLAY_TICKS,
+  MAX_WIRE_BODY_BYTES,
+  computeProofDigest,
+  computeRequestDigest,
+  decodeReplayFromWire,
+  isValidRunId,
+  verifyReplayRun,
+  type ReplayEncoding,
+  type ReplayEndKind,
+} from '../../src/replay.ts';
+import { isVerifiedRankedSeed } from '../../src/verified-seeds.ts';
+
 interface Env {
+  LEADERBOARD_DB?: D1Database;
   LEADERBOARD?: KVNamespace;
+  REQUIRE_VERIFIED_ONLY?: string;
 }
 
 interface ScoreEntry {
@@ -8,20 +24,53 @@ interface ScoreEntry {
   depth: number;
   seed: string;
   ts?: number;
+  verified?: boolean;
+  rid?: string;
+}
+
+type ReceiptDisposition =
+  | 'ranked_at_commit'
+  | 'verified_unranked'
+  | 'duplicate_of_verified'
+  | 'below_cutoff';
+
+interface ReceiptRow {
+  run_id: string;
+  request_digest: string;
+  proof_digest: string | null;
+  canonical_run_id: string;
+  disposition: ReceiptDisposition;
+  score: number;
+  depth: number;
+  name: string;
+  rank: number | null;
+  board_revision: number;
+  created_at: number;
+}
+
+interface RunRow {
+  run_id: string;
+  name: string;
+  score: number;
+  depth: number;
+  seed: string;
+  status: string;
+  played_at: number;
+  created_at: number;
 }
 
 const KV_KEY = 'top_scores_v2';
+const VERIFIER_BUILD = 'v2-sim2-20261202';
 const MAX_ENTRIES = 10;
-const MAX_SCORE = 5000000;
-const MAX_DEPTH = 3780;
-const MAX_ZERO_DEPTH_SCORE = 25000;
+const MAX_LEGACY_DEPTH = 3780;
+const MAX_LEGACY_ZERO_DEPTH_SCORE = 25000;
 
 const DEFAULT_SCORES: ScoreEntry[] = [
-  { name: 'TER', score: 4200, depth: 820, seed: 'TERRAPIN-01' },
-  { name: 'SHL', score: 2600, depth: 540, seed: 'TERRAPIN-01' },
-  { name: 'ARC', score: 1500, depth: 340, seed: 'TERRAPIN-01' },
-  { name: 'CRT', score: 850, depth: 210, seed: 'TERRAPIN-01' },
-  { name: 'BOT', score: 400, depth: 110, seed: 'TERRAPIN-01' },
+  { name: 'TER', score: 4200, depth: 820, seed: 'TERRAPIN-01', verified: false },
+  { name: 'SHL', score: 2600, depth: 540, seed: 'TERRAPIN-01', verified: false },
+  { name: 'ARC', score: 1500, depth: 340, seed: 'TERRAPIN-01', verified: false },
+  { name: 'CRT', score: 850, depth: 210, seed: 'TERRAPIN-01', verified: false },
+  { name: 'BOT', score: 400, depth: 110, seed: 'TERRAPIN-01', verified: false },
 ];
 
 const CORS_HEADERS: Record<string, string> = {
@@ -30,6 +79,8 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Expose-Headers': 'X-TT-Verifier',
+  'X-TT-Verifier': VERIFIER_BUILD,
 };
 
 function json(data: unknown, status = 200): Response {
@@ -39,11 +90,6 @@ function json(data: unknown, status = 200): Response {
 const FALLBACK_INITIALS = 'AAA';
 
 // Conservative 3-character explicit profanity, vulgarity, slur, and self-harm blocklist.
-// Blocked initials are normalized to 'AAA' instead of returning 400 because both web
-// (src/leaderboard.ts) and iOS (LeaderboardService.swift) dismiss the initials prompt
-// before the POST resolves and treat non-2xx responses as silent offline failures.
-// Returning 201 with normalized initials preserves the score and immediately syncs
-// clean initials back to the client.
 const BLOCKED_INITIALS = new Set<string>([
   'ANL', 'ASS', 'AZZ',
   'BCH', 'BJM',
@@ -86,44 +132,218 @@ function isBlockedInitials(initials: string): boolean {
   return BLOCKED_INITIALS.has(initials) || BLOCKED_INITIALS.has(normalizeLeet(initials));
 }
 
-function sanitizeInitials(raw: unknown): string {
+function cleanInitialsCharset(raw: unknown): string {
   const cleaned = String(raw ?? '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 3);
-  const initials = (cleaned || FALLBACK_INITIALS).padEnd(3, 'A');
+  return (cleaned || FALLBACK_INITIALS).padEnd(3, 'A');
+}
+
+function sanitizeDisplayInitials(raw: unknown): string {
+  const initials = cleanInitialsCharset(raw);
   return isBlockedInitials(initials) ? FALLBACK_INITIALS : initials;
 }
 
-function cleanSeed(raw: unknown): string {
-  const s = String(raw || 'TERRAPIN-01')
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '')
-    .slice(0, 24);
-  return s || 'TERRAPIN-01';
+function cleanClientTag(raw: unknown): string {
+  const cleaned = String(raw ?? 'unknown')
+    .replace(/[^A-Za-z0-9._:/-]/g, '')
+    .slice(0, 32);
+  return cleaned || 'unknown';
 }
 
-function sanitizeList(raw: unknown): ScoreEntry[] {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    return DEFAULT_SCORES.map((s) => ({ ...s }));
+function formatRunRow(row: RunRow): ScoreEntry {
+  const entry: ScoreEntry = {
+    name: sanitizeDisplayInitials(row.name),
+    score: row.score,
+    depth: row.depth,
+    seed: normalizeSeedLabel(row.seed),
+    verified: row.status === 'verified',
+    rid: row.run_id.slice(0, 8),
+  };
+  if (row.played_at > 0) entry.ts = row.played_at;
+  else if (row.created_at > 0) entry.ts = row.created_at;
+  return entry;
+}
+
+function formatReceiptAck(r: ReceiptRow) {
+  return {
+    runId: r.run_id,
+    requestDigest: r.request_digest,
+    proofDigest: r.proof_digest,
+    canonicalRunId: r.canonical_run_id,
+    disposition: r.disposition,
+    score: r.score,
+    depth: r.depth,
+    name: r.name,
+    rank: r.rank,
+    boardRevision: r.board_revision,
+  };
+}
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  const cl = request.headers.get('content-length');
+  if (cl !== null) {
+    const n = Number(cl);
+    if (Number.isFinite(n) && n > maxBytes) return null;
   }
-  const cleaned = raw
-    .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && typeof (e as Record<string, unknown>).score === 'number' && Number.isFinite((e as Record<string, unknown>).score)))
-    .map((e): ScoreEntry => {
-      const entry: ScoreEntry = {
-        name: sanitizeInitials(e.name),
-        score: Math.max(0, Math.min(MAX_SCORE, Math.floor(Number(e.score)))),
-        depth: Math.max(0, Math.min(MAX_DEPTH, Math.floor(Number(e.depth) || 0))),
-        seed: cleanSeed(e.seed),
-      };
-      if (typeof e.ts === 'number' && Number.isFinite(e.ts) && e.ts > 0) {
-        entry.ts = Math.floor(e.ts);
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
       }
-      return entry;
-    })
-    .sort((a, b) => b.score - a.score || b.depth - a.depth)
-    .slice(0, MAX_ENTRIES);
-  return cleaned.length > 0 ? cleaned : DEFAULT_SCORES.map((s) => ({ ...s }));
+      chunks.push(value);
+    }
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    combined.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+
+let schemaReadyPromise: Promise<void> | null = null;
+
+async function ensureSchemaAndMigrateKv(env: Env): Promise<void> {
+  const db = env.LEADERBOARD_DB;
+  if (!db) return;
+
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      await db.batch([
+        db.prepare(`CREATE TABLE IF NOT EXISTS board_meta (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          revision INTEGER NOT NULL DEFAULT 1,
+          kv_migrated INTEGER NOT NULL DEFAULT 0
+        )`),
+        db.prepare(`INSERT OR IGNORE INTO board_meta (id, revision, kv_migrated) VALUES (1, 1, 0)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS runs (
+          run_id TEXT PRIMARY KEY,
+          proof_digest TEXT UNIQUE,
+          status TEXT NOT NULL CHECK (status IN ('verified', 'legacy', 'hidden')),
+          name TEXT NOT NULL,
+          score INTEGER NOT NULL,
+          depth INTEGER NOT NULL,
+          seed TEXT NOT NULL,
+          sim_v INTEGER NOT NULL,
+          ticks INTEGER NOT NULL,
+          end_kind TEXT NOT NULL,
+          client TEXT NOT NULL,
+          played_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        )`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_runs_rank ON runs (status, score DESC, depth DESC, created_at ASC)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_runs_visible_rank ON runs (score DESC, depth DESC, created_at ASC) WHERE status IN ('verified', 'legacy')`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS receipts (
+          run_id TEXT PRIMARY KEY,
+          request_digest TEXT NOT NULL,
+          proof_digest TEXT,
+          canonical_run_id TEXT NOT NULL,
+          disposition TEXT NOT NULL CHECK (disposition IN ('ranked_at_commit', 'verified_unranked', 'duplicate_of_verified', 'below_cutoff')),
+          score INTEGER NOT NULL,
+          depth INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          rank INTEGER,
+          board_revision INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS replays (
+          run_id TEXT PRIMARY KEY,
+          enc TEXT NOT NULL,
+          inputs_b64 TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )`),
+      ]);
+
+      // One-time legacy import from KV if bound
+      const meta = await db
+        .prepare('SELECT kv_migrated FROM board_meta WHERE id = 1')
+        .first<{ kv_migrated: number }>();
+
+      if (meta && meta.kv_migrated === 0) {
+        const stmts: D1PreparedStatement[] = [];
+        if (env.LEADERBOARD) {
+          try {
+            const raw = await env.LEADERBOARD.get(KV_KEY, 'json');
+            if (Array.isArray(raw)) {
+              const now = Date.now();
+              for (let i = 0; i < Math.min(raw.length, MAX_ENTRIES); i++) {
+                const item = raw[i] as Record<string, unknown> | null;
+                if (!item || typeof item !== 'object') continue;
+                const s = Math.floor(Number(item.score));
+                const d = Math.max(0, Math.min(MAX_LEGACY_DEPTH, Math.floor(Number(item.depth) || 0)));
+                if (!Number.isFinite(s) || s < 1 || s > 5_000_000) continue;
+                const ts = typeof item.ts === 'number' && Number.isFinite(item.ts) && item.ts > 0
+                  ? Math.floor(item.ts)
+                  : now - (MAX_ENTRIES - i) * 1000;
+                const legacyId = `legacy_kv_${String(i).padStart(2, '0')}_${s}_${d}`;
+                stmts.push(
+                  db.prepare(
+                    `INSERT OR IGNORE INTO runs
+                     (run_id, proof_digest, status, name, score, depth, seed, sim_v, ticks, end_kind, client, played_at, created_at)
+                     VALUES (?, NULL, 'legacy', ?, ?, ?, ?, 1, 0, 'LEGACY', 'kv-import', ?, ?)`
+                  ).bind(
+                    legacyId,
+                    sanitizeDisplayInitials(item.name),
+                    s,
+                    d,
+                    normalizeSeedLabel(typeof item.seed === 'string' ? item.seed : 'TERRAPIN-01'),
+                    ts,
+                    ts
+                  )
+                );
+              }
+            }
+          } catch {
+            // Do not fail startup if KV read errors; still mark migrated only if we didn't crash
+          }
+        }
+        stmts.push(db.prepare('UPDATE board_meta SET kv_migrated = 1 WHERE id = 1'));
+        await db.batch(stmts);
+      }
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+
+  await schemaReadyPromise;
+}
+
+async function queryTopBoard(
+  db: D1Database,
+  verifiedOnly: boolean,
+): Promise<{ scores: ScoreEntry[]; boardRevision: number }> {
+  const statusClause = verifiedOnly ? `status = 'verified'` : `status IN ('verified', 'legacy')`;
+  const [rowsRes, metaRes] = await db.batch([
+    db.prepare(
+      `SELECT run_id, name, score, depth, seed, status, played_at, created_at
+       FROM runs
+       WHERE ${statusClause}
+       ORDER BY score DESC, depth DESC, created_at ASC
+       LIMIT ?`
+    ).bind(MAX_ENTRIES),
+    db.prepare('SELECT revision FROM board_meta WHERE id = 1'),
+  ]);
+
+  const rows = ((rowsRes.results ?? []) as unknown as RunRow[]).map(formatRunRow);
+  const metaRows = (metaRes.results ?? []) as unknown as Array<{ revision: number }>;
+  const boardRevision = metaRows[0]?.revision ?? 1;
+
+  return {
+    scores: rows.length > 0 ? rows : DEFAULT_SCORES.map((s) => ({ ...s })),
+    boardRevision,
+  };
 }
 
 export const onRequestOptions: PagesFunction<Env> = async () => {
@@ -131,55 +351,515 @@ export const onRequestOptions: PagesFunction<Env> = async () => {
 };
 
 export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
+  if (!env.LEADERBOARD_DB) {
+    return json(
+      {
+        proto: 2,
+        scores: DEFAULT_SCORES,
+        global: false,
+        variant: 'v3',
+        boardRevision: 0,
+        error: 'leaderboard_unconfigured',
+      },
+      503,
+    );
+  }
+
   try {
-    const stored = env.LEADERBOARD ? await env.LEADERBOARD.get(KV_KEY, 'json') : null;
-    const scores = sanitizeList(stored);
-    return json({ scores, global: Boolean(env.LEADERBOARD), variant: 'v3' });
+    await ensureSchemaAndMigrateKv(env);
+    const verifiedOnly = env.REQUIRE_VERIFIED_ONLY === 'true';
+    const { scores, boardRevision } = await queryTopBoard(env.LEADERBOARD_DB, verifiedOnly);
+    return json({
+      proto: 2,
+      scores,
+      global: true,
+      variant: 'v3',
+      boardRevision,
+    });
   } catch {
-    return json({ scores: DEFAULT_SCORES, global: false, variant: 'v3', error: 'read_failed' }, 500);
+    return json(
+      {
+        proto: 2,
+        scores: DEFAULT_SCORES,
+        global: false,
+        variant: 'v3',
+        boardRevision: 0,
+        error: 'read_failed',
+      },
+      500,
+    );
   }
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  if (!env.LEADERBOARD) {
+  if (!env.LEADERBOARD_DB) {
     return json({ error: 'leaderboard_unconfigured' }, 503);
+  }
+
+  const rawText = await readBoundedText(request, MAX_WIRE_BODY_BYTES);
+  if (rawText === null) {
+    return json({ proto: 2, error: 'payload_too_large' }, 413);
   }
 
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const parsed = JSON.parse(rawText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return json({ proto: 2, error: 'invalid_json' }, 400);
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
-    return json({ error: 'invalid_json' }, 400);
-  }
-
-  const name = sanitizeInitials(body?.name);
-  const rawScore = Number(body?.score);
-  const rawDepth = body?.depth === undefined || body?.depth === null || body?.depth === ''
-    ? 0
-    : Number(body.depth);
-  const score = Math.floor(rawScore);
-  const depth = Math.floor(rawDepth);
-  const seed = cleanSeed(body?.seed);
-
-  if (!Number.isFinite(rawScore) || score < 1 || score > MAX_SCORE) {
-    return json({ error: 'invalid_score' }, 400);
-  }
-  if (!Number.isFinite(rawDepth) || depth < 0 || depth > MAX_DEPTH) {
-    return json({ error: 'invalid_depth' }, 400);
-  }
-  if (depth === 0 && score > MAX_ZERO_DEPTH_SCORE) {
-    return json({ error: 'implausible_score' }, 400);
+    return json({ proto: 2, error: 'invalid_json' }, 400);
   }
 
   try {
-    const stored = await env.LEADERBOARD.get(KV_KEY, 'json');
-    const current = sanitizeList(stored);
-    current.push({ name, score, depth, seed, ts: Date.now() });
-    current.sort((a, b) => b.score - a.score || b.depth - a.depth);
-    const updated = current.slice(0, MAX_ENTRIES);
-    await env.LEADERBOARD.put(KV_KEY, JSON.stringify(updated));
-    return json({ scores: updated, global: true, variant: 'v3', accepted: true }, 201);
+    await ensureSchemaAndMigrateKv(env);
   } catch {
-    return json({ error: 'write_failed' }, 500);
+    return json({ proto: 2, error: 'storage_init_failed' }, 500);
+  }
+
+  const db = env.LEADERBOARD_DB;
+  const verifiedOnly = env.REQUIRE_VERIFIED_ONLY === 'true';
+
+  // =========================================================================
+  // LEGACY PROTOCOL PATH (no `v` field — older web/iOS clients during rollout)
+  // =========================================================================
+  if (body.v === undefined || body.v === null) {
+    if (verifiedOnly) {
+      const { scores, boardRevision } = await queryTopBoard(db, true);
+      return json({ scores, global: true, variant: 'v3', accepted: false, boardRevision }, 201);
+    }
+
+    const displayName = sanitizeDisplayInitials(body.name);
+    const rawScore = Number(body.score);
+    const rawDepth = body.depth === undefined || body.depth === null || body.depth === ''
+      ? 0
+      : Number(body.depth);
+    const score = Math.floor(rawScore);
+    const depth = Math.floor(rawDepth);
+    const seed = normalizeSeedLabel(typeof body.seed === 'string' ? body.seed : 'TERRAPIN-01');
+
+    if (!isVerifiedRankedSeed(seed)) {
+      return json({ error: 'seed_not_ranked' }, 400);
+    }
+    if (!Number.isFinite(rawDepth) || depth < 0 || depth > MAX_LEGACY_DEPTH) {
+      return json({ error: 'invalid_depth' }, 400);
+    }
+    const minPlausibleScore = Math.max(1, Math.floor(depth * 1.647) - 5);
+    const maxPlausibleScore = depth === 0
+      ? MAX_LEGACY_ZERO_DEPTH_SCORE
+      : Math.max(MAX_LEGACY_ZERO_DEPTH_SCORE, depth * 180 + 15000);
+    if (!Number.isFinite(rawScore) || score < minPlausibleScore || score > maxPlausibleScore) {
+      return json({ error: 'implausible_score' }, 400);
+    }
+
+    const now = Date.now();
+    const legacyRunId = `legacy_${now}_${crypto.randomUUID().slice(0, 8)}`;
+    try {
+      await db.batch([
+        db.prepare(
+          `INSERT INTO runs
+           (run_id, proof_digest, status, name, score, depth, seed, sim_v, ticks, end_kind, client, played_at, created_at)
+           VALUES (?, NULL, 'legacy', ?, ?, ?, ?, 1, 0, 'LEGACY', 'legacy-client', ?, ?)`
+        ).bind(legacyRunId, displayName, score, depth, seed, now, now),
+        db.prepare('UPDATE board_meta SET revision = revision + 1 WHERE id = 1'),
+      ]);
+      const { scores, boardRevision } = await queryTopBoard(db, false);
+      return json({ scores, global: true, variant: 'v3', accepted: true, boardRevision }, 201);
+    } catch {
+      return json({ error: 'write_failed' }, 500);
+    }
+  }
+
+  // =========================================================================
+  // VERIFIED REPLAY PROTOCOL V2
+  // =========================================================================
+  if (body.v !== 2) {
+    return json({ proto: 2, error: 'unsupported_protocol' }, 400);
+  }
+
+  const runId = body.runId;
+  if (!isValidRunId(runId)) {
+    return json({ proto: 2, error: 'invalid_run_id' }, 400);
+  }
+
+  const simV = Number(body.simV);
+  if (!Number.isInteger(simV) || simV !== SIM_VERSION) {
+    return json({ proto: 2, error: 'sim_unsupported', supportedSimV: SIM_VERSION }, 422);
+  }
+
+  const seed = normalizeSeedLabel(typeof body.seed === 'string' ? body.seed : '');
+  if (!isVerifiedRankedSeed(seed)) {
+    return json({ proto: 2, error: 'seed_not_ranked' }, 422);
+  }
+
+  const ticks = Number(body.ticks);
+  if (!Number.isInteger(ticks) || ticks < 1 || ticks > MAX_REPLAY_TICKS) {
+    return json({ proto: 2, error: 'invalid_ticks' }, 400);
+  }
+
+  const claimedScore = Number(body.score);
+  const claimedDepth = Number(body.depth);
+  if (!Number.isInteger(claimedScore) || claimedScore < 1 || claimedScore > 5_000_000) {
+    return json({ proto: 2, error: 'invalid_score' }, 400);
+  }
+  if (!Number.isInteger(claimedDepth) || claimedDepth < 0 || claimedDepth > MAX_LEGACY_DEPTH) {
+    return json({ proto: 2, error: 'invalid_depth' }, 400);
+  }
+
+  const endRaw = body.end;
+  if (endRaw !== 'CRASH' && endRaw !== 'SUMMIT') {
+    return json({ proto: 2, error: 'invalid_end_kind' }, 400);
+  }
+  const claimedEnd: ReplayEndKind = endRaw;
+
+  const encRaw = body.enc;
+  if (encRaw !== 'tt1' && encRaw !== 'tt1+deflate-raw') {
+    return json({ proto: 2, error: 'invalid_encoding' }, 400);
+  }
+  const enc: ReplayEncoding = encRaw;
+
+  if (typeof body.inputs !== 'string' || body.inputs.length === 0) {
+    return json({ proto: 2, error: 'missing_inputs' }, 400);
+  }
+  const inputsB64 = body.inputs;
+
+  // Preserve pre-profanity charset-cleaned initials for requestDigest binding
+  // so the client's precomputed digest matches even if profanity filter normalizes name -> AAA.
+  const rawSubmittedName = cleanInitialsCharset(body.name);
+  const displayName = sanitizeDisplayInitials(rawSubmittedName);
+  const clientTag = cleanClientTag(body.client);
+  const now = Date.now();
+  const playedAtRaw = Number(body.playedAt);
+  const playedAt =
+    Number.isFinite(playedAtRaw) && playedAtRaw > 0 && playedAtRaw <= now + 86_400_000
+      ? Math.floor(playedAtRaw)
+      : now;
+
+  const requestDigest = await computeRequestDigest({
+    runId,
+    name: rawSubmittedName,
+    seed,
+    simV,
+    ticks,
+    score: claimedScore,
+    depth: claimedDepth,
+    end: claimedEnd,
+    enc,
+    inputs: inputsB64,
+  });
+
+  try {
+    // 1. Fast idempotency check (0ms replay CPU)
+    const existingReceipt = await db
+      .prepare('SELECT * FROM receipts WHERE run_id = ?')
+      .bind(runId)
+      .first<ReceiptRow>();
+
+    if (existingReceipt) {
+      if (existingReceipt.request_digest !== requestDigest) {
+        return json({ proto: 2, error: 'run_id_conflict' }, 409);
+      }
+      const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
+      return json(
+        {
+          proto: 2,
+          global: true,
+          variant: 'v3',
+          boardRevision,
+          scores,
+          ack: formatReceiptAck(existingReceipt),
+        },
+        200,
+      );
+    }
+
+    // 2. Fast below-cutoff check against top 10 VERIFIED runs (0ms replay CPU)
+    const tenthVerified = await db
+      .prepare(
+        `SELECT score, depth
+         FROM runs
+         WHERE status = 'verified'
+         ORDER BY score DESC, depth DESC, created_at ASC
+         LIMIT 1 OFFSET ?`
+      )
+      .bind(MAX_ENTRIES - 1)
+      .first<{ score: number; depth: number }>();
+
+    if (
+      tenthVerified &&
+      (claimedScore < tenthVerified.score ||
+        (claimedScore === tenthVerified.score && claimedDepth <= tenthVerified.depth))
+    ) {
+      const meta = await db
+        .prepare('SELECT revision FROM board_meta WHERE id = 1')
+        .first<{ revision: number }>();
+      const rev = meta?.revision ?? 1;
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO receipts
+           (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
+           VALUES (?, ?, NULL, ?, 'below_cutoff', ?, ?, ?, NULL, ?, ?)`
+        )
+        .bind(runId, requestDigest, runId, claimedScore, claimedDepth, displayName, rev, now)
+        .run();
+
+      const stored = await db
+        .prepare('SELECT * FROM receipts WHERE run_id = ?')
+        .bind(runId)
+        .first<ReceiptRow>();
+      const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
+      return json(
+        {
+          proto: 2,
+          global: true,
+          variant: 'v3',
+          boardRevision,
+          scores,
+          ack: stored ? formatReceiptAck(stored) : {
+            runId,
+            requestDigest,
+            proofDigest: null,
+            canonicalRunId: runId,
+            disposition: 'below_cutoff' as ReceiptDisposition,
+            score: claimedScore,
+            depth: claimedDepth,
+            name: displayName,
+            rank: null,
+            boardRevision,
+          },
+        },
+        200,
+      );
+    }
+
+    // 3. Decode & inflate canonical inputs with strict bounds
+    const decoded = await decodeReplayFromWire(enc, inputsB64, ticks);
+    if (!decoded) {
+      return json({ proto: 2, error: 'invalid_replay_payload' }, 422);
+    }
+
+    // 4. Canonical encoding-independent proof digest + fast duplicate check (0ms replay CPU)
+    const proofDigest = await computeProofDigest(simV, seed, decoded);
+    const existingByProof = await db
+      .prepare('SELECT run_id, name, score, depth FROM runs WHERE proof_digest = ?')
+      .bind(proofDigest)
+      .first<{ run_id: string; name: string; score: number; depth: number }>();
+
+    if (existingByProof) {
+      const meta = await db
+        .prepare('SELECT revision FROM board_meta WHERE id = 1')
+        .first<{ revision: number }>();
+      const rev = meta?.revision ?? 1;
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO receipts
+           (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
+           VALUES (?, ?, ?, ?, 'duplicate_of_verified', ?, ?, ?, NULL, ?, ?)`
+        )
+        .bind(
+          runId,
+          requestDigest,
+          proofDigest,
+          existingByProof.run_id,
+          existingByProof.score,
+          existingByProof.depth,
+          existingByProof.name,
+          rev,
+          now,
+        )
+        .run();
+
+      const stored = await db
+        .prepare('SELECT * FROM receipts WHERE run_id = ?')
+        .bind(runId)
+        .first<ReceiptRow>();
+      const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
+      return json(
+        {
+          proto: 2,
+          global: true,
+          variant: 'v3',
+          boardRevision,
+          scores,
+          ack: stored ? formatReceiptAck(stored) : {
+            runId,
+            requestDigest,
+            proofDigest,
+            canonicalRunId: existingByProof.run_id,
+            disposition: 'duplicate_of_verified' as ReceiptDisposition,
+            score: existingByProof.score,
+            depth: existingByProof.depth,
+            name: existingByProof.name,
+            rank: null,
+            boardRevision,
+          },
+        },
+        200,
+      );
+    }
+
+    // 5. Authoritative deterministic simulation replay
+    const verification = await verifyReplayRun({
+      seed,
+      simV,
+      ticks,
+      claimedScore,
+      claimedDepth,
+      claimedEnd,
+      decoded,
+    });
+
+    if (!verification.ok) {
+      return json(
+        {
+          proto: 2,
+          error: verification.code,
+          message: verification.message,
+          serverScore: verification.serverScore,
+          serverDepth: verification.serverDepth,
+          serverEnd: verification.serverEnd,
+        },
+        422,
+      );
+    }
+
+    // 6. Atomic D1 commit (handles concurrent identical-proof & same-runId races safely)
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO runs
+         (run_id, proof_digest, status, name, score, depth, seed, sim_v, ticks, end_kind, client, played_at, created_at)
+         VALUES (?, ?, 'verified', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        runId,
+        verification.proofDigest,
+        displayName,
+        verification.score,
+        verification.depth,
+        verification.seed,
+        simV,
+        verification.ticks,
+        verification.end,
+        clientTag,
+        playedAt,
+        now,
+      )
+      .run();
+
+    const winner = await db
+      .prepare('SELECT run_id, name, score, depth, created_at FROM runs WHERE proof_digest = ?')
+      .bind(verification.proofDigest)
+      .first<{ run_id: string; name: string; score: number; depth: number; created_at: number }>();
+
+    const isOwner = winner?.run_id === runId;
+    let rank: number | null = null;
+    let disposition: ReceiptDisposition = 'duplicate_of_verified';
+
+    if (isOwner && winner) {
+      const rankRow = await db
+        .prepare(
+          `SELECT COUNT(*) + 1 AS rank
+           FROM runs
+           WHERE status = 'verified'
+             AND (score > ? OR (score = ? AND depth > ?) OR (score = ? AND depth = ? AND created_at < ?))`
+        )
+        .bind(
+          winner.score,
+          winner.score,
+          winner.depth,
+          winner.score,
+          winner.depth,
+          winner.created_at,
+        )
+        .first<{ rank: number }>();
+
+      rank = rankRow?.rank ?? 1;
+      disposition = rank <= MAX_ENTRIES ? 'ranked_at_commit' : 'verified_unranked';
+    }
+
+    const commitStmts: D1PreparedStatement[] = [];
+    if (disposition === 'ranked_at_commit') {
+      commitStmts.push(db.prepare('UPDATE board_meta SET revision = revision + 1 WHERE id = 1'));
+      commitStmts.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO replays (run_id, enc, inputs_b64, created_at)
+             VALUES (?, ?, ?, ?)`
+          )
+          .bind(runId, enc, inputsB64, now),
+      );
+    }
+    commitStmts.push(db.prepare('SELECT revision FROM board_meta WHERE id = 1'));
+    const commitRes = await db.batch(commitStmts);
+    const revResults = (commitRes[commitRes.length - 1]?.results ?? []) as unknown as Array<{
+      revision: number;
+    }>;
+    const revAfterCommit = revResults[0]?.revision ?? 1;
+
+    const canonicalRunId = winner?.run_id ?? runId;
+    const ackScore = winner?.score ?? verification.score;
+    const ackDepth = winner?.depth ?? verification.depth;
+    const ackName = winner?.name ?? displayName;
+
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO receipts
+         (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        runId,
+        requestDigest,
+        verification.proofDigest,
+        canonicalRunId,
+        disposition,
+        ackScore,
+        ackDepth,
+        ackName,
+        disposition === 'duplicate_of_verified' ? null : rank,
+        revAfterCommit,
+        now,
+      )
+      .run();
+
+    const finalReceipt = await db
+      .prepare('SELECT * FROM receipts WHERE run_id = ?')
+      .bind(runId)
+      .first<ReceiptRow>();
+
+    if (finalReceipt && finalReceipt.request_digest !== requestDigest) {
+      return json({ proto: 2, error: 'run_id_conflict' }, 409);
+    }
+
+    const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
+    const httpStatus = disposition === 'duplicate_of_verified' ? 200 : 201;
+
+    return json(
+      {
+        proto: 2,
+        global: true,
+        variant: 'v3',
+        boardRevision,
+        scores,
+        ack: finalReceipt
+          ? formatReceiptAck(finalReceipt)
+          : {
+              runId,
+              requestDigest,
+              proofDigest: verification.proofDigest,
+              canonicalRunId,
+              disposition,
+              score: ackScore,
+              depth: ackDepth,
+              name: ackName,
+              rank: disposition === 'duplicate_of_verified' ? null : rank,
+              boardRevision: revAfterCommit,
+            },
+      },
+      httpStatus,
+    );
+  } catch {
+    return json({ proto: 2, error: 'write_failed' }, 500);
   }
 };

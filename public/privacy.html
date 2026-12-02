@@ -163,7 +163,7 @@
 
     <main>
       <div class="summary-box">
-        <p><strong>SHORT VERSION:</strong> Terrapin Tunnel does not track you, does not run ads, and does not require an account. Settings and local scores stay on your device. If you opt in to submit a high score to the global arcade table, only your 3-letter arcade initials, score, altitude, and tunnel seed ID are sent.</p>
+        <p><strong>SHORT VERSION:</strong> Terrapin Tunnel does not track you, does not run ads, and does not require an account. Settings and local scores stay on your device. If you opt in to submit a high score to the global arcade table, only your 3-letter arcade initials, score, altitude, tunnel seed ID, and a compressed gameplay input replay (used solely to verify the run fairly) are sent.</p>
       </div>
 
       <section aria-labelledby="no-tracking">
@@ -181,20 +181,21 @@
         <h2 id="local-storage">&gt; 02. ON-DEVICE STORAGE</h2>
         <p>Your local preferences and personal high-score cache remain strictly on your device:</p>
         <ul>
-          <li><strong>Web browser:</strong> Saved in browser <code>localStorage</code> (active tunnel seed, last-used 3-character initials, and cached local high scores).</li>
-          <li><strong>iOS &amp; iPadOS app:</strong> Saved in standard on-device <code>UserDefaults</code>. The app also reads system boot-time/uptime clocks strictly for smooth local frame pacing and physics simulation; this timing data never leaves your device.</li>
+          <li><strong>Web browser:</strong> Saved in browser <code>localStorage</code> (active tunnel seed, last-used 3-character initials, personal best, cached global high scores, and unsynced offline run replays awaiting upload).</li>
+          <li><strong>iOS &amp; iPadOS app:</strong> Saved in standard on-device <code>UserDefaults</code> and app-local <code>Application Support</code> storage (including unsynced offline run replays until synced). The app also reads system boot-time/uptime clocks strictly for smooth local frame pacing and physics simulation; this timing data never leaves your device.</li>
         </ul>
       </section>
 
       <section aria-labelledby="global-leaderboard">
         <h2 id="global-leaderboard">&gt; 03. OPTIONAL GLOBAL LEADERBOARD</h2>
         <p>Submitting a score to the shared global arcade table is completely optional. You can play Terrapin Tunnel offline at any time using its built-in deterministic tunnel seeds.</p>
-        <p>When you achieve a qualifying score and choose to save your initials while online, the app sends only the following non-personal arcade fields over HTTPS to <code>https://terrapin.tyler.link/api/scores</code> (hosted on Cloudflare Pages and Cloudflare KV):</p>
+        <p>When you achieve a qualifying score and choose to save your initials, the app queues your run locally and sends only the following non-personal arcade fields over HTTPS to <code>https://terrapin.tyler.link/api/scores</code> (hosted on Cloudflare Pages and Cloudflare D1) once online:</p>
         <ul>
           <li><strong>Arcade initials:</strong> 3 uppercase alphanumeric characters (<code>A-Z</code>, <code>0-9</code>). Offensive or slur combinations are automatically normalized to <code>AAA</code>.</li>
           <li><strong>Score:</strong> Numeric run score.</li>
           <li><strong>Altitude:</strong> Maximum ascent reached in meters (up to <code>3,780m</code>).</li>
           <li><strong>Seed ID:</strong> Built-in tunnel seed identifier (for example, <code>TERRAPIN-01</code>).</li>
+          <li><strong>Gameplay input replay:</strong> A compressed sequence of directional/steering inputs for that single run, used server-side to re-simulate and verify fair play without user accounts.</li>
         </ul>
         <p>Top-10 entries are displayed publicly in the global arcade high-score table. Leaderboard records are not linked to your identity, Apple Account, device ID, or personal information. Please do not enter personal identifying details as your 3-character initials.</p>
       </section>

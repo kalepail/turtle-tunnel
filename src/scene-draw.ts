@@ -637,16 +637,23 @@ function renderAttractOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phosp
   drawStr(sink, cellW, cellH, '[S] SHIELD   [M] MAGNET   [T] TURBO', COLS / 2, by + 17.7, p.shield, 6, true);
   drawStr(sink, cellW, cellH, '[C] CHRONO SLOW      [2] 2X SCORE', COLS / 2, by + 18.9, p.double, 6, true);
 
-  const lbTitle = f.leaderboardGlobal ? '-- GLOBAL HIGH SCORES --' : '-- HIGH SCORES --';
+  const lbTitle = f.leaderboardGlobal ? '-- GLOBAL HIGH SCORES --' : '-- HIGH SCORES (OFFLINE) --';
   drawStr(sink, cellW, cellH, lbTitle, COLS / 2, by + 20.8, p.hud, 6, true);
   const lbLen = Math.min(5, f.highScores.length);
+  let hasPendingAttract = false;
   for (let idx = 0; idx < lbLen; idx++) {
     const entry = f.highScores[idx];
     const rank = `${idx + 1}.`;
     const nm = (entry.name || 'AAA').padEnd(3, ' ');
     const sc = String(entry.score).padStart(7, '0');
     const dp = String(entry.depth || 0).padStart(4, '0') + 'm';
-    drawStr(sink, cellW, cellH, `${rank} ${nm}  ${sc}  ${dp}`, COLS / 2, by + 22.0 + idx, idx === 0 ? p.star : p.hud, idx === 0 ? 7 : 0, true);
+    const mark = entry.pending ? ' *' : '';
+    if (entry.pending) hasPendingAttract = true;
+    const rowColor = entry.pending ? p.hudDim : (idx === 0 ? p.star : p.hud);
+    drawStr(sink, cellW, cellH, `${rank} ${nm}  ${sc}  ${dp}${mark}`, COLS / 2, by + 22.0 + idx, rowColor, idx === 0 && !entry.pending ? 7 : 0, true);
+  }
+  if (hasPendingAttract) {
+    drawStr(sink, cellW, cellH, '* PENDING SYNC', COLS / 2, by + 27.1, p.hudDim, 0, true);
   }
 }
 
@@ -703,14 +710,21 @@ function renderGameOverOverlay(sink: SceneDrawSink, f: RenderFrameState, p: Phos
   drawStatRow(3, 'GEMS / MAX COMBO', `${sim.gemsCollected} / x${sim.maxCombo}`, p.gem);
   drawStatRow(4, 'NEAR MISS / BAITED', `${sim.nearMissCount} / ${sim.missilesBaited}`, p.shield);
 
-  const goLbTitle = f.leaderboardGlobal ? '-- GLOBAL LEADERBOARD --' : '-- LEADERBOARD --';
+  const goLbTitle = f.leaderboardGlobal ? '-- GLOBAL LEADERBOARD --' : '-- LEADERBOARD (OFFLINE) --';
   drawStr(sink, cellW, cellH, goLbTitle, COLS / 2, by + 12.4, p.hud, 6, true);
   const lbLen = Math.min(5, f.highScores.length);
+  let hasPendingGo = false;
   for (let idx = 0; idx < lbLen; idx++) {
     const entry = f.highScores[idx];
     const sc = String(entry.score).padStart(7, '0');
     const dp = String(entry.depth || 0).padStart(4, '0') + 'm';
-    drawStr(sink, cellW, cellH, `${idx + 1}. ${(entry.name || 'AAA').padEnd(3, ' ')}  ${sc}  ${dp}`, COLS / 2, by + 13.6 + idx, idx === 0 ? p.star : p.hud, 0, true);
+    const mark = entry.pending ? ' *' : '';
+    if (entry.pending) hasPendingGo = true;
+    const rowColor = entry.pending ? p.hudDim : (idx === 0 ? p.star : p.hud);
+    drawStr(sink, cellW, cellH, `${idx + 1}. ${(entry.name || 'AAA').padEnd(3, ' ')}  ${sc}  ${dp}${mark}`, COLS / 2, by + 13.6 + idx, rowColor, 0, true);
+  }
+  if (hasPendingGo) {
+    drawStr(sink, cellW, cellH, '* PENDING SYNC', COLS / 2, by + 18.4, p.hudDim, 0, true);
   }
 
   const isTouchUi = f.hasSeenTouch || f.layoutMode === 'portrait' || f.layoutMode === 'landscape';

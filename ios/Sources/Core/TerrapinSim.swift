@@ -380,7 +380,7 @@ public final class TerrapinSim {
             -maxStep,
             min(
                 maxStep,
-                (self.tunnelTargetCenter - self.tunnelCenter) * 0.13 + sin(self.tunnelNoisePhase) * 0.24
+                (self.tunnelTargetCenter - self.tunnelCenter) * 0.13 + DetMath.sin(self.tunnelNoisePhase) * 0.24
             )
         )
         self.tunnelCenter += dc
@@ -1160,14 +1160,14 @@ public final class TerrapinSim {
                     if ax * self.turtle.vx < 0.0 { self.turtle.vx = 0.0 }
                     self.turtle.vx = max(-skyMaxVx, min(skyMaxVx, self.turtle.vx + ax * dt))
                 } else {
-                    self.turtle.vx *= pow(0.0001, dt)
+                    self.turtle.vx *= (dt == SimConst.fixedDt ? DetMath.dampSkyFixed : pow(0.0001, dt))
                     if abs(self.turtle.vx) < 0.25 { self.turtle.vx = 0.0 }
                 }
                 if ay != 0.0 {
                     if ay * self.turtle.vy < 0.0 { self.turtle.vy = 0.0 }
                     self.turtle.vy = max(-skyMaxVy, min(skyMaxVy, self.turtle.vy + ay * dt))
                 } else {
-                    self.turtle.vy *= pow(0.0001, dt)
+                    self.turtle.vy *= (dt == SimConst.fixedDt ? DetMath.dampSkyFixed : pow(0.0001, dt))
                     if abs(self.turtle.vy) < 0.25 { self.turtle.vy = 0.0 }
                 }
             }
@@ -1178,7 +1178,7 @@ public final class TerrapinSim {
             self.turtle.y = max(SimConst.skyMinY, min(SimConst.skyMaxY, self.turtle.y + self.turtle.vy * dt))
             let targetSkyBank = max(-1.0, min(1.0, self.turtle.vx / 14.0))
             if input.pointerActive {
-                let bankAlpha = 1.0 - exp(-16.0 * dt)
+                let bankAlpha = dt == SimConst.fixedDt ? DetMath.bankAlphaFixed : (1.0 - exp(-16.0 * dt))
                 self.turtle.bank += (targetSkyBank - self.turtle.bank) * bankAlpha
                 if abs(self.turtle.bank) < 0.02 && abs(targetSkyBank) < 0.02 { self.turtle.bank = 0.0 }
             } else {
@@ -1321,7 +1321,7 @@ public final class TerrapinSim {
             if let lookRow = self.getRowAtY(self.turtle.y - 6.0) ?? self.getRowAtY(self.turtle.y) {
                 let spans = getOpenSpans(lookRow)
                 let span = spans.first ?? OpenSpan(a: 12.0, b: Double(SimConst.cols - 12), wallLeft: 10, wallRight: SimConst.cols - 10)
-                var targetX = (span.a + span.b) / 2.0 + sin(self.globalTime * 1.7) * 2.5
+                var targetX = (span.a + span.b) / 2.0 + DetMath.sin(self.globalTime * 1.7) * 2.5
                 for ob in self.obstacles {
                     if ob.y > self.turtle.y - 10.0 && ob.y < self.turtle.y + 1.0 && abs(ob.x - targetX) < ob.w {
                         targetX += ob.x > (span.a + span.b) / 2.0 ? -5.0 : 5.0
@@ -1331,7 +1331,7 @@ public final class TerrapinSim {
                 let dx = targetX - self.turtle.x
                 self.turtle.vx = max(-22.0, min(22.0, dx * 6.0))
                 self.turtle.x += self.turtle.vx * dt
-                self.turtle.y = Double(SimConst.playRows) - 6.5 + sin(self.globalTime * 2.4) * 1.1
+                self.turtle.y = Double(SimConst.playRows) - 6.5 + DetMath.sin(self.globalTime * 2.4) * 1.1
                 self.turtle.bank = max(-1.0, min(1.0, self.turtle.vx / 12.0))
             }
         } else {
@@ -1391,7 +1391,10 @@ public final class TerrapinSim {
                     if ax * self.turtle.vx < 0.0 { self.turtle.vx = 0.0 }
                     self.turtle.vx = max(-SimConst.turtleMaxVx, min(SimConst.turtleMaxVx, self.turtle.vx + ax * dt))
                 } else {
-                    self.turtle.vx *= pow(dampXBase, dt)
+                    let dampX = dt == SimConst.fixedDt
+                        ? (self.zoneIdx == 5 ? DetMath.dampGlacialFixed : DetMath.dampNormalFixed)
+                        : pow(dampXBase, dt)
+                    self.turtle.vx *= dampX
                     if abs(self.turtle.vx) < 0.35 { self.turtle.vx = 0.0 }
                 }
 
@@ -1399,7 +1402,8 @@ public final class TerrapinSim {
                     if ay * self.turtle.vy < 0.0 { self.turtle.vy = 0.0 }
                     self.turtle.vy = max(-maxVyUp, min(maxVyDown, self.turtle.vy + ay * dt))
                 } else {
-                    self.turtle.vy *= pow(dampYBase, dt)
+                    let dampY = dt == SimConst.fixedDt ? DetMath.dampNormalFixed : pow(dampYBase, dt)
+                    self.turtle.vy *= dampY
                     if abs(self.turtle.vy) < 0.35 { self.turtle.vy = 0.0 }
                 }
             }
@@ -1417,7 +1421,7 @@ public final class TerrapinSim {
             self.turtle.y = max(SimConst.turtleMinY, min(SimConst.turtleMaxY, self.turtle.y))
             let targetBank = max(-1.0, min(1.0, (self.turtle.vx + curFx * 0.45) / 14.0))
             if input.pointerActive {
-                let bankAlpha = 1.0 - exp(-16.0 * dt)
+                let bankAlpha = dt == SimConst.fixedDt ? DetMath.bankAlphaFixed : (1.0 - exp(-16.0 * dt))
                 self.turtle.bank += (targetBank - self.turtle.bank) * bankAlpha
                 if abs(self.turtle.bank) < 0.02 && abs(targetBank) < 0.02 { self.turtle.bank = 0.0 }
             } else {
@@ -1454,7 +1458,7 @@ public final class TerrapinSim {
                 (cType == .star || cType == .gem || cType == .relic) {
                 let dx = self.turtle.x - self.collectibles[ci].x
                 let dy = self.turtle.y - self.collectibles[ci].y
-                let dist = hypot(dx, dy)
+                let dist = DetMath.hypot(dx, dy)
                 if dist < 13.0 && dist > 0.1 {
                     let pull = (1.0 - dist / 13.0) * 38.0 + 14.0
                     self.collectibles[ci].x += (dx / dist) * pull * dt
@@ -1566,11 +1570,11 @@ public final class TerrapinSim {
                             let obX = self.obstacles[oi].x
                             let obY = self.obstacles[oi].y
                             let dir = self.obstacles[oi].side < 0 ? 1.0 : -1.0
-                            let baseAng = dir > 0 ? 0.55 : Double.pi - 0.55
-                            let rawAim = atan2((self.turtle.y - obY) / SimConst.seekerYScale, self.turtle.x - obX)
+                            let baseAng = dir > 0 ? 0.55 : DetMath.pi - 0.55
+                            let rawAim = DetMath.atan2((self.turtle.y - obY) / SimConst.seekerYScale, self.turtle.x - obX)
                             var aimDelta = rawAim - baseAng
-                            while aimDelta > Double.pi { aimDelta -= Double.pi * 2.0 }
-                            while aimDelta < -Double.pi { aimDelta += Double.pi * 2.0 }
+                            while aimDelta > DetMath.pi { aimDelta -= DetMath.twoPi }
+                            while aimDelta < -DetMath.pi { aimDelta += DetMath.twoPi }
                             let initAng = baseAng + max(-0.52, min(0.52, aimDelta))
                             let nominalSpd = self.getNominalScrollSpeed(dist: self.distance)
                             let maxSpd = min(24.5, max(18.5, nominalSpd * 0.62 + 6.5))
@@ -1803,18 +1807,18 @@ public final class TerrapinSim {
                 }
 
                 // Smooth capped-turn-rate homing toward the turtle
-                let desiredAng = atan2((self.turtle.y - self.projectiles[pi].y) / SimConst.seekerYScale, self.turtle.x - self.projectiles[pi].x)
+                let desiredAng = DetMath.atan2((self.turtle.y - self.projectiles[pi].y) / SimConst.seekerYScale, self.turtle.x - self.projectiles[pi].x)
                 var angDiff = desiredAng - self.projectiles[pi].ang
-                while angDiff > Double.pi { angDiff -= Double.pi * 2.0 }
-                while angDiff < -Double.pi { angDiff += Double.pi * 2.0 }
+                while angDiff > DetMath.pi { angDiff -= DetMath.twoPi }
+                while angDiff < -DetMath.pi { angDiff += DetMath.twoPi }
                 let turnScale = self.projectiles[pi].fuel <= 1.0 ? 0.42 : (self.projectiles[pi].boostTimer > 0 ? 0.72 : 1.0)
                 let maxTurn = self.projectiles[pi].turnRate * turnScale * dt * timeScale
                 self.projectiles[pi].ang += max(-maxTurn, min(maxTurn, angDiff))
 
                 let prevPrX = self.projectiles[pi].x
                 let prevPrY = self.projectiles[pi].y
-                self.projectiles[pi].x += cos(self.projectiles[pi].ang) * self.projectiles[pi].speed * dt * timeScale
-                self.projectiles[pi].y += sin(self.projectiles[pi].ang) * self.projectiles[pi].speed * SimConst.seekerYScale * dt * timeScale
+                self.projectiles[pi].x += DetMath.cos(self.projectiles[pi].ang) * self.projectiles[pi].speed * dt * timeScale
+                self.projectiles[pi].y += DetMath.sin(self.projectiles[pi].ang) * self.projectiles[pi].speed * SimConst.seekerYScale * dt * timeScale
 
                 let prX = self.projectiles[pi].x
                 let prY = self.projectiles[pi].y
@@ -1895,7 +1899,7 @@ public final class TerrapinSim {
                     while k >= 0 {
                         let other = self.projectiles[k]
                         if other.type == .seeker && other.armTimer <= 0 {
-                            if hypot(prX - other.x, (prY - other.y) / SimConst.seekerYScale) < 1.85 {
+                            if DetMath.hypot(prX - other.x, (prY - other.y) / SimConst.seekerYScale) < 1.85 {
                                 self.combo += 2
                                 self.comboTimer = 3.2
                                 if self.combo > self.maxCombo { self.maxCombo = self.combo }

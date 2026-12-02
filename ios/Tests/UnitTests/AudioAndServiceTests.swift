@@ -460,7 +460,7 @@ final class AudioAndServiceTests: XCTestCase {
         service.saveLocalHighScores(dirty)
 
         let loaded = service.loadLocalHighScores()
-        XCTAssertEqual(loaded.count, 5, "Local cache must cap at 5 entries")
+        XCTAssertEqual(loaded.count, 6, "Local global cache keeps up to 10 valid entries (dropping the 1 negative score)")
         XCTAssertEqual(loaded[0].name, "KL")
         XCTAssertEqual(loaded[0].score, 99000)
         XCTAssertEqual(loaded[0].depth, 3780)
@@ -474,6 +474,8 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertEqual(loaded[2].seed, "SEED_42")
         XCTAssertEqual(loaded[3].name, "X")
         XCTAssertEqual(loaded[4].name, "ZZ")
+        XCTAssertEqual(loaded[5].name, "OVR")
+        XCTAssertEqual(LeaderboardService.mergeLeaderboardDisplay(globalScores: loaded, pendingRuns: []).count, 5, "CRT display merge must cap at 5 entries")
     }
 
     func testLeaderboardLastInitialsPersistenceAndSanitization() {
@@ -527,7 +529,7 @@ final class AudioAndServiceTests: XCTestCase {
         let fetched = await service.fetchGlobalScores()
         XCTAssertNotNil(fetched)
         XCTAssertTrue(fetched?.isGlobal == true)
-        XCTAssertEqual(fetched?.scores.count, 5)
+        XCTAssertEqual(fetched?.scores.count, 6, "Top-10 remote cache keeps all 6 valid entries")
         XCTAssertEqual(fetched?.scores[0].name, "TY9")
         XCTAssertEqual(fetched?.scores[0].score, 88420)
         XCTAssertEqual(fetched?.scores[0].depth, 3780)
@@ -783,6 +785,104 @@ final class AudioAndServiceTests: XCTestCase {
         )
         XCTAssertEqual(coord3.chrome.activeSeed, "TERRAPIN-01")
         XCTAssertEqual(coord3.sim.seedLabel, "TERRAPIN-01")
+    }
+
+    func testOfflinePendingQueueDurabilityAndReceiptFlushGuarantees() async throws {
+        let suiteName = "com.tinyanvil.terrapintunnel.offline.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("terrapin-offline-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockLeaderboardURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let service = LeaderboardService(
+            endpointURL: URL(string: "https://terrapin.tyler.link/api/scores")!,
+            session: mockSession,
+            userDefaults: testDefaults,
+            storageDirectory: tempDir
+        )
+
+        // 1. Record a real deterministic run via RunRecorder
+        let sim = TerrapinSim(options: SimOptions(seed: "TERRAPIN-01", initialState: .playing, emitEvents: false, ignorePowerups: false))
+        let rec = RunRecorder()
+        rec.start(seed: "TERRAPIN-01")
+        for t in 0..<2000 {
+            if sim.state != .playing { break }
+            let raw = SimInput(left: t % 30 < 15, right: false, up: false, down: false)
+            let inp = rec.captureAndCanonicalize(raw)
+            sim.step(dt: SimConst.fixedDt, input: inp)
+        }
+        let snap = try XCTUnwrap(rec.snapshot())
+        let endKind: ReplayEndKind = sim.state == .freeSky ? .summit : .crash
+        let runScore = max(1, Int(floor(sim.score)))
+        let runDepth = Int(floor(sim.distance))
+
+        // 2. Persist synchronously before initials modal (simulating crash-safe terminal save)
+        let persisted = try XCTUnwrap(service.persistCompletedRunSync(
+            runId: rec.runId,
+            seed: rec.seed,
+            simV: rec.simV,
+            score: runScore,
+            depth: runDepth,
+            end: endKind,
+            snapshot: snap,
+            defaultName: "AAA"
+        ))
+        XCTAssertEqual(persisted.state, .awaitingInitials)
+        XCTAssertEqual(service.listPendingRuns().count, 1)
+
+        // 3. Finalize initials -> queued with immutable requestDigest
+        let queued = try XCTUnwrap(service.finalizePendingRunForUpload(runId: rec.runId, initials: "KLP"))
+        XCTAssertEqual(queued.state, .queued)
+        XCTAssertFalse(queued.requestDigest.isEmpty)
+        XCTAssertEqual(service.loadPersonalBest()?.score, runScore)
+
+        // 4. Display merge keeps pending run visible even when global cache is loaded
+        let merged = LeaderboardService.mergeLeaderboardDisplay(
+            globalScores: [HighScoreEntry(name: "BOT", score: 1, depth: 1, seed: "TERRAPIN-01")],
+            pendingRuns: service.listPendingRuns()
+        )
+        XCTAssertTrue(merged.contains(where: { $0.name == "KLP" && $0.pending == true }))
+
+        // 5. Network failure -> MUST NOT flush
+        MockLeaderboardURLProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+        await service.syncPendingRuns(forceRetryDue: true)
+        XCTAssertEqual(service.listPendingRuns().count, 1, "Network error must keep run queued")
+        XCTAssertEqual(service.getPendingRun(rec.runId)?.attempts, 1)
+
+        // 6. Bare 201 without proto v2 receipt (e.g. captive portal / old server) -> MUST NOT flush
+        MockLeaderboardURLProtocol.handler = { req in
+            let body = Data("{\"global\":true,\"accepted\":true,\"scores\":[]}".utf8)
+            return (HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!, body)
+        }
+        await service.syncPendingRuns(forceRetryDue: true)
+        XCTAssertEqual(service.listPendingRuns().count, 1, "Bare 2xx without matching v2 receipt must NOT flush")
+
+        // 7. Mismatched requestDigest in receipt -> MUST NOT flush
+        MockLeaderboardURLProtocol.handler = { req in
+            let body = """
+            {"proto":2,"global":true,"boardRevision":2,"scores":[{"name":"KLP","score":\(runScore),"depth":\(runDepth),"seed":"TERRAPIN-01"}],"ack":{"runId":"\(rec.runId)","requestDigest":"deadbeef","canonicalRunId":"\(rec.runId)","disposition":"ranked_at_commit","score":\(runScore),"depth":\(runDepth),"name":"KLP","rank":1,"boardRevision":2}}
+            """
+            return (HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        await service.syncPendingRuns(forceRetryDue: true)
+        XCTAssertEqual(service.listPendingRuns().count, 1, "Mismatched requestDigest must NOT flush")
+
+        // 8. Matching proto v2 final receipt -> GUARANTEED SAFE TO FLUSH
+        MockLeaderboardURLProtocol.handler = { req in
+            let body = """
+            {"proto":2,"global":true,"boardRevision":5,"scores":[{"name":"KLP","score":\(runScore),"depth":\(runDepth),"seed":"TERRAPIN-01","verified":true,"rid":"\(String(rec.runId.prefix(8)))"}],"ack":{"runId":"\(rec.runId)","requestDigest":"\(queued.requestDigest)","proofDigest":"abc123","canonicalRunId":"\(rec.runId)","disposition":"ranked_at_commit","score":\(runScore),"depth":\(runDepth),"name":"KLP","rank":1,"boardRevision":5}}
+            """
+            return (HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: ["X-TT-Verifier": "v2-test"])!, Data(body.utf8))
+        }
+        await service.syncPendingRuns(forceRetryDue: true)
+        XCTAssertEqual(service.listPendingRuns().count, 0, "Matching final v2 receipt must flush pending file")
+        XCTAssertEqual(service.loadLocalHighScores().first?.name, "KLP")
+        XCTAssertEqual(service.loadGlobalCacheMeta().boardRevision, 5)
     }
 }
 

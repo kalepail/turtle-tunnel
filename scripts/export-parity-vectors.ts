@@ -17,6 +17,7 @@ import {
   hashSeed,
   createRng,
 } from '../src/game-core.ts';
+import { detSin, detCos } from '../src/detmath.ts';
 import { SkilledSolver } from '../src/solver.ts';
 import type { SimInput } from '../src/types.ts';
 
@@ -89,8 +90,8 @@ function scriptedPointerInput(tick: number): SimInput {
   const angle = tick * 0.08;
   return {
     pointerActive: tick % 120 < 105,
-    pointerTargetX: 27 + Math.sin(angle) * 7.5,
-    pointerTargetY: 22 + Math.cos(angle * 0.6) * 4.0,
+    pointerTargetX: 27 + detSin(angle) * 7.5,
+    pointerTargetY: 22 + detCos(angle * 0.6) * 4.0,
   };
 }
 

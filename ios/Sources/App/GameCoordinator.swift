@@ -1,5 +1,6 @@
 import Foundation
 import MetalKit
+import Network
 import UIKit
 
 // =============================================================================
@@ -149,9 +150,16 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     // Run / modal / high-score state
     private var verifiedSeeds: [String]
     private var seedIdx: Int = 0
+    private var globalScoresCache: [HighScoreEntry] = []
     internal private(set) var highScores: [HighScoreEntry] = []
     internal private(set) var leaderboardGlobal: Bool = false
     internal private(set) var leaderboardSeq: UInt64 = 0
+    internal let recorder = RunRecorder()
+    private var activeCompletedRunId: String? = nil
+    private var pathMonitor: NWPathMonitor? = nil
+    private var pathDebounceTask: Task<Void, Never>? = nil
+    private var pendingRetryTask: Task<Void, Never>? = nil
+    private var wasNetworkSatisfied: Bool = false
     private var runUsedAutoPlay: Bool = false
     private var runUsedPreview: Bool = false
     private var showVictoryPlaque: Bool = false
@@ -284,7 +292,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         self.activeSeedValue = launchSeed
         self.isAutoPlay = launchAuto
         self.isSfxOn = self.audio.isEnabled()
-        self.highScores = self.leaderboard.loadLocalHighScores()
+        self.globalScoresCache = self.leaderboard.loadLocalHighScores()
+        self.highScores = LeaderboardService.mergeLeaderboardDisplay(
+            globalScores: self.globalScoresCache,
+            pendingRuns: self.leaderboard.listPendingRuns()
+        )
         self.perf.overlayVisible = launchPerf
         self.runUsedAutoPlay = launchAuto
 
@@ -313,12 +325,26 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         syncRenderSnapshot()
         bindGamepad()
         if autoFetchGlobalScores {
+            startNetworkMonitor()
             refreshGlobalScoresAsync()
+            syncPendingRunsAsync(forceRetryDue: true)
+
+            if !launchAuto && !launchPreviewSummit && !uiTestingMode,
+               let awaiting = self.leaderboard.listPendingRuns().first(where: { $0.state == .awaitingInitials }) {
+                activeCompletedRunId = awaiting.runId
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    guard let self, self.activeCompletedRunId == awaiting.runId, !self.isPendingHighScore else { return }
+                    self.openHighScorePrompt()
+                }
+            }
         }
     }
 
     deinit {
         displayLink?.invalidate()
+        pathMonitor?.cancel()
+        pathDebounceTask?.cancel()
+        pendingRetryTask?.cancel()
     }
 
     public func attachMetalView(_ mtkView: MTKView) {
@@ -465,6 +491,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             markRenderDirty()
             displayLink?.isPaused = true
             UIApplication.shared.isIdleTimerDisabled = false
+            flushPendingInBackgroundIfNeeded()
         } else {
             lastDisplayTargetTs = 0
             accumulator = SimConst.fixedDt
@@ -472,6 +499,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             displayLink?.isPaused = false
             syncFlightChrome()
             markRenderDirty()
+            syncPendingRunsAsync(forceRetryDue: false)
         }
     }
 
@@ -579,6 +607,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         chrome.autoPlayEnabled = isAutoPlay
         if isAutoPlay {
             runUsedAutoPlay = true
+            recorder.abort()
             autopilot.reset()
             if sim.state != .playing && !isSettingsOpen {
                 resetGame(targetState: .playing, seed: activeSeedValue)
@@ -634,36 +663,66 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         leaderboard.saveLastInitials(finalName)
         chrome.lastInitials = finalName
 
+        let completedId = activeCompletedRunId
+        activeCompletedRunId = nil
+
+        isPendingHighScore = false
+        chrome.pendingHighScore = false
+        onInitialsDismissed?()
+
+        leaderboardSeq &+= 1
+        let reqSeq = leaderboardSeq
+
+        if let completedId {
+            if leaderboard.finalizePendingRunForUpload(runId: completedId, initials: finalName) != nil {
+                refreshDisplayedHighScores()
+                syncPendingRunsAsync(forceRetryDue: true)
+            } else {
+                showBanner("STORAGE FULL", sub: "SCORE COULD NOT BE QUEUED")
+                markRenderDirty()
+            }
+            return
+        }
+
+        // Legacy fallback when prompt is invoked directly without a recorded run
         let entry = HighScoreEntry(
             name: finalName,
             score: Int(floor(sim.score)),
             depth: Int(floor(sim.distance)),
             seed: activeSeedValue
         )
-        highScores.append(entry)
-        highScores.sort { $0.score > $1.score }
-        if highScores.count > 5 { highScores = Array(highScores.prefix(5)) }
-        leaderboard.saveLocalHighScores(highScores)
+        globalScoresCache.append(entry)
+        globalScoresCache.sort { $0.score > $1.score }
+        if globalScoresCache.count > 10 { globalScoresCache = Array(globalScoresCache.prefix(10)) }
+        leaderboard.saveLocalHighScores(globalScoresCache)
+        refreshDisplayedHighScores()
 
-        isPendingHighScore = false
-        chrome.pendingHighScore = false
-        onInitialsDismissed?()
-        markRenderDirty()
-
-        leaderboardSeq &+= 1
-        let reqSeq = leaderboardSeq
         Task { [weak self] in
             guard let self else { return }
             guard let res = await self.leaderboard.postGlobalScore(entry) else { return }
             guard reqSeq == self.leaderboardSeq, res.isGlobal else { return }
-            self.highScores = res.scores
+            self.globalScoresCache = res.scores
             self.leaderboardGlobal = true
             self.leaderboard.saveLocalHighScores(res.scores)
-            self.markRenderDirty()
+            self.refreshDisplayedHighScores()
         }
     }
 
     public func cancelHighScorePrompt() {
+        if let completedId = activeCompletedRunId {
+            if let rec = leaderboard.getPendingRun(completedId), rec.state == .awaitingInitials {
+                leaderboard.updatePersonalBest(PersonalBestRecord(
+                    name: rec.name,
+                    score: rec.score,
+                    depth: rec.depth,
+                    seed: rec.seed,
+                    playedAt: rec.playedAt,
+                    runId: rec.runId
+                ))
+                leaderboard.deletePendingRun(completedId)
+            }
+            activeCompletedRunId = nil
+        }
         isPendingHighScore = false
         chrome.pendingHighScore = false
         onInitialsDismissed?()
@@ -697,6 +756,12 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         hoveredVictoryBtn = nil
         runUsedPreview = false
         runUsedAutoPlay = isAutoPlay
+        activeCompletedRunId = nil
+        if targetState == .playing && !isAutoPlay {
+            recorder.start(seed: seed)
+        } else {
+            recorder.abort()
+        }
         accumulator = SimConst.fixedDt
         clockResidual = 0
 
@@ -1096,8 +1161,13 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         var steps = 0
         while accumulator > SimConst.fixedDt + 1e-6 && steps < 6 {
             syncRenderSnapshot()
-            let input = currentSimInput()
+            let wasPlaying = sim.state == .playing
+            let rawInput = currentSimInput()
+            let input = wasPlaying ? recorder.captureAndCanonicalize(rawInput) : rawInput
             sim.step(dt: SimConst.fixedDt, input: input)
+            if wasPlaying && (sim.state == .crashing || sim.state == .freeSky) {
+                freezeCompletedRunAtTerminalTransition(endKind: sim.state == .freeSky ? .summit : .crash)
+            }
 
             if pointerActive && (sim.lastDriftX != 0 || sim.lastDriftY != 0) {
                 grabTurtleX += sim.lastDriftX
@@ -1364,9 +1434,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 showVictoryPlaque = true
                 hoveredVictoryBtn = nil
                 if !runUsedAutoPlay && !isAutoPlay && !runUsedPreview {
-                    let scoreVal = Int(ev.score ?? sim.score)
-                    let minTop = highScores.count < 5 ? 0 : (highScores.last?.score ?? 0)
-                    if scoreVal > minTop && scoreVal > 0 {
+                    if activeCompletedRunId != nil {
                         pendingVictoryPromptTimer = 2.8
                     }
                 }
@@ -1388,9 +1456,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 audio.setMusicMode(.gameover)
                 syncFlightChrome()
                 if !runUsedAutoPlay && !isAutoPlay && !runUsedPreview {
-                    let scoreVal = Int(ev.score ?? sim.score)
-                    let minTop = highScores.count < 5 ? 0 : (highScores.last?.score ?? 0)
-                    if scoreVal > minTop && scoreVal > 0 {
+                    if activeCompletedRunId != nil {
                         openHighScorePrompt()
                     }
                 }
@@ -1572,7 +1638,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     internal func openHighScorePrompt() {
         pendingVictoryPromptTimer = 0
         isPendingHighScore = true
-        chrome.highScoreToSave = Int(floor(sim.score))
+        if let completedId = activeCompletedRunId, let rec = leaderboard.getPendingRun(completedId) {
+            chrome.highScoreToSave = rec.score
+        } else {
+            chrome.highScoreToSave = Int(floor(sim.score))
+        }
         chrome.pendingHighScore = true
         clearAllInputs()
         markRenderDirty()
@@ -1613,6 +1683,163 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         }
     }
 
+    private func refreshDisplayedHighScores() {
+        highScores = LeaderboardService.mergeLeaderboardDisplay(
+            globalScores: globalScoresCache,
+            pendingRuns: leaderboard.listPendingRuns()
+        )
+        markRenderDirty()
+    }
+
+    private func qualifiesForHighScorePrompt(scoreVal: Int, depthVal: Int) -> Bool {
+        guard scoreVal > 0 else { return false }
+        let minDisplayed = highScores.count < 5 ? 0 : (highScores.last?.score ?? 0)
+        let minGlobal10 = globalScoresCache.count < 10 ? 0 : (globalScoresCache.last?.score ?? 0)
+        let pb = leaderboard.loadPersonalBest()
+        let beatsPb = pb == nil || scoreVal > pb!.score || (scoreVal == pb!.score && depthVal > pb!.depth)
+        let meta = leaderboard.loadGlobalCacheMeta()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let cacheStale = meta.fetchedAt == 0 || (nowMs - meta.fetchedAt) > 86_400_000
+        return scoreVal > minDisplayed || scoreVal > minGlobal10 || beatsPb || cacheStale
+    }
+
+    private func freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind) {
+        guard activeCompletedRunId == nil else { return }
+        let scoreVal = Int(floor(sim.score))
+        let depthVal = Int(floor(sim.distance))
+        let snap = recorder.snapshot()
+        let runId = recorder.runId
+        let seed = recorder.seed
+        let simV = recorder.simV
+        recorder.abort()
+
+        guard !runUsedAutoPlay, !isAutoPlay, !runUsedPreview, scoreVal > 0 else { return }
+
+        let savedInitials = leaderboard.loadLastInitials()
+        if !verifiedSeeds.contains(seed) {
+            leaderboard.updatePersonalBest(PersonalBestRecord(
+                name: savedInitials,
+                score: scoreVal,
+                depth: depthVal,
+                seed: seed,
+                playedAt: Int64(Date().timeIntervalSince1970 * 1000.0)
+            ))
+            return
+        }
+
+        guard let snap, !runId.isEmpty else { return }
+        guard qualifiesForHighScorePrompt(scoreVal: scoreVal, depthVal: depthVal) else { return }
+
+        if leaderboard.persistCompletedRunSync(
+            runId: runId,
+            seed: seed,
+            simV: simV,
+            score: scoreVal,
+            depth: depthVal,
+            end: endKind,
+            snapshot: snap,
+            defaultName: savedInitials,
+            client: "ios-v3"
+        ) != nil {
+            activeCompletedRunId = runId
+        } else {
+            showBanner("STORAGE FULL", sub: "LOCAL RUN COULD NOT BE SAVED")
+        }
+    }
+
+    private func startNetworkMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let becameOnline = satisfied && !self.wasNetworkSatisfied
+                self.wasNetworkSatisfied = satisfied
+                guard becameOnline else { return }
+                self.pathDebounceTask?.cancel()
+                self.pathDebounceTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled, let self else { return }
+                    self.refreshGlobalScoresAsync()
+                    self.syncPendingRunsAsync(forceRetryDue: true)
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.tinyanvil.terrapin.netmonitor", qos: .utility))
+        self.pathMonitor = monitor
+    }
+
+    private func schedulePendingRetryTimer() {
+        pendingRetryTask?.cancel()
+        pendingRetryTask = nil
+        guard let delay = leaderboard.nextPendingRetryDelaySeconds() else { return }
+        let nanos = UInt64(max(1.0, delay) * 1_000_000_000.0)
+        pendingRetryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled, let self else { return }
+            self.syncPendingRunsAsync(forceRetryDue: false)
+        }
+    }
+
+    private func handleSyncAck(_ ev: SyncAckEvent) {
+        if !ev.scores.isEmpty {
+            globalScoresCache = ev.scores
+            leaderboardGlobal = true
+        }
+        refreshDisplayedHighScores()
+        switch ev.ack.disposition {
+        case .rankedAtCommit:
+            if let rank = ev.ack.rank {
+                showBanner("GLOBAL RANK #\(rank)", sub: "\(ev.ack.name) // \(ev.ack.score) PTS")
+            }
+        case .verifiedUnranked, .belowCutoff:
+            showBanner("OFFLINE RUN SYNCED", sub: "BELOW GLOBAL TOP 10")
+        case .duplicateOfVerified:
+            showBanner("RUN SYNCED", sub: "REPLAY ALREADY ON BOARD")
+        }
+    }
+
+    @discardableResult
+    internal func syncPendingRunsAsync(forceRetryDue: Bool = false) -> Task<Void, Never> {
+        return Task { [weak self] in
+            guard let self else { return }
+            await self.leaderboard.syncPendingRuns(
+                forceRetryDue: forceRetryDue,
+                onAck: { [weak self] ev in
+                    Task { @MainActor [weak self] in
+                        self?.handleSyncAck(ev)
+                    }
+                },
+                onQueueChanged: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.refreshDisplayedHighScores()
+                    }
+                }
+            )
+            self.schedulePendingRetryTimer()
+        }
+    }
+
+    private func flushPendingInBackgroundIfNeeded() {
+        let hasQueued = leaderboard.listPendingRuns().contains { $0.state == .queued && !$0.requestDigest.isEmpty }
+        guard hasQueued else { return }
+        var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "TerrapinScoreSync") {
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
+        guard bgTaskId != .invalid else { return }
+        Task { [weak self] in
+            await self?.leaderboard.syncPendingRuns(forceRetryDue: false)
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
+    }
+
     @discardableResult
     internal func refreshGlobalScoresAsync() -> Task<Void, Never> {
         leaderboardSeq &+= 1
@@ -1621,10 +1848,19 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             guard let self else { return }
             guard let res = await self.leaderboard.fetchGlobalScores() else { return }
             guard reqSeq == self.leaderboardSeq, res.isGlobal else { return }
-            self.highScores = res.scores
-            self.leaderboardGlobal = true
-            self.leaderboard.saveLocalHighScores(res.scores)
-            self.markRenderDirty()
+            let meta = self.leaderboard.loadGlobalCacheMeta()
+            if res.boardRevision == 0 || res.boardRevision >= meta.boardRevision {
+                self.globalScoresCache = res.scores
+                self.leaderboardGlobal = true
+                self.leaderboard.saveLocalHighScores(res.scores)
+                self.leaderboard.saveGlobalCacheMeta(GlobalCacheMeta(
+                    boardRevision: max(meta.boardRevision, res.boardRevision),
+                    fetchedAt: Int64(Date().timeIntervalSince1970 * 1000.0),
+                    verifier: meta.verifier
+                ))
+                self.refreshDisplayedHighScores()
+            }
+            self.syncPendingRunsAsync(forceRetryDue: false)
         }
     }
 

@@ -19,6 +19,20 @@ import type {
   TunnelRow,
   TurtleState,
 } from './types.ts';
+import {
+  BANK_ALPHA_FIXED,
+  DAMP_GLACIAL_FIXED,
+  DAMP_NORMAL_FIXED,
+  DAMP_SKY_FIXED,
+  DET_PI,
+  DET_TWO_PI,
+  detAtan2,
+  detCos,
+  detHypot,
+  detSin,
+} from './detmath.ts';
+
+export const SIM_VERSION = 2;
 
 export const COLS = 54;
 export const ROWS = 42;
@@ -129,7 +143,7 @@ export function getSweepLaserAngle(
   ob: { baseAngle?: number; amp?: number; phase?: number },
   phaseOverride: number = ob.phase ?? 0,
 ): number {
-  return (ob.baseAngle ?? 0) + Math.sin(phaseOverride) * (ob.amp ?? 0);
+  return (ob.baseAngle ?? 0) + detSin(phaseOverride) * (ob.amp ?? 0);
 }
 
 export function getSweepLaserSegment(
@@ -141,8 +155,8 @@ export function getSweepLaserSegment(
   const ax = ob.x;
   const ay = yOverride;
   const len = ob.len ?? 0;
-  const bx = ax + Math.cos(ang) * len;
-  const by = ay + Math.sin(ang) * len * SWEEP_Y_SCALE;
+  const bx = ax + detCos(ang) * len;
+  const by = ay + detSin(ang) * len * SWEEP_Y_SCALE;
   return { ax, ay, bx, by, ang };
 }
 
@@ -604,7 +618,7 @@ export class TerrapinSim {
       -maxStep,
       Math.min(
         maxStep,
-        (this.tunnelTargetCenter - this.tunnelCenter) * 0.13 + Math.sin(this.tunnelNoisePhase) * 0.24
+        (this.tunnelTargetCenter - this.tunnelCenter) * 0.13 + detSin(this.tunnelNoisePhase) * 0.24
       )
     );
     this.tunnelCenter += dc;
@@ -1242,7 +1256,7 @@ export class TerrapinSim {
         const spans = getOpenSpans(row);
         if (spans.length > 0) {
           const best = spans.reduce((a, b) =>
-            Math.abs((a.a + a.b) / 2 - t.x) < Math.abs((b.a + b.b) / 2 - t.x) ? a : b
+            Math.abs((a.a + a.b) / 2 - t.x) <= Math.abs((b.a + b.b) / 2 - t.x) ? a : b
           );
           const mid = (best.a + best.b) / 2;
           t.x += (mid - t.x) * 0.45;
@@ -1334,14 +1348,14 @@ export class TerrapinSim {
           if (ax * t.vx < 0) t.vx = 0;
           t.vx = Math.max(-skyMaxVx, Math.min(skyMaxVx, t.vx + ax * dt));
         } else {
-          t.vx *= Math.pow(0.0001, dt);
+          t.vx *= dt === FIXED_DT ? DAMP_SKY_FIXED : Math.pow(0.0001, dt);
           if (Math.abs(t.vx) < 0.25) t.vx = 0;
         }
         if (ay !== 0) {
           if (ay * t.vy < 0) t.vy = 0;
           t.vy = Math.max(-skyMaxVy, Math.min(skyMaxVy, t.vy + ay * dt));
         } else {
-          t.vy *= Math.pow(0.0001, dt);
+          t.vy *= dt === FIXED_DT ? DAMP_SKY_FIXED : Math.pow(0.0001, dt);
           if (Math.abs(t.vy) < 0.25) t.vy = 0;
         }
       }
@@ -1352,7 +1366,7 @@ export class TerrapinSim {
       t.y = Math.max(SKY_MIN_Y, Math.min(SKY_MAX_Y, t.y + t.vy * dt));
       const targetSkyBank = Math.max(-1, Math.min(1, t.vx / 14));
       if (inp.pointerActive) {
-        const bankAlpha = 1 - Math.exp(-16 * dt);
+        const bankAlpha = dt === FIXED_DT ? BANK_ALPHA_FIXED : 1 - Math.exp(-16 * dt);
         t.bank += (targetSkyBank - t.bank) * bankAlpha;
         if (Math.abs(t.bank) < 0.02 && Math.abs(targetSkyBank) < 0.02) t.bank = 0;
       } else {
@@ -1466,7 +1480,7 @@ export class TerrapinSim {
       if (lookRow) {
         const spans = getOpenSpans(lookRow);
         const span = spans[0] || { a: 12, b: COLS - 12 };
-        let targetX = (span.a + span.b) / 2 + Math.sin(this.globalTime * 1.7) * 2.5;
+        let targetX = (span.a + span.b) / 2 + detSin(this.globalTime * 1.7) * 2.5;
         for (const ob of this.obstacles) {
           if (ob.y > t.y - 10 && ob.y < t.y + 1 && Math.abs(ob.x - targetX) < ob.w) {
             targetX += ob.x > (span.a + span.b) / 2 ? -5 : 5;
@@ -1476,7 +1490,7 @@ export class TerrapinSim {
         const dx = targetX - t.x;
         t.vx = Math.max(-22, Math.min(22, dx * 6));
         t.x += t.vx * dt;
-        t.y = PLAY_ROWS - 6.5 + Math.sin(this.globalTime * 2.4) * 1.1;
+        t.y = PLAY_ROWS - 6.5 + detSin(this.globalTime * 2.4) * 1.1;
         t.bank = Math.max(-1, Math.min(1, t.vx / 12));
       }
     } else {
@@ -1541,7 +1555,10 @@ export class TerrapinSim {
           if (ax * t.vx < 0) t.vx = 0;
           t.vx = Math.max(-TURTLE_MAX_VX, Math.min(TURTLE_MAX_VX, t.vx + ax * dt));
         } else {
-          t.vx *= Math.pow(dampXBase, dt);
+          const dampX = dt === FIXED_DT
+            ? (this.zoneIdx === 5 ? DAMP_GLACIAL_FIXED : DAMP_NORMAL_FIXED)
+            : Math.pow(dampXBase, dt);
+          t.vx *= dampX;
           if (Math.abs(t.vx) < 0.35) t.vx = 0;
         }
 
@@ -1549,7 +1566,8 @@ export class TerrapinSim {
           if (ay * t.vy < 0) t.vy = 0;
           t.vy = Math.max(-maxVyUp, Math.min(maxVyDown, t.vy + ay * dt));
         } else {
-          t.vy *= Math.pow(dampYBase, dt);
+          const dampY = dt === FIXED_DT ? DAMP_NORMAL_FIXED : Math.pow(dampYBase, dt);
+          t.vy *= dampY;
           if (Math.abs(t.vy) < 0.35) t.vy = 0;
         }
       }
@@ -1567,7 +1585,7 @@ export class TerrapinSim {
       t.y = Math.max(TURTLE_MIN_Y, Math.min(TURTLE_MAX_Y, t.y));
       const targetBank = Math.max(-1, Math.min(1, (t.vx + curFx * 0.45) / 14));
       if (inp.pointerActive) {
-        const bankAlpha = 1 - Math.exp(-16 * dt);
+        const bankAlpha = dt === FIXED_DT ? BANK_ALPHA_FIXED : 1 - Math.exp(-16 * dt);
         t.bank += (targetBank - t.bank) * bankAlpha;
         if (Math.abs(t.bank) < 0.02 && Math.abs(targetBank) < 0.02) t.bank = 0;
       } else {
@@ -1602,7 +1620,7 @@ export class TerrapinSim {
       if (!isAttract && t.magnetTimer > 0 && c.y >= COLLECTIBLE_OBS_CLEAR_Y && (c.type === 'STAR' || c.type === 'GEM' || c.type === 'RELIC')) {
         const dx = t.x - c.x;
         const dy = t.y - c.y;
-        const dist = Math.hypot(dx, dy);
+        const dist = detHypot(dx, dy);
         if (dist < 13 && dist > 0.1) {
           const pull = (1 - dist / 13) * 38 + 14;
           c.x += (dx / dist) * pull * dt;
@@ -1698,11 +1716,11 @@ export class TerrapinSim {
               ob.launched = true;
               const dir = ob.side < 0 ? 1 : -1;
               // Angle ~32 deg downward into the open tunnel lane so missiles clear the barrel & actively chase
-              const baseAng = dir > 0 ? 0.55 : Math.PI - 0.55;
-              const rawAim = Math.atan2((t.y - ob.y) / SEEKER_Y_SCALE, t.x - ob.x);
+              const baseAng = dir > 0 ? 0.55 : DET_PI - 0.55;
+              const rawAim = detAtan2((t.y - ob.y) / SEEKER_Y_SCALE, t.x - ob.x);
               let aimDelta = rawAim - baseAng;
-              while (aimDelta > Math.PI) aimDelta -= Math.PI * 2;
-              while (aimDelta < -Math.PI) aimDelta += Math.PI * 2;
+              while (aimDelta > DET_PI) aimDelta -= DET_TWO_PI;
+              while (aimDelta < -DET_PI) aimDelta += DET_TWO_PI;
               const initAng = baseAng + Math.max(-0.52, Math.min(0.52, aimDelta));
               const nominalSpd = this.getNominalScrollSpeed(this.distance);
               const maxSpd = Math.min(24.5, Math.max(18.5, nominalSpd * 0.62 + 6.5));
@@ -1917,18 +1935,18 @@ export class TerrapinSim {
         }
 
         // Smooth capped-turn-rate homing toward the turtle (weakens in low-fuel sputter window)
-        const desiredAng = Math.atan2((t.y - pr.y) / SEEKER_Y_SCALE, t.x - pr.x);
+        const desiredAng = detAtan2((t.y - pr.y) / SEEKER_Y_SCALE, t.x - pr.x);
         let angDiff = desiredAng - pr.ang;
-        while (angDiff > Math.PI) angDiff -= Math.PI * 2;
-        while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+        while (angDiff > DET_PI) angDiff -= DET_TWO_PI;
+        while (angDiff < -DET_PI) angDiff += DET_TWO_PI;
         const turnScale = pr.fuel <= 1.0 ? 0.42 : (pr.boostTimer > 0 ? 0.72 : 1.0);
         const maxTurn = pr.turnRate * turnScale * dt * timeScale;
         pr.ang += Math.max(-maxTurn, Math.min(maxTurn, angDiff));
 
         const prevPrX = pr.x;
         const prevPrY = pr.y;
-        pr.x += Math.cos(pr.ang) * pr.speed * dt * timeScale;
-        pr.y += Math.sin(pr.ang) * pr.speed * SEEKER_Y_SCALE * dt * timeScale;
+        pr.x += detCos(pr.ang) * pr.speed * dt * timeScale;
+        pr.y += detSin(pr.ang) * pr.speed * SEEKER_Y_SCALE * dt * timeScale;
 
         if (pr.y < -3 || pr.y > PLAY_ROWS + 3 || pr.x < 0.5 || pr.x > COLS - 0.5) {
           this.projectiles.splice(i, 1);
@@ -1999,7 +2017,7 @@ export class TerrapinSim {
           for (let k = i - 1; k >= 0; k--) {
             const other = this.projectiles[k];
             if (other && other.type === 'SEEKER' && other.armTimer <= 0) {
-              if (Math.hypot(pr.x - other.x, (pr.y - other.y) / SEEKER_Y_SCALE) < 1.85) {
+              if (detHypot(pr.x - other.x, (pr.y - other.y) / SEEKER_Y_SCALE) < 1.85) {
                 this.combo += 2;
                 this.comboTimer = 3.2;
                 if (this.combo > this.maxCombo) this.maxCombo = this.combo;

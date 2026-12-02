@@ -13,6 +13,7 @@
     "verify:deep": "node scripts/verify-seeds.ts --fuzz 25 --human-check --powerup-check",
     "icons": "node scripts/generate-icons.mjs",
     "check:browser": "node scripts/check-browser.mjs",
+    "test:leaderboard": "node scripts/test-leaderboard-e2e.mjs",
     "deploy": "npm run typecheck && npm run build && npm run verify:cached && wrangler pages deploy dist --project-name turtle-tunnel --branch main"
   },
   "devDependencies": {

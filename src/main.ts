@@ -16,6 +16,12 @@ import {
   TerrapinSim,
   normalizeSeedLabel,
 } from './game-core.ts';
+import {
+  RunRecorder,
+  type CanonicalTickArrays,
+  type ReplayEndKind,
+} from './replay.ts';
+import { isVerifiedRankedSeed } from './verified-seeds.ts';
 import type { HumanAutopilot } from './solver.ts';
 import { PHOSPHOR_MODES } from './palettes.ts';
 import { createAudioEngine } from './audio.ts';
@@ -26,8 +32,20 @@ import {
 import {
   loadLocalHighScores,
   saveLocalHighScores,
+  loadGlobalCacheMeta,
+  saveGlobalCacheMeta,
+  loadPersonalBest,
+  updatePersonalBest,
+  listPendingRuns,
+  getPendingRun,
+  deletePendingRun,
+  persistCompletedRunSync,
+  finalizePendingRunForUpload,
+  mergeLeaderboardDisplay,
   fetchGlobalScores as fetchGlobalScoresApi,
-  postGlobalScore as postGlobalScoreApi,
+  syncPendingRuns,
+  nextPendingRetryDelayMs,
+  type SyncAckEvent,
 } from './leaderboard.ts';
 import {
   createRenderer,
@@ -778,10 +796,59 @@ async function loadVerifiedSeeds() {
 }
 
 
-let highScores: HighScoreEntry[] = loadLocalHighScores();
+let globalScoresCache: HighScoreEntry[] = loadLocalHighScores();
+let highScores: HighScoreEntry[] = mergeLeaderboardDisplay(globalScoresCache, listPendingRuns());
 let leaderboardGlobal = false;
 let leaderboardSeq = 0;
 let lastLeaderboardFetchAt = 0;
+let pendingSyncTimer: number | null = null;
+
+const recorder = new RunRecorder();
+let activeCompletedRunId: string | null = null;
+let activeCompletedSnapshot: CanonicalTickArrays | null = null;
+
+function refreshDisplayedHighScores(): void {
+  highScores = mergeLeaderboardDisplay(globalScoresCache, listPendingRuns());
+  markRenderDirty();
+}
+
+function schedulePendingSyncTimer(): void {
+  if (pendingSyncTimer !== null) {
+    window.clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
+  }
+  const delay = nextPendingRetryDelayMs();
+  if (delay === null) return;
+  pendingSyncTimer = window.setTimeout(() => {
+    pendingSyncTimer = null;
+    void triggerPendingSync(false);
+  }, delay);
+}
+
+function handleSyncAck(ev: SyncAckEvent): void {
+  if (ev.scores.length > 0) {
+    globalScoresCache = ev.scores;
+    leaderboardGlobal = true;
+    lastLeaderboardFetchAt = performance.now();
+  }
+  refreshDisplayedHighScores();
+  if (ev.ack.disposition === 'ranked_at_commit' && ev.ack.rank !== null) {
+    showBanner(`GLOBAL RANK #${ev.ack.rank}`, `${ev.ack.name} // ${ev.ack.score.toLocaleString()} PTS`);
+  } else if (ev.ack.disposition === 'verified_unranked' || ev.ack.disposition === 'below_cutoff') {
+    showBanner('OFFLINE RUN SYNCED', 'BELOW GLOBAL TOP 10');
+  } else if (ev.ack.disposition === 'duplicate_of_verified') {
+    showBanner('RUN SYNCED', 'REPLAY ALREADY ON BOARD');
+  }
+}
+
+async function triggerPendingSync(forceRetryDue = false): Promise<void> {
+  await syncPendingRuns({
+    forceRetryDue,
+    onAck: handleSyncAck,
+    onQueueChanged: refreshDisplayedHighScores,
+  });
+  schedulePendingSyncTimer();
+}
 
 async function fetchGlobalScores(force = false): Promise<void> {
   const now = performance.now();
@@ -789,22 +856,82 @@ async function fetchGlobalScores(force = false): Promise<void> {
   const reqSeq = ++leaderboardSeq;
   const result = await fetchGlobalScoresApi();
   if (!result || reqSeq !== leaderboardSeq || !result.global) return;
-  lastLeaderboardFetchAt = performance.now();
-  highScores = result.scores;
-  leaderboardGlobal = true;
-  saveLocalHighScores(highScores);
-  markRenderDirty();
+  const meta = loadGlobalCacheMeta();
+  if (result.boardRevision === 0 || result.boardRevision >= meta.boardRevision) {
+    lastLeaderboardFetchAt = performance.now();
+    globalScoresCache = result.scores;
+    leaderboardGlobal = true;
+    saveLocalHighScores(result.scores);
+    saveGlobalCacheMeta({
+      boardRevision: Math.max(meta.boardRevision, result.boardRevision),
+      fetchedAt: Date.now(),
+      verifier: meta.verifier,
+    });
+    refreshDisplayedHighScores();
+  }
+  void triggerPendingSync(false);
 }
 
-async function postGlobalScore(entry: HighScoreEntry): Promise<void> {
-  const reqSeq = ++leaderboardSeq;
-  const result = await postGlobalScoreApi(entry);
-  if (!result || reqSeq !== leaderboardSeq || !result.global) return;
-  lastLeaderboardFetchAt = performance.now();
-  highScores = result.scores;
-  leaderboardGlobal = true;
-  saveLocalHighScores(highScores);
-  markRenderDirty();
+function qualifiesForHighScorePrompt(scoreVal: number, depthVal: number): boolean {
+  if (scoreVal <= 0) return false;
+  const minDisplayed = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
+  const minGlobal10 =
+    globalScoresCache.length < 10
+      ? 0
+      : globalScoresCache[globalScoresCache.length - 1].score;
+  const pb = loadPersonalBest();
+  const beatsPb =
+    !pb || scoreVal > pb.score || (scoreVal === pb.score && depthVal > pb.depth);
+  const meta = loadGlobalCacheMeta();
+  const cacheStale = meta.fetchedAt === 0 || Date.now() - meta.fetchedAt > 86_400_000;
+  return scoreVal > minDisplayed || scoreVal > minGlobal10 || beatsPb || (cacheStale && scoreVal > 0);
+}
+
+function freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind): void {
+  if (activeCompletedRunId !== null) return;
+  const scoreVal = Math.floor(sim.score);
+  const depthVal = Math.floor(sim.distance);
+  const snap = recorder.snapshot();
+  const runId = recorder.runId;
+  const seed = recorder.seed;
+  const simV = recorder.simV;
+  recorder.abort();
+
+  if (runUsedAutoPlay || autoPlayEnabled || runUsedPreview || scoreVal <= 0) return;
+
+  const savedInitials = readSavedInitials();
+  // Always update personal best for custom/unranked seeds locally
+  if (!isVerifiedRankedSeed(seed)) {
+    updatePersonalBest({
+      name: savedInitials,
+      score: scoreVal,
+      depth: depthVal,
+      seed,
+      playedAt: Date.now(),
+    });
+    return;
+  }
+
+  if (!snap || !runId) return;
+  if (!qualifiesForHighScorePrompt(scoreVal, depthVal)) return;
+
+  const persisted = persistCompletedRunSync({
+    runId,
+    seed,
+    simV,
+    score: scoreVal,
+    depth: depthVal,
+    end: endKind,
+    snapshot: snap,
+    defaultName: savedInitials,
+    client: 'web-v3',
+  });
+  if (persisted.ok) {
+    activeCompletedRunId = runId;
+    activeCompletedSnapshot = snap;
+  } else {
+    showBanner('STORAGE FULL', 'LOCAL RUN COULD NOT BE SAVED');
+  }
 }
 
 // =========================================================================
@@ -1097,6 +1224,13 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   pendingVictoryPromptTimer = 0;
   runUsedPreview = false;
   runUsedAutoPlay = autoPlayEnabled;
+  activeCompletedRunId = null;
+  activeCompletedSnapshot = null;
+  if (targetState === STATES.PLAYING && !autoPlayEnabled && !previewSummitMode && startDistanceParam === null) {
+    recorder.start(activeSeed);
+  } else {
+    recorder.abort();
+  }
   gameOverEnteredAt = 0;
   showVictoryPlaque = false;
   hoveredVictoryBtn = null;
@@ -1274,9 +1408,7 @@ function consumeSimEvents(): void {
       showVictoryPlaque = true;
       hoveredVictoryBtn = null;
       if (!runUsedAutoPlay && !autoPlayEnabled && !runUsedPreview) {
-        const scoreVal = ev.score ?? 0;
-        const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
-        if (scoreVal > minTop && scoreVal > 0) {
+        if (activeCompletedRunId !== null) {
           pendingVictoryPromptTimer = 2.8;
         }
       }
@@ -1297,9 +1429,7 @@ function consumeSimEvents(): void {
       syncPauseChrome();
       // Never submit AI-assisted or preview-jump runs to the human leaderboard
       if (!runUsedAutoPlay && !autoPlayEnabled && !runUsedPreview) {
-        const scoreVal = ev.score ?? 0;
-        const minTop = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
-        if (scoreVal > minTop && scoreVal > 0) {
+        if (activeCompletedRunId !== null) {
           openHighScorePrompt();
         }
       }
@@ -2007,24 +2137,44 @@ function submitInitials() {
   const clean = typed.length > 0 ? typed.padEnd(3, 'A').slice(0, 3) : saved;
   try { localStorage.setItem('terrapin_last_initials', clean); } catch (_) {}
 
-  const entry: HighScoreEntry = {
-    name: clean,
-    score: Math.floor(sim.score),
-    depth: Math.floor(sim.distance),
-    seed: sim.seedLabel,
-  };
-
-  leaderboardSeq++;
-  highScores = [...highScores, entry].sort((a, b) => b.score - a.score).slice(0, 5);
-  saveLocalHighScores(highScores);
+  const runId = activeCompletedRunId;
+  const snap = activeCompletedSnapshot;
+  activeCompletedRunId = null;
+  activeCompletedSnapshot = null;
 
   closeInitialsModal();
 
-  void postGlobalScore(entry);
+  if (runId) {
+    void finalizePendingRunForUpload(runId, clean, snap).then((res) => {
+      if (!res.ok) {
+        showBanner('STORAGE FULL', 'SCORE COULD NOT BE QUEUED');
+        return;
+      }
+      refreshDisplayedHighScores();
+      void triggerPendingSync(true);
+    });
+  }
 }
 
 function cancelInitials(): void {
   if (!pendingHighScore) return;
+  if (activeCompletedRunId) {
+    const rec = getPendingRun(activeCompletedRunId);
+    if (rec && rec.state === 'awaiting_initials') {
+      // Respect explicit cancel: keep personal best locally, skip global upload
+      updatePersonalBest({
+        name: rec.name,
+        score: rec.score,
+        depth: rec.depth,
+        seed: rec.seed,
+        playedAt: rec.playedAt,
+        runId: rec.runId,
+      });
+      deletePendingRun(rec.runId);
+    }
+    activeCompletedRunId = null;
+    activeCompletedSnapshot = null;
+  }
   closeInitialsModal();
 }
 
@@ -2212,6 +2362,7 @@ function toggleAutoPlay() {
   if (autoPlayEnabled) {
     AudioEngine.init();
     runUsedAutoPlay = true;
+    recorder.abort();
     releaseMouseGrab();
   }
   updateSeedChrome();
@@ -2694,9 +2845,23 @@ document.addEventListener('visibilitychange', () => {
     }
   } else {
     markRenderDirty();
+    void triggerPendingSync(false);
     if (sim.state === STATES.PLAYING || sim.state === STATES.FREE_SKY) {
       syncWakeLock(true);
     }
+  }
+});
+window.addEventListener('online', () => {
+  void fetchGlobalScores(true);
+  void triggerPendingSync(true);
+});
+window.addEventListener('pageshow', () => {
+  void triggerPendingSync(false);
+});
+window.addEventListener('storage', (ev) => {
+  if (!ev.key || ev.key.startsWith('tt.pending.v1.') || ev.key === 'terrapin_tunnel_highscores_v2') {
+    globalScoresCache = loadLocalHighScores();
+    refreshDisplayedHighScores();
   }
 });
 
@@ -2938,8 +3103,13 @@ function frame(ts: number): void {
     let steps = 0;
     while (accumulator > FIXED_DT + 1e-6 && steps < 6) {
       syncRenderSnapshot();
-      const input = getCurrentInput();
+      const wasPlaying = sim.state === STATES.PLAYING;
+      const rawInput = getCurrentInput();
+      const input = wasPlaying ? recorder.captureAndCanonicalize(rawInput) : rawInput;
       sim.step(FIXED_DT, input);
+      if (wasPlaying && (sim.state === STATES.CRASHING || sim.state === STATES.FREE_SKY)) {
+        freezeCompletedRunAtTerminalTransition(sim.state === STATES.FREE_SKY ? 'SUMMIT' : 'CRASH');
+      }
       // Carry environmental wind/current drift into the locked relative pointer anchor so gusts
       // genuinely push the turtle through the player's grip and require active counter-steering.
       if (pointerActive && (sim.lastDriftX !== 0 || sim.lastDriftY !== 0)) {
@@ -3136,6 +3306,19 @@ async function waitForBootAssets(): Promise<void> {
   // networks never stall frame 1 or the CRT power-on sequence.
   void loadVerifiedSeeds();
   void fetchGlobalScores(true);
+  void triggerPendingSync(true);
+
+  // Restore any interrupted awaiting_initials run saved before tab close
+  const awaiting = listPendingRuns().find((r) => r.state === 'awaiting_initials');
+  if (awaiting && !pendingHighScore && !autoPlayEnabled && !previewSummitMode && startDistanceParam === null) {
+    activeCompletedRunId = awaiting.runId;
+    activeCompletedSnapshot = null;
+    window.setTimeout(() => {
+      if (activeCompletedRunId === awaiting.runId && !pendingHighScore) {
+        openHighScorePrompt();
+      }
+    }, 800);
+  }
 
   const fontsReady = document.fonts && document.fonts.ready
     ? withTimeout(document.fonts.ready, 400)

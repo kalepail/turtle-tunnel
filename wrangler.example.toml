@@ -2,6 +2,19 @@ name = "turtle-tunnel"
 compatibility_date = "2026-11-27"
 pages_build_output_dir = "dist"
 
+[[d1_databases]]
+binding = "LEADERBOARD_DB"
+database_name = "terrapin-leaderboard-prod"
+database_id = "<YOUR_PROD_D1_DATABASE_ID>"
+migrations_dir = "migrations"
+
 [[kv_namespaces]]
 binding = "LEADERBOARD"
 id = "<YOUR_KV_NAMESPACE_ID>"
+
+[env.preview]
+[[env.preview.d1_databases]]
+binding = "LEADERBOARD_DB"
+database_name = "terrapin-leaderboard-preview"
+database_id = "<YOUR_PREVIEW_D1_DATABASE_ID>"
+migrations_dir = "migrations"
