@@ -51,7 +51,26 @@ private struct TouchRecord {
 }
 
 @MainActor
+private final class DisplayLinkProxy: NSObject {
+    weak var target: GameCoordinator?
+
+    init(target: GameCoordinator) {
+        self.target = target
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let target else {
+            link.invalidate()
+            return
+        }
+        target.handleDisplayLink(link)
+    }
+}
+
+@MainActor
 public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate {
+    public static let selectedSeedKey = "terrapin_selected_seed"
+
     @Published public private(set) var chrome = CabinetChromeState()
 
     public let seedBank: SeedBank
@@ -62,9 +81,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     public let leaderboard: LeaderboardService
     public let perf: PerfTelemetry
     public let gamepad: GamepadController
+    private let userDefaults: UserDefaults
     public private(set) var renderer: MetalRenderer?
     private weak var boundMetalView: MTKView?
     nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private weak var displayLinkScreen: UIScreen?
     private var displayLinkIdleMode: Bool = false
 
     public let frameState: RenderFrameState
@@ -128,8 +149,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     // Run / modal / high-score state
     private var verifiedSeeds: [String]
     private var seedIdx: Int = 0
-    private var highScores: [HighScoreEntry] = []
-    private var leaderboardGlobal: Bool = false
+    internal private(set) var highScores: [HighScoreEntry] = []
+    internal private(set) var leaderboardGlobal: Bool = false
+    internal private(set) var leaderboardSeq: UInt64 = 0
     private var runUsedAutoPlay: Bool = false
     private var runUsedPreview: Bool = false
     private var showVictoryPlaque: Bool = false
@@ -207,7 +229,17 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         ["  . * . ", ": . +  :", " ' .  . "],
     ]
 
-    public override init() {
+    public convenience override init() {
+        self.init(userDefaults: .standard, leaderboard: nil, audio: nil, autoFetchGlobalScores: true)
+    }
+
+    public init(
+        userDefaults: UserDefaults,
+        leaderboard: LeaderboardService? = nil,
+        audio: AudioEngine? = nil,
+        autoFetchGlobalScores: Bool = true
+    ) {
+        self.userDefaults = userDefaults
         self.seedBank = SeedBank.shared
         self.verifiedSeeds = seedBank.seedIDs.isEmpty ? SeedBank.fallbackSeedIDs : seedBank.seedIDs
 
@@ -215,10 +247,20 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         let launchAuto = args.contains("-autoplay")
         let launchPerf = args.contains("-perfHud")
         let launchPreviewSummit = args.contains("-previewSummit")
-        self.uiTestingMode = args.contains("-uiTesting") || launchPerf
-        var launchSeed = verifiedSeeds[0]
+        let isUiTestArg = args.contains("-uiTesting")
+        self.uiTestingMode = isUiTestArg || launchPerf
+        let defaultFallbackSeed = verifiedSeeds.contains("TERRAPIN-01") ? "TERRAPIN-01" : verifiedSeeds[0]
+        var launchSeed = defaultFallbackSeed
         if let idx = args.firstIndex(of: "-seed"), idx + 1 < args.count {
             launchSeed = normalizeSeedLabel(args[idx + 1])
+        } else if !isUiTestArg,
+                  let savedRaw = userDefaults.string(forKey: Self.selectedSeedKey) {
+            let normalized = normalizeSeedLabel(savedRaw)
+            if verifiedSeeds.contains(normalized) {
+                launchSeed = normalized
+            } else {
+                launchSeed = defaultFallbackSeed
+            }
         }
 
         let initialState: GameState = (launchAuto || launchPreviewSummit) ? .playing : .attract
@@ -229,9 +271,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             ignorePowerups: false
         ))
         self.autopilot = HumanAutopilot(options: SkilledSolverOptions(safetyPad: 0.25, preferredY: 23.5))
-        self.audio = AudioEngine()
+        self.audio = audio ?? AudioEngine()
         self.haptics = HapticsEngine(isEnabled: true)
-        self.leaderboard = LeaderboardService()
+        self.leaderboard = leaderboard ?? LeaderboardService(userDefaults: userDefaults)
         self.perf = PerfTelemetry()
         self.gamepad = GamepadController()
         self.frameState = RenderFrameState(sim: sim)
@@ -241,8 +283,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         self.seedIdx = verifiedSeeds.firstIndex(of: launchSeed) ?? 0
         self.activeSeedValue = launchSeed
         self.isAutoPlay = launchAuto
-        self.isSfxOn = audio.isEnabled()
-        self.highScores = leaderboard.loadLocalHighScores()
+        self.isSfxOn = self.audio.isEnabled()
+        self.highScores = self.leaderboard.loadLocalHighScores()
         self.perf.overlayVisible = launchPerf
         self.runUsedAutoPlay = launchAuto
 
@@ -251,7 +293,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         chrome.sfxEnabled = isSfxOn
         chrome.hapticsEnabled = haptics.isEnabled
         chrome.perfHudVisible = launchPerf
-        chrome.lastInitials = leaderboard.loadLastInitials()
+        chrome.lastInitials = self.leaderboard.loadLastInitials()
         chrome.gameState = sim.state
 
         frameState.particles.reserveCapacity(maxParticles)
@@ -270,7 +312,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
         syncRenderSnapshot()
         bindGamepad()
-        refreshGlobalScoresAsync()
+        if autoFetchGlobalScores {
+            refreshGlobalScoresAsync()
+        }
     }
 
     deinit {
@@ -300,12 +344,34 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     private func startDisplayLinkIfNeeded() {
-        guard displayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let currentScreen = boundMetalView?.window?.windowScene?.screen
+        if displayLink != nil {
+            guard let currentScreen, displayLinkScreen !== currentScreen else { return }
+            displayLink?.invalidate()
+            displayLink = nil
+        }
+
+        let proxy = DisplayLinkProxy(target: self)
+        let link: CADisplayLink
+        if let currentScreen,
+           let screenLink = currentScreen.displayLink(withTarget: proxy, selector: #selector(DisplayLinkProxy.tick(_:))) {
+            link = screenLink
+            displayLinkScreen = currentScreen
+        } else {
+            link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+            displayLinkScreen = nil
+        }
+
+        if displayLinkIdleMode {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 20, preferred: 15)
+        } else {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
+        link.isPaused = isBackgrounded
         link.add(to: .main, forMode: .common)
         displayLink = link
-        displayLinkIdleMode = false
+        lastDisplayTargetTs = 0
+        clockResidual = 0
     }
 
     private func setDisplayLinkIdle(_ idle: Bool) {
@@ -377,6 +443,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             }
         }
 
+        if boundMetalView != nil {
+            startDisplayLinkIfNeeded()
+        }
         markRenderDirty()
     }
 
@@ -392,11 +461,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 sim.state = .paused
                 audio.setMusicMode(.paused)
                 syncFlightChrome()
-                // Only draw a clean PAUSED frame if not already in background (Metal rejects background GPU commits)
-                if UIApplication.shared.applicationState != .background, let view = boundMetalView {
-                    requestFrameDraw(in: view, alpha: 1.0)
-                }
             }
+            markRenderDirty()
             displayLink?.isPaused = true
             UIApplication.shared.isIdleTimerDisabled = false
         } else {
@@ -492,6 +558,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         let nextSeed = verifiedSeeds[seedIdx]
         activeSeedValue = nextSeed
         chrome.activeSeed = nextSeed
+        if !ProcessInfo.processInfo.arguments.contains("-uiTesting") {
+            userDefaults.set(nextSeed, forKey: Self.selectedSeedKey)
+        }
         // Preserve open menu / paused overlay when cycling seeds (matches 737db85)
         let nextState: GameState
         if sim.state == .attract {
@@ -581,13 +650,16 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         onInitialsDismissed?()
         markRenderDirty()
 
+        leaderboardSeq &+= 1
+        let reqSeq = leaderboardSeq
         Task { [weak self] in
             guard let self else { return }
-            if let res = await self.leaderboard.postGlobalScore(entry) {
-                self.highScores = res.scores
-                self.leaderboardGlobal = res.isGlobal
-                self.markRenderDirty()
-            }
+            guard let res = await self.leaderboard.postGlobalScore(entry) else { return }
+            guard reqSeq == self.leaderboardSeq, res.isGlobal else { return }
+            self.highScores = res.scores
+            self.leaderboardGlobal = true
+            self.leaderboard.saveLocalHighScores(res.scores)
+            self.markRenderDirty()
         }
     }
 
@@ -986,7 +1058,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         return lockedCadence
     }
 
-    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+    fileprivate func handleDisplayLink(_ link: CADisplayLink) {
         guard !isBackgrounded, let view = boundMetalView else { return }
 
         let targetTs = link.targetTimestamp
@@ -1497,7 +1569,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         }
     }
 
-    private func openHighScorePrompt() {
+    internal func openHighScorePrompt() {
         pendingVictoryPromptTimer = 0
         isPendingHighScore = true
         chrome.highScoreToSave = Int(floor(sim.score))
@@ -1541,14 +1613,18 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         }
     }
 
-    private func refreshGlobalScoresAsync() {
-        Task { [weak self] in
+    @discardableResult
+    internal func refreshGlobalScoresAsync() -> Task<Void, Never> {
+        leaderboardSeq &+= 1
+        let reqSeq = leaderboardSeq
+        return Task { [weak self] in
             guard let self else { return }
-            if let res = await self.leaderboard.fetchGlobalScores() {
-                self.highScores = res.scores
-                self.leaderboardGlobal = res.isGlobal
-                self.markRenderDirty()
-            }
+            guard let res = await self.leaderboard.fetchGlobalScores() else { return }
+            guard reqSeq == self.leaderboardSeq, res.isGlobal else { return }
+            self.highScores = res.scores
+            self.leaderboardGlobal = true
+            self.leaderboard.saveLocalHighScores(res.scores)
+            self.markRenderDirty()
         }
     }
 

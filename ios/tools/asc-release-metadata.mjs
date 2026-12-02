@@ -1,0 +1,768 @@
+#!/usr/bin/env node
+// Idempotent App Store Connect release metadata configurator for Terrapin Tunnel.
+// Configures app attributes, categories, localizations, age rating (4+),
+// App Store version 3.0.0, Free ($0) pricing & territory availability,
+// App Review & Beta App Review details, Beta App Localization, and inspects
+// screenshot display classes / App Asset Library ref data.
+//
+// Usage:
+//   node ios/tools/asc-release-metadata.mjs --dry-run
+//   node ios/tools/asc-release-metadata.mjs --apply [--contact-phone "+1 ..."]
+
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import os from 'node:os';
+
+const APP_ID = '6841933990';
+const BUNDLE_ID = 'com.tinyanvil.terrapintunnel';
+const LOCALE = 'en-US';
+
+const args = process.argv.slice(2);
+let apply = false;
+let sawMode = false;
+let contactPhone = process.env.ASC_CONTACT_PHONE || null;
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--apply') {
+    apply = true;
+    sawMode = true;
+  } else if (arg === '--dry-run') {
+    apply = false;
+    sawMode = true;
+  } else if (arg === '--contact-phone' && args[i + 1]) {
+    contactPhone = args[++i];
+  } else if (arg === '-h' || arg === '--help') {
+    console.log('Usage: node ios/tools/asc-release-metadata.mjs [--dry-run | --apply] [--contact-phone "+1 ..."]');
+    process.exit(0);
+  } else {
+    console.error(`Unknown argument: ${arg}`);
+    process.exit(2);
+  }
+}
+
+if (!sawMode) {
+  console.log('No mode flag provided; defaulting to --dry-run (pass --apply to write changes).\n');
+}
+
+// Target metadata specification
+const TARGET = {
+  app: {
+    contentRightsDeclaration: 'USES_THIRD_PARTY_CONTENT',
+  },
+  categories: {
+    primaryCategory: 'GAMES',
+    preferredSubcategories: ['GAMES_ARCADE', 'GAMES_ACTION', 'GAMES_CASUAL'],
+  },
+  appInfoLocalization: {
+    subtitle: 'Retro ASCII CRT Arcade Flyer',
+    privacyPolicyUrl: 'https://terrapin.tyler.link/privacy',
+  },
+  ageRating: {
+    // Frequency enum attributes (NONE for 4+)
+    enums: {
+      alcoholTobaccoOrDrugUseOrReferences: 'NONE',
+      contests: 'NONE',
+      gamblingSimulated: 'NONE',
+      gunsOrOtherWeapons: 'NONE',
+      horrorOrFearThemes: 'NONE',
+      matureOrSuggestiveThemes: 'NONE',
+      medicalOrTreatmentInformation: 'NONE',
+      profanityOrCrudeHumor: 'NONE',
+      sexualContentGraphicAndNudity: 'NONE',
+      sexualContentOrNudity: 'NONE',
+      violenceCartoonOrFantasy: 'NONE',
+      violenceRealistic: 'NONE',
+      violenceRealisticProlongedGraphicOrSadistic: 'NONE',
+    },
+    // Boolean flags (false for 4+)
+    booleans: {
+      advertising: false,
+      ageAssurance: false,
+      datingAndRelationships: false,
+      gambling: false,
+      healthOrWellnessTopics: false,
+      lootBox: false,
+      messagingAndChat: false,
+      parentalControls: false,
+      sharedLocation: false,
+      socialMedia: false,
+      unrestrictedWebAccess: false,
+      userGeneratedContent: false,
+    },
+    overrides: {
+      ageRatingOverride: 'NONE',
+      ageRatingOverrideV2: 'NONE',
+      koreaAgeRatingOverride: 'NONE',
+    },
+  },
+  version: {
+    versionString: '3.0.0',
+    copyright: '2026 Tiny Anvil, LLC',
+  },
+  versionLocalization: {
+    description: [
+      'Pilot an ASCII flying turtle up through nine subterranean caverns to breach the Big Sky at 3,780 meters.',
+      '',
+      'Terrapin Tunnel is a pure retro CRT arcade flyer built for precision dodging and high-score chasing. Thread tight cave shafts, weave past homing missiles and sweeping lasers, collect speed boosts, and climb from the deep magma core all the way to open sky.',
+      '',
+      'HIGHLIGHTS',
+      '• 9 Subterranean Biomes: Ascend 3,780m through nine distinct caverns, hazards, and shifting phosphor atmospheres until you reach the Big Sky.',
+      '• 120 Hz Metal CRT Renderer: Authentic scanlines, phosphor glow, subtle curvature, and crisp ASCII glyph rendering at up to 120 fps.',
+      '• Classic Phosphor Modes: Switch anytime between full RGB, vintage green P31, and long-persistence P39 CRT phosphors.',
+      '• Tactile Core Haptics: Custom haptic feedback tuned to thruster pulses, near-misses, pickups, and impacts.',
+      '• Play Your Way: Responsive touch controls plus full hardware game controller and keyboard support.',
+      '• 14 Deterministic Offline Seeds: Practice and master 14 handcrafted cave seeds completely offline—every run on a seed shares the exact layout.',
+      '• Adaptive Layouts: Tailored cabinet and screen proportions across iPhone, iPad, and native iPhone Duo poses.',
+      '• Optional 3-Letter Arcade Leaderboard: Post your initials to the global high-score board when you want, or play 100% offline.',
+      '• Zero Distractions: No ads, no in-app purchases, and no accounts required.',
+    ].join('\n'),
+    keywords: 'turtle,cave,shmup,dodge,missile,laser,pixel,8bit,chiptune,score,leaderboard,gamepad,120hz,indie',
+    promotionalText: 'Pilot an ASCII flying turtle up 9 subterranean caverns to breach the Big Sky. 120 Hz Metal CRT rendering, tactile Core Haptics, and native iPhone Duo poses.',
+    supportUrl: 'https://terrapin.tyler.link/support',
+    marketingUrl: 'https://terrapin.tyler.link',
+  },
+  reviewDetail: {
+    contactFirstName: 'Tyler',
+    contactLastName: 'van der Hoeven',
+    contactEmail: 'hi@tinyanvil.com',
+    demoAccountRequired: false,
+    notes: [
+      'No login, account, or demo credentials are required to play Terrapin Tunnel.',
+      'Audio/SFX starts OFF by design: toggle "[ ] SFX: OFF" on the CRT title screen or press the cabinet bezel SFX button to enable sound effects and chiptune music.',
+      'All 14 deterministic cavern seeds are fully playable offline.',
+      'The optional 3-letter arcade leaderboard submits a score and 3-character initials to https://terrapin.tyler.link/api/scores only when the player chooses to submit after a run.',
+      'Supports touch, MFi/Bluetooth game controllers, hardware keyboards, and adaptive iPhone, iPad, and iPhone Duo layouts.',
+    ].join('\n'),
+  },
+  betaLocalization: {
+    locale: LOCALE,
+    feedbackEmail: 'hi@tinyanvil.com',
+    marketingUrl: 'https://terrapin.tyler.link',
+    privacyPolicyUrl: 'https://terrapin.tyler.link/privacy',
+    description: 'Pilot an ASCII flying turtle up 9 subterranean caverns to the 3,780m Big Sky. Features 120 Hz Metal CRT rendering (RGB/P31/P39 phosphors), Core Haptics, 14 offline deterministic seeds, touch/controller/keyboard input, and adaptive iPhone/iPad/iPhone Duo layouts.',
+  },
+};
+
+function loadCredentials() {
+  const candidates = [
+    process.env.ASC_ENV_FILE,
+    path.join(os.homedir(), '.appstoreconnect/terrapintunnel.env'),
+    path.join(os.homedir(), '.appstoreconnect/tinyanvil.env'),
+    path.join(os.homedir(), '.appstoreconnect/bubbabird.env'),
+  ].filter(Boolean);
+
+  const envPath = candidates.find((p) => fs.existsSync(p));
+  if (!envPath) {
+    throw new Error('No App Store Connect env file found in ~/.appstoreconnect/');
+  }
+  const env = Object.fromEntries(
+    fs.readFileSync(envPath, 'utf8')
+      .split('\n')
+      .map((l) => l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$/))
+      .filter(Boolean)
+      .map((m) => [m[1], m[2].replace(/^["']|["']$/g, '')])
+  );
+  const keyId = env.ASC_KEY_ID;
+  const issuerId = env.ASC_ISSUER_ID;
+  if (!keyId || !issuerId) {
+    throw new Error(`ASC_KEY_ID and ASC_ISSUER_ID must be set in ${envPath}`);
+  }
+  const p8Path = path.join(os.homedir(), '.appstoreconnect/private_keys', `AuthKey_${keyId}.p8`);
+  const privateKey = fs.readFileSync(p8Path, 'utf8');
+  return { keyId, issuerId, privateKey };
+}
+
+function makeToken({ keyId, issuerId, privateKey }) {
+  const b64url = (b) => Buffer.from(b).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: 'ES256', kid: keyId, typ: 'JWT' }));
+  const payload = b64url(JSON.stringify({ iss: issuerId, iat: now, exp: now + 600, aud: 'appstoreconnect-v1' }));
+  const data = `${header}.${payload}`;
+  const sig = crypto.sign('sha256', Buffer.from(data), { key: privateKey, dsaEncoding: 'ieee-p1363' });
+  return `${data}.${b64url(sig)}`;
+}
+
+const token = makeToken(loadCredentials());
+
+async function asc(method, endpoint, body) {
+  const res = await fetch(`https://api.appstoreconnect.apple.com${endpoint}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let json = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = { raw: text };
+    }
+  }
+  return { ok: res.ok, status: res.status, json };
+}
+
+function formatErrors(res) {
+  const errs = res.json?.errors;
+  if (Array.isArray(errs) && errs.length > 0) {
+    return errs
+      .map((e) => `[${e.status || res.status} ${e.code || 'ERROR'}] ${e.detail || e.title}${e.source?.pointer ? ` (${e.source.pointer})` : ''}`)
+      .join('; ');
+  }
+  return `HTTP ${res.status}: ${JSON.stringify(res.json)}`;
+}
+
+function diffFields(current, desired) {
+  const patch = {};
+  for (const [k, v] of Object.entries(desired)) {
+    if (current?.[k] !== v) {
+      patch[k] = v;
+    }
+  }
+  return patch;
+}
+
+const report = {
+  updated: [],
+  unchanged: [],
+  planned: [],
+  warnings: [],
+  errors: [],
+  webUiRemaining: [],
+};
+
+function record(kind, label, detail) {
+  report[kind].push(detail ? `${label}: ${detail}` : label);
+  const tag = {
+    updated: 'UPDATED ',
+    unchanged: 'OK      ',
+    planned: 'DRY-RUN ',
+    warnings: 'WARN    ',
+    errors: 'ERROR   ',
+  }[kind] || 'INFO    ';
+  console.log(`[${tag}] ${label}${detail ? ` — ${detail}` : ''}`);
+}
+
+async function step1AppAttributes() {
+  console.log('\n--- 1. App Attributes ---');
+  const res = await asc('GET', `/v1/apps/${APP_ID}`);
+  if (!res.ok) {
+    record('errors', 'App lookup', formatErrors(res));
+    process.exit(1);
+  }
+  const app = res.json.data;
+  if (app.attributes.bundleId !== BUNDLE_ID) {
+    throw new Error(`App ${APP_ID} bundleId mismatch: expected ${BUNDLE_ID}, got ${app.attributes.bundleId}`);
+  }
+  console.log(`Target app: ${app.attributes.name} (id=${app.id}, bundleId=${app.attributes.bundleId})`);
+
+  const patch = diffFields(app.attributes, TARGET.app);
+  if (Object.keys(patch).length === 0) {
+    record('unchanged', 'App attributes', `contentRightsDeclaration=${app.attributes.contentRightsDeclaration}`);
+    return;
+  }
+  if (!apply) {
+    record('planned', 'PATCH /v1/apps/' + APP_ID, JSON.stringify(patch));
+    return;
+  }
+  const upd = await asc('PATCH', `/v1/apps/${APP_ID}`, {
+    data: { type: 'apps', id: APP_ID, attributes: patch },
+  });
+  if (!upd.ok) {
+    record('errors', 'PATCH /v1/apps/' + APP_ID, formatErrors(upd));
+  } else {
+    record('updated', 'App attributes', JSON.stringify(patch));
+  }
+}
+
+async function step2AppInfoAndCategories() {
+  console.log('\n--- 2. App Info, Categories & en-US Localization ---');
+  const [infosRes, subsRes] = await Promise.all([
+    asc('GET', `/v1/apps/${APP_ID}/appInfos?include=appInfoLocalizations,ageRatingDeclaration,primaryCategory,primarySubcategoryOne,primarySubcategoryTwo`),
+    asc('GET', `/v1/appCategories/${TARGET.categories.primaryCategory}/subcategories?limit=200`),
+  ]);
+
+  if (!infosRes.ok) {
+    record('errors', 'Fetch appInfos', formatErrors(infosRes));
+    return null;
+  }
+  const validSubIds = new Set((subsRes.json?.data || []).map((c) => c.id));
+  const chosenSubs = [];
+  for (const sub of TARGET.categories.preferredSubcategories) {
+    if (validSubIds.has(sub)) {
+      chosenSubs.push(sub);
+    } else if (sub === 'GAMES_ARCADE') {
+      record('warnings', 'Category GAMES_ARCADE', 'Not a valid ASC category ID under GAMES (404); using next valid subcategory');
+    }
+    if (chosenSubs.length === 2) break;
+  }
+  const [subOne, subTwo] = chosenSubs;
+
+  const appInfo = (infosRes.json?.data || []).find((i) => i.attributes?.appStoreState === 'PREPARE_FOR_SUBMISSION')
+    || infosRes.json?.data?.[0];
+  if (!appInfo) {
+    record('errors', 'AppInfo', 'No appInfo found');
+    return null;
+  }
+
+  const curCat = appInfo.relationships?.primaryCategory?.data?.id || null;
+  const curSub1 = appInfo.relationships?.primarySubcategoryOne?.data?.id || null;
+  const curSub2 = appInfo.relationships?.primarySubcategoryTwo?.data?.id || null;
+
+  const catNeedsUpdate = curCat !== TARGET.categories.primaryCategory || curSub1 !== subOne || curSub2 !== subTwo;
+  if (!catNeedsUpdate) {
+    record('unchanged', 'App categories', `${curCat} / ${curSub1} / ${curSub2}`);
+  } else if (!apply) {
+    record('planned', `PATCH /v1/appInfos/${appInfo.id}`, `primary=${TARGET.categories.primaryCategory}, sub1=${subOne}, sub2=${subTwo}`);
+  } else {
+    const upd = await asc('PATCH', `/v1/appInfos/${appInfo.id}`, {
+      data: {
+        type: 'appInfos',
+        id: appInfo.id,
+        relationships: {
+          primaryCategory: { data: { type: 'appCategories', id: TARGET.categories.primaryCategory } },
+          primarySubcategoryOne: { data: { type: 'appCategories', id: subOne } },
+          primarySubcategoryTwo: { data: { type: 'appCategories', id: subTwo } },
+        },
+      },
+    });
+    if (!upd.ok) {
+      record('errors', `PATCH /v1/appInfos/${appInfo.id}`, formatErrors(upd));
+    } else {
+      record('updated', 'App categories', `${TARGET.categories.primaryCategory} / ${subOne} / ${subTwo}`);
+    }
+  }
+
+  // App Info Localization (en-US)
+  const locs = (infosRes.json?.included || []).filter((x) => x.type === 'appInfoLocalizations');
+  const enLoc = locs.find((l) => l.attributes?.locale === LOCALE);
+  if (!enLoc) {
+    record('errors', 'AppInfoLocalization', `No ${LOCALE} appInfoLocalization found`);
+  } else {
+    const patch = diffFields(enLoc.attributes, TARGET.appInfoLocalization);
+    if (Object.keys(patch).length === 0) {
+      record('unchanged', `AppInfoLocalization (${LOCALE})`, `subtitle="${enLoc.attributes.subtitle}", privacyPolicyUrl=${enLoc.attributes.privacyPolicyUrl}`);
+    } else if (!apply) {
+      record('planned', `PATCH /v1/appInfoLocalizations/${enLoc.id}`, JSON.stringify(patch));
+    } else {
+      const upd = await asc('PATCH', `/v1/appInfoLocalizations/${enLoc.id}`, {
+        data: { type: 'appInfoLocalizations', id: enLoc.id, attributes: patch },
+      });
+      if (!upd.ok) {
+        record('errors', `PATCH /v1/appInfoLocalizations/${enLoc.id}`, formatErrors(upd));
+      } else {
+        record('updated', `AppInfoLocalization (${LOCALE})`, JSON.stringify(patch));
+      }
+    }
+  }
+
+  return appInfo;
+}
+
+async function step3AgeRating(appInfo) {
+  console.log('\n--- 3. Age Rating Declaration (4+) ---');
+  if (!appInfo) return;
+  const ageRes = await asc('GET', `/v1/appInfos/${appInfo.id}/ageRatingDeclaration`);
+  if (!ageRes.ok) {
+    record('errors', 'Fetch ageRatingDeclaration', formatErrors(ageRes));
+    return;
+  }
+  const decl = ageRes.json.data;
+  const current = decl.attributes || {};
+
+  // Build desired attribute map filtered strictly to keys supported by the live ASC schema
+  const desired = {};
+  for (const [k, v] of Object.entries({
+    ...TARGET.ageRating.enums,
+    ...TARGET.ageRating.booleans,
+    ...TARGET.ageRating.overrides,
+  })) {
+    if (Object.prototype.hasOwnProperty.call(current, k)) {
+      desired[k] = v;
+    }
+  }
+
+  // Note any unknown null fields so new iOS 26/27 questionnaire keys never go unnoticed
+  const knownIgnored = new Set(['kidsAgeBand', 'gracRatingClassificationNumber', 'developerAgeRatingInfoUrl', 'socialMediaAgeRestricted']);
+  const unhandledNulls = Object.keys(current).filter(
+    (k) => !Object.prototype.hasOwnProperty.call(desired, k) && !knownIgnored.has(k) && current[k] === null
+  );
+  if (unhandledNulls.length > 0) {
+    record('warnings', 'AgeRating unhandled schema fields', unhandledNulls.join(', '));
+  }
+
+  const patch = diffFields(current, desired);
+  const computedRating = appInfo.attributes?.appStoreAgeRating || 'unknown';
+  if (Object.keys(patch).length === 0) {
+    record('unchanged', 'AgeRatingDeclaration', `All ${Object.keys(desired).length} flags set for 4+ (computed=${computedRating})`);
+    return;
+  }
+  if (!apply) {
+    record('planned', `PATCH /v1/ageRatingDeclarations/${decl.id}`, `${Object.keys(patch).length} fields -> NONE/false`);
+    return;
+  }
+
+  const upd = await asc('PATCH', `/v1/ageRatingDeclarations/${decl.id}`, {
+    data: { type: 'ageRatingDeclarations', id: decl.id, attributes: patch },
+  });
+  if (!upd.ok) {
+    record('errors', `PATCH /v1/ageRatingDeclarations/${decl.id}`, formatErrors(upd));
+  } else {
+    record('updated', 'AgeRatingDeclaration (4+)', `${Object.keys(patch).length} attributes updated (${Object.keys(patch).join(', ')})`);
+  }
+}
+
+async function step4And5VersionAndLocalization() {
+  console.log('\n--- 4 & 5. App Store Version & en-US Localization ---');
+  const versRes = await asc('GET', `/v1/apps/${APP_ID}/appStoreVersions?filter[platform]=IOS&include=appStoreVersionLocalizations,appStoreReviewDetail`);
+  if (!versRes.ok) {
+    record('errors', 'Fetch appStoreVersions', formatErrors(versRes));
+    return null;
+  }
+
+  const versions = versRes.json?.data || [];
+  const version = versions.find((v) => v.attributes?.appStoreState === 'PREPARE_FOR_SUBMISSION') || versions[0];
+  if (!version) {
+    record('errors', 'AppStoreVersion', 'No editable iOS appStoreVersion found');
+    return null;
+  }
+  console.log(`Editable iOS version: id=${version.id}, current versionString=${version.attributes.versionString}, state=${version.attributes.appStoreState}`);
+
+  // 4. Version attributes
+  const verPatch = diffFields(version.attributes, TARGET.version);
+  if (Object.keys(verPatch).length === 0) {
+    record('unchanged', 'AppStoreVersion', `versionString=${version.attributes.versionString}, copyright="${version.attributes.copyright}"`);
+  } else if (!apply) {
+    record('planned', `PATCH /v1/appStoreVersions/${version.id}`, JSON.stringify(verPatch));
+  } else {
+    const upd = await asc('PATCH', `/v1/appStoreVersions/${version.id}`, {
+      data: { type: 'appStoreVersions', id: version.id, attributes: verPatch },
+    });
+    if (!upd.ok) {
+      record('errors', `PATCH /v1/appStoreVersions/${version.id}`, formatErrors(upd));
+    } else {
+      record('updated', 'AppStoreVersion', JSON.stringify(verPatch));
+    }
+  }
+
+  // 5. Version Localization (en-US)
+  const locs = (versRes.json?.included || []).filter((x) => x.type === 'appStoreVersionLocalizations');
+  const enLoc = locs.find((l) => l.attributes?.locale === LOCALE);
+  if (!enLoc) {
+    record('errors', 'AppStoreVersionLocalization', `No ${LOCALE} localization found`);
+  } else {
+    if (TARGET.versionLocalization.keywords.length > 100) {
+      throw new Error(`keywords exceed 100 chars (${TARGET.versionLocalization.keywords.length})`);
+    }
+    const locPatch = diffFields(enLoc.attributes, TARGET.versionLocalization);
+    if (Object.keys(locPatch).length === 0) {
+      record('unchanged', `AppStoreVersionLocalization (${LOCALE})`, 'description, keywords, promotionalText, supportUrl, marketingUrl already match');
+    } else if (!apply) {
+      record('planned', `PATCH /v1/appStoreVersionLocalizations/${enLoc.id}`, `fields: ${Object.keys(locPatch).join(', ')} (keywords=${TARGET.versionLocalization.keywords.length} chars)`);
+    } else {
+      const upd = await asc('PATCH', `/v1/appStoreVersionLocalizations/${enLoc.id}`, {
+        data: { type: 'appStoreVersionLocalizations', id: enLoc.id, attributes: locPatch },
+      });
+      if (!upd.ok) {
+        record('errors', `PATCH /v1/appStoreVersionLocalizations/${enLoc.id}`, formatErrors(upd));
+      } else {
+        record('updated', `AppStoreVersionLocalization (${LOCALE})`, `fields: ${Object.keys(locPatch).join(', ')} (keywords=${TARGET.versionLocalization.keywords.length} chars)`);
+      }
+    }
+  }
+
+  const reviewDetail = (versRes.json?.included || []).find((x) => x.type === 'appStoreReviewDetails') || null;
+  return { version, enLoc, reviewDetail };
+}
+
+async function step6PricingAndAvailability() {
+  console.log('\n--- 6. Pricing (Free / $0) & Territory Availability ---');
+
+  // 6a. Price Schedule
+  const psRes = await asc('GET', `/v1/apps/${APP_ID}/appPriceSchedule?include=baseTerritory,manualPrices`);
+  if (psRes.ok && psRes.json?.data) {
+    const manualPrices = (psRes.json.included || []).filter((x) => x.type === 'appPrices');
+    const baseTerritory = (psRes.json.included || []).find((x) => x.type === 'territories')?.id || 'unknown';
+    record('unchanged', 'AppPriceSchedule', `id=${psRes.json.data.id}, baseTerritory=${baseTerritory}, manualPrices=${manualPrices.length}`);
+  } else if (psRes.status === 404) {
+    const ppRes = await asc('GET', `/v1/apps/${APP_ID}/appPricePoints?filter[territory]=USA&limit=200`);
+    const freePoint = (ppRes.json?.data || []).find((p) => Number(p.attributes?.customerPrice) === 0);
+    if (!freePoint) {
+      record('errors', 'Free price point lookup', 'Could not locate $0.00 USA price point');
+    } else if (!apply) {
+      record('planned', 'POST /v1/appPriceSchedules', `baseTerritory=USA, freePricePoint=${freePoint.id} ($${freePoint.attributes.customerPrice})`);
+    } else {
+      const createPs = await asc('POST', '/v1/appPriceSchedules', {
+        data: {
+          type: 'appPriceSchedules',
+          relationships: {
+            app: { data: { type: 'apps', id: APP_ID } },
+            baseTerritory: { data: { type: 'territories', id: 'USA' } },
+            manualPrices: { data: [{ type: 'appPrices', id: '${price-free}' }] },
+          },
+        },
+        included: [
+          {
+            type: 'appPrices',
+            id: '${price-free}',
+            attributes: { startDate: null },
+            relationships: {
+              appPricePoint: { data: { type: 'appPricePoints', id: freePoint.id } },
+            },
+          },
+        ],
+      });
+      if (!createPs.ok) {
+        record('errors', 'POST /v1/appPriceSchedules', formatErrors(createPs));
+        report.webUiRemaining.push('Pricing: Set Price Schedule to Free ($0.00) in ASC web UI (API returned error)');
+      } else {
+        record('updated', 'AppPriceSchedule', `Created Free ($0.00) schedule (baseTerritory=USA, id=${createPs.json?.data?.id})`);
+      }
+    }
+  } else {
+    record('errors', 'Inspect appPriceSchedule', formatErrors(psRes));
+  }
+
+  // 6b. Territory Availability v2
+  const avRes = await asc('GET', `/v1/apps/${APP_ID}/appAvailabilityV2`);
+  if (avRes.ok && avRes.json?.data) {
+    const taRes = await asc('GET', `/v2/appAvailabilities/${avRes.json.data.id}/territoryAvailabilities?limit=200`);
+    const availableCount = (taRes.json?.data || []).filter((t) => t.attributes?.available).length;
+    record('unchanged', 'AppAvailabilityV2', `availableInNewTerritories=${avRes.json.data.attributes?.availableInNewTerritories}, availableTerritories=${availableCount}/${taRes.json?.data?.length || 0}`);
+  } else if (avRes.status === 404) {
+    const terrRes = await asc('GET', '/v1/territories?limit=200');
+    const territories = terrRes.json?.data || [];
+    if (territories.length === 0) {
+      record('errors', 'Fetch territories', formatErrors(terrRes));
+    } else if (!apply) {
+      record('planned', 'POST /v2/appAvailabilities', `availableInNewTerritories=true across all ${territories.length} territories`);
+    } else {
+      const createAv = await asc('POST', '/v2/appAvailabilities', {
+        data: {
+          type: 'appAvailabilities',
+          attributes: {
+            availableInNewTerritories: true,
+          },
+          relationships: {
+            app: { data: { type: 'apps', id: APP_ID } },
+            territoryAvailabilities: {
+              data: territories.map((t) => ({ type: 'territoryAvailabilities', id: `\${ta-${t.id}}` })),
+            },
+          },
+        },
+        included: territories.map((t) => ({
+          type: 'territoryAvailabilities',
+          id: `\${ta-${t.id}}`,
+          attributes: {
+            available: true,
+            releaseDate: null,
+            preOrderEnabled: false,
+          },
+          relationships: {
+            territory: { data: { type: 'territories', id: t.id } },
+          },
+        })),
+      });
+      if (!createAv.ok) {
+        record('errors', 'POST /v2/appAvailabilities', formatErrors(createAv));
+        report.webUiRemaining.push('Availability: Set territory availability (all territories) in ASC web UI (API returned error)');
+      } else {
+        record('updated', 'AppAvailabilityV2', `Enabled availability across all ${territories.length} territories + new territories`);
+      }
+    }
+  } else {
+    record('errors', 'Inspect appAvailabilityV2', formatErrors(avRes));
+  }
+}
+
+async function step7ReviewAndBetaDetails(versionCtx) {
+  console.log('\n--- 7. App Review Detail, Beta App Review Detail & Beta Localization ---');
+  const desiredReview = {
+    ...TARGET.reviewDetail,
+    ...(contactPhone ? { contactPhone } : {}),
+  };
+
+  // 7a. App Store Review Detail
+  if (versionCtx?.version) {
+    const existing = versionCtx.reviewDetail;
+    if (existing) {
+      const patch = diffFields(existing.attributes, desiredReview);
+      if (Object.keys(patch).length === 0) {
+        record('unchanged', 'AppStoreReviewDetail', `contact=${existing.attributes.contactEmail}, phone=${existing.attributes.contactPhone ? 'present' : 'missing'}`);
+      } else if (!existing.attributes?.contactPhone && !contactPhone) {
+        record('warnings', 'AppStoreReviewDetail', 'ASC requires contactPhone (E.164, e.g. +1 ...) to update review contact fields');
+        report.webUiRemaining.push('App Review Detail: fill contactPhone (and review notes/contact info) in ASC web UI, or re-run with --contact-phone "+1 ..."');
+      } else if (!apply) {
+        record('planned', `PATCH /v1/appStoreReviewDetails/${existing.id}`, `fields: ${Object.keys(patch).join(', ')}`);
+      } else {
+        const upd = await asc('PATCH', `/v1/appStoreReviewDetails/${existing.id}`, {
+          data: { type: 'appStoreReviewDetails', id: existing.id, attributes: patch },
+        });
+        if (!upd.ok) {
+          record('errors', `PATCH /v1/appStoreReviewDetails/${existing.id}`, formatErrors(upd));
+        } else {
+          record('updated', 'AppStoreReviewDetail', `fields: ${Object.keys(patch).join(', ')}`);
+        }
+      }
+    } else if (!contactPhone) {
+      record('warnings', 'AppStoreReviewDetail', 'Not created yet — ASC requires contactPhone (E.164, e.g. +1 ...) on POST /v1/appStoreReviewDetails');
+      report.webUiRemaining.push('App Review Detail: provide contactPhone (plus contact info & review notes) in ASC web UI, or re-run with --apply --contact-phone "+1 ..."');
+    } else if (!apply) {
+      record('planned', 'POST /v1/appStoreReviewDetails', `contact=${desiredReview.contactEmail}, demoAccountRequired=false, contactPhone=provided`);
+    } else {
+      const createRd = await asc('POST', '/v1/appStoreReviewDetails', {
+        data: {
+          type: 'appStoreReviewDetails',
+          attributes: desiredReview,
+          relationships: {
+            appStoreVersion: { data: { type: 'appStoreVersions', id: versionCtx.version.id } },
+          },
+        },
+      });
+      if (!createRd.ok) {
+        record('errors', 'POST /v1/appStoreReviewDetails', formatErrors(createRd));
+      } else {
+        record('updated', 'AppStoreReviewDetail', `Created (id=${createRd.json?.data?.id}, contact=${desiredReview.contactEmail})`);
+      }
+    }
+  }
+
+  // 7b. Beta App Review Detail
+  const betaRdRes = await asc('GET', `/v1/apps/${APP_ID}/betaAppReviewDetail`);
+  if (betaRdRes.ok && betaRdRes.json?.data) {
+    const betaRd = betaRdRes.json.data;
+    const hasPhone = Boolean(betaRd.attributes?.contactPhone || contactPhone);
+    const patch = diffFields(betaRd.attributes, desiredReview);
+    if (Object.keys(patch).length === 0) {
+      record('unchanged', 'BetaAppReviewDetail', `contact=${betaRd.attributes.contactEmail}, phone=${betaRd.attributes.contactPhone ? 'present' : 'missing'}`);
+    } else if (!hasPhone) {
+      record('warnings', 'BetaAppReviewDetail', 'ASC requires contactPhone (E.164, e.g. +1 ...) along with name/email on PATCH /v1/betaAppReviewDetails');
+      report.webUiRemaining.push('Beta App Review Detail: fill contactPhone (plus contact info & review notes) in ASC web UI, or re-run with --apply --contact-phone "+1 ..."');
+    } else if (!apply) {
+      record('planned', `PATCH /v1/betaAppReviewDetails/${betaRd.id}`, `fields: ${Object.keys(patch).join(', ')}`);
+    } else {
+      const upd = await asc('PATCH', `/v1/betaAppReviewDetails/${betaRd.id}`, {
+        data: { type: 'betaAppReviewDetails', id: betaRd.id, attributes: patch },
+      });
+      if (!upd.ok) {
+        record('errors', `PATCH /v1/betaAppReviewDetails/${betaRd.id}`, formatErrors(upd));
+      } else {
+        record('updated', 'BetaAppReviewDetail', `fields: ${Object.keys(patch).join(', ')}`);
+      }
+    }
+  } else {
+    record('errors', 'Fetch betaAppReviewDetail', formatErrors(betaRdRes));
+  }
+
+  // 7c. Beta App Localization (en-US)
+  const betaLocsRes = await asc('GET', `/v1/apps/${APP_ID}/betaAppLocalizations`);
+  if (!betaLocsRes.ok) {
+    record('errors', 'Fetch betaAppLocalizations', formatErrors(betaLocsRes));
+    return;
+  }
+  const existingBetaLoc = (betaLocsRes.json?.data || []).find((l) => l.attributes?.locale === LOCALE);
+  if (existingBetaLoc) {
+    const { locale: _omit, ...desiredWithoutLocale } = TARGET.betaLocalization;
+    const patch = diffFields(existingBetaLoc.attributes, desiredWithoutLocale);
+    if (Object.keys(patch).length === 0) {
+      record('unchanged', `BetaAppLocalization (${LOCALE})`, `feedbackEmail=${existingBetaLoc.attributes.feedbackEmail}`);
+    } else if (!apply) {
+      record('planned', `PATCH /v1/betaAppLocalizations/${existingBetaLoc.id}`, `fields: ${Object.keys(patch).join(', ')}`);
+    } else {
+      const upd = await asc('PATCH', `/v1/betaAppLocalizations/${existingBetaLoc.id}`, {
+        data: { type: 'betaAppLocalizations', id: existingBetaLoc.id, attributes: patch },
+      });
+      if (!upd.ok) {
+        record('errors', `PATCH /v1/betaAppLocalizations/${existingBetaLoc.id}`, formatErrors(upd));
+      } else {
+        record('updated', `BetaAppLocalization (${LOCALE})`, `fields: ${Object.keys(patch).join(', ')}`);
+      }
+    }
+  } else if (!apply) {
+    record('planned', 'POST /v1/betaAppLocalizations', `locale=${LOCALE}, feedbackEmail=${TARGET.betaLocalization.feedbackEmail}`);
+  } else {
+    const createBl = await asc('POST', '/v1/betaAppLocalizations', {
+      data: {
+        type: 'betaAppLocalizations',
+        attributes: TARGET.betaLocalization,
+        relationships: {
+          app: { data: { type: 'apps', id: APP_ID } },
+        },
+      },
+    });
+    if (!createBl.ok) {
+      record('errors', 'POST /v1/betaAppLocalizations', formatErrors(createBl));
+    } else {
+      record('updated', `BetaAppLocalization (${LOCALE})`, `Created (id=${createBl.json?.data?.id}, feedbackEmail=${TARGET.betaLocalization.feedbackEmail})`);
+    }
+  }
+}
+
+async function step8AuditScreenshotsAndPrivacy() {
+  console.log('\n--- 8. Screenshot Display Types & App Privacy Audit (read-only) ---');
+  const refRes = await asc('GET', '/v1/appAssetLibraryRefData');
+  if (!refRes.ok) {
+    record('warnings', 'AppAssetLibraryRefData', formatErrors(refRes));
+  } else {
+    const attrs = refRes.json?.data?.[0]?.attributes || {};
+    const specsById = new Map((attrs.imageSpecs || []).map((s) => [s.specId, s]));
+    const appShot = (attrs.placementTypes || []).find((p) => p.placementTypeId === 'APP_SCREENSHOT');
+    const checks = [
+      { label: 'iPhone 18 Pro (1206x2622)', w: 1206, h: 2622, legacyEnum: 'APP_IPHONE_61' },
+      { label: 'iPad Pro 13-inch (2064x2752)', w: 2064, h: 2752, legacyEnum: 'APP_IPAD_PRO_3GEN_129' },
+      { label: 'iPhone Duo Outer (1398x2034)', w: 1398, h: 2034, legacyEnum: 'APP_IPHONE_DUO' },
+    ];
+    for (const c of checks) {
+      const matchedGroups = [];
+      for (const mapping of (appShot?.specMappings || [])) {
+        for (const sid of (mapping.specs || [])) {
+          const spec = specsById.get(sid);
+          if (spec?.dimensions?.minWidth === c.w && spec?.dimensions?.minHeight === c.h) {
+            matchedGroups.push(`${mapping.placementGroupId} (${spec.shortName}, alphaAllowed=${spec.alphaAllowed})`);
+          }
+        }
+      }
+      console.log(`  ${c.label}: legacy=${c.legacyEnum} | AssetLibrary=${matchedGroups.join(', ') || 'none'}`);
+    }
+  }
+
+  report.webUiRemaining.push('App Privacy (Nutrition Labels): no public ASC REST API endpoint exists; must be completed in ASC web UI');
+  console.log('  App Privacy (Nutrition Labels): No public ASC REST API endpoint — must be completed in ASC web UI.');
+}
+
+async function main() {
+  console.log(`Terrapin Tunnel ASC Release Metadata (${apply ? 'APPLY' : 'DRY-RUN'})`);
+  await step1AppAttributes();
+  const appInfo = await step2AppInfoAndCategories();
+  await step3AgeRating(appInfo);
+  const versionCtx = await step4And5VersionAndLocalization();
+  await step6PricingAndAvailability();
+  await step7ReviewAndBetaDetails(versionCtx);
+  await step8AuditScreenshotsAndPrivacy();
+
+  console.log('\n=== SUMMARY ===');
+  console.log(`Updated:   ${report.updated.length}`);
+  console.log(`Unchanged: ${report.unchanged.length}`);
+  console.log(`Planned:   ${report.planned.length}`);
+  console.log(`Warnings:  ${report.warnings.length}`);
+  console.log(`Errors:    ${report.errors.length}`);
+  if (report.webUiRemaining.length > 0) {
+    console.log('\nRemaining for ASC Web UI:');
+    for (const item of report.webUiRemaining) {
+      console.log(`  - ${item}`);
+    }
+  }
+  if (report.errors.length > 0) {
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

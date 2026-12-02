@@ -314,9 +314,15 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             setSmoothMasterGainLocked(target: 0.0001, rampSec: 0.0)
             setSmoothMusicFadeLocked(target: 0.0001, rampSec: 0.0)
             synthDSP.clearAllVoices()
-            pauseMusicPlayerLocked()
-            if let engine, engine.isRunning {
-                engine.pause()
+            if hardwareStartInFlight {
+                // Defer engine/player pause to hardwareQueue once in-flight eng.start() returns
+                // to avoid cross-thread AVAudioEngine mutation races from MainActor.
+                musicPlayingState = false
+            } else {
+                pauseMusicPlayerLocked()
+                if let engine, engine.isRunning {
+                    engine.pause()
+                }
             }
             simulatedEngineRunning = false
         } else {
@@ -615,7 +621,11 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
         } else if backgrounded {
             clearPendingPauseLocked()
             setSmoothMusicFadeLocked(target: 0.0001, rampSec: 0.0)
-            pauseMusicPlayerLocked()
+            if hardwareStartInFlight {
+                musicPlayingState = false
+            } else {
+                pauseMusicPlayerLocked()
+            }
         } else {
             switch mode {
             case .paused:
@@ -768,6 +778,7 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
                 self.teardownGraphNodesLocked()
                 self.simulatedEngineRunning = false
             } else if !self.enabled || self.backgrounded || self.interrupted {
+                self.pauseMusicPlayerLocked()
                 if eng.isRunning { eng.pause() }
                 self.simulatedEngineRunning = false
             } else {

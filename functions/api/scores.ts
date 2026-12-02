@@ -36,6 +36,65 @@ function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: CORS_HEADERS });
 }
 
+const FALLBACK_INITIALS = 'AAA';
+
+// Conservative 3-character explicit profanity, vulgarity, slur, and self-harm blocklist.
+// Blocked initials are normalized to 'AAA' instead of returning 400 because both web
+// (src/leaderboard.ts) and iOS (LeaderboardService.swift) dismiss the initials prompt
+// before the POST resolves and treat non-2xx responses as silent offline failures.
+// Returning 201 with normalized initials preserves the score and immediately syncs
+// clean initials back to the client.
+const BLOCKED_INITIALS = new Set<string>([
+  'ANL', 'ASS', 'AZZ',
+  'BCH', 'BJM',
+  'CNT', 'COK', 'CUM',
+  'DCK', 'DIK', 'DYK',
+  'FAG', 'FAP', 'FCK', 'FGT', 'FKN', 'FUC', 'FUK', 'FUQ', 'FUX',
+  'JIZ', 'JZZ',
+  'KIK', 'KKK', 'KNT', 'KOK', 'KUM', 'KYS',
+  'NAZ', 'NGR', 'NIG',
+  'PIS', 'PNS',
+  'SEX', 'SHT', 'SLT',
+  'TIT',
+  'VAG',
+  'WHR',
+]);
+
+const LEET_MAP: Record<string, string> = {
+  '0': 'O',
+  '1': 'I',
+  '2': 'Z',
+  '3': 'E',
+  '4': 'A',
+  '5': 'S',
+  '6': 'G',
+  '7': 'T',
+  '8': 'B',
+  '9': 'G',
+};
+
+function normalizeLeet(initials: string): string {
+  let out = '';
+  for (let i = 0; i < initials.length; i++) {
+    const ch = initials[i];
+    out += LEET_MAP[ch] ?? ch;
+  }
+  return out;
+}
+
+function isBlockedInitials(initials: string): boolean {
+  return BLOCKED_INITIALS.has(initials) || BLOCKED_INITIALS.has(normalizeLeet(initials));
+}
+
+function sanitizeInitials(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 3);
+  const initials = (cleaned || FALLBACK_INITIALS).padEnd(3, 'A');
+  return isBlockedInitials(initials) ? FALLBACK_INITIALS : initials;
+}
+
 function cleanSeed(raw: unknown): string {
   const s = String(raw || 'TERRAPIN-01')
     .toUpperCase()
@@ -52,11 +111,7 @@ function sanitizeList(raw: unknown): ScoreEntry[] {
     .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && typeof (e as Record<string, unknown>).score === 'number' && Number.isFinite((e as Record<string, unknown>).score)))
     .map((e): ScoreEntry => {
       const entry: ScoreEntry = {
-        name: String(e.name || 'AAA')
-          .toUpperCase()
-          .replace(/[^A-Z0-9]/g, '')
-          .slice(0, 3)
-          .padEnd(3, 'A'),
+        name: sanitizeInitials(e.name),
         score: Math.max(0, Math.min(MAX_SCORE, Math.floor(Number(e.score)))),
         depth: Math.max(0, Math.min(MAX_DEPTH, Math.floor(Number(e.depth) || 0))),
         seed: cleanSeed(e.seed),
@@ -97,10 +152,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ error: 'invalid_json' }, 400);
   }
 
-  const rawName = String(body?.name ?? '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '');
-  const name = (rawName || 'AAA').slice(0, 3).padEnd(3, 'A');
+  const name = sanitizeInitials(body?.name);
   const rawScore = Number(body?.score);
   const rawDepth = body?.depth === undefined || body?.depth === null || body?.depth === ''
     ? 0

@@ -24,6 +24,7 @@ final class AudioAndServiceTests: XCTestCase {
         testDefaults = nil
         testSuiteName = nil
         MockLeaderboardURLProtocol.handler = nil
+        AsyncMockLeaderboardURLProtocol.handler = nil
         super.tearDown()
     }
 
@@ -573,6 +574,258 @@ final class AudioAndServiceTests: XCTestCase {
         let offlinePost = await service.postGlobalScore(HighScoreEntry(name: "TER", score: 5000, depth: 800))
         XCTAssertNil(offlinePost)
     }
+
+    // MARK: - 5. Release-Stability Regressions (Leaderboard Race, Audio Background Race, Seed Persistence)
+
+    @MainActor
+    func testCoordinatorLeaderboardSeqGuardNonGlobalNoClobberAndLocalSave() async {
+        let localSeeded = [
+            HighScoreEntry(name: "LOC", score: 77777, depth: 2100, seed: "TERRAPIN-01"),
+            HighScoreEntry(name: "AAA", score: 5000, depth: 400, seed: "TERRAPIN-01"),
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AsyncMockLeaderboardURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let service = LeaderboardService(
+            endpointURL: URL(string: "https://terrapin.tyler.link/api/scores")!,
+            session: mockSession,
+            userDefaults: testDefaults
+        )
+        service.saveLocalHighScores(localSeeded)
+
+        let coordinator = GameCoordinator(
+            userDefaults: testDefaults,
+            leaderboard: service,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+        XCTAssertEqual(coordinator.highScores.first?.name, "LOC")
+        XCTAssertEqual(coordinator.highScores.first?.score, 77777)
+        XCTAssertFalse(coordinator.leaderboardGlobal)
+
+        // 1. Non-global response (global: false) must NEVER clobber local scores
+        AsyncMockLeaderboardURLProtocol.handler = { @Sendable req, complete in
+            let body = """
+            {
+              "global": false,
+              "scores": [
+                {"name": "DEF", "score": 4200, "depth": 820, "seed": "TERRAPIN-01"}
+              ]
+            }
+            """
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            complete(.success((resp, Data(body.utf8))))
+        }
+
+        await coordinator.refreshGlobalScoresAsync().value
+        XCTAssertEqual(coordinator.highScores.first?.name, "LOC", "global:false must never overwrite real local scores")
+        XCTAssertEqual(coordinator.highScores.first?.score, 77777)
+        XCTAssertFalse(coordinator.leaderboardGlobal)
+        XCTAssertEqual(service.loadLocalHighScores().first?.name, "LOC")
+
+        // 2. Stale out-of-order GET response must be ignored after a newer POST (saveHighScore) wins,
+        //    and accepted global response must persist to local high-score cache.
+        let getEntered = AtomicTestFlag()
+        let releaseStaleGet = DispatchSemaphore(value: 0)
+        AsyncMockLeaderboardURLProtocol.handler = { @Sendable req, complete in
+            if req.httpMethod == "GET" {
+                getEntered.set()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    _ = releaseStaleGet.wait(timeout: .now() + 5.0)
+                    let body = """
+                    {
+                      "global": true,
+                      "scores": [
+                        {"name": "OLD", "score": 11111, "depth": 500, "seed": "TERRAPIN-01"}
+                      ]
+                    }
+                    """
+                    let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                    complete(.success((resp, Data(body.utf8))))
+                }
+            } else {
+                let body = """
+                {
+                  "global": true,
+                  "accepted": true,
+                  "scores": [
+                    {"name": "NEW", "score": 99999, "depth": 3780, "seed": "TERRAPIN-01"}
+                  ]
+                }
+                """
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+                complete(.success((resp, Data(body.utf8))))
+            }
+        }
+
+        let seqBefore = coordinator.leaderboardSeq
+        let staleGetTask = coordinator.refreshGlobalScoresAsync()
+        XCTAssertEqual(coordinator.leaderboardSeq, seqBefore + 1)
+
+        // Yield MainActor so staleGetTask actually dispatches its GET request
+        let getDeadline = Date().addingTimeInterval(2.0)
+        while Date() < getDeadline && !getEntered.isSet {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(getEntered.isSet, "Stale GET should be in flight")
+
+        // Trigger a newer saveHighScore POST while the GET is still pending
+        coordinator.openHighScorePrompt()
+        coordinator.saveHighScore(initials: "NEW")
+        XCTAssertEqual(coordinator.leaderboardSeq, seqBefore + 2)
+
+        // Wait for the newer POST response to land on MainActor
+        let postDeadline = Date().addingTimeInterval(2.0)
+        while !(coordinator.leaderboardGlobal && coordinator.highScores.first?.name == "NEW") && Date() < postDeadline {
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertTrue(coordinator.leaderboardGlobal)
+        XCTAssertEqual(coordinator.highScores.first?.name, "NEW")
+        XCTAssertEqual(coordinator.highScores.first?.score, 99999)
+        XCTAssertEqual(service.loadLocalHighScores().first?.name, "NEW", "Accepted global response must persist locally")
+        XCTAssertEqual(service.loadLocalHighScores().first?.score, 99999)
+
+        // Now release the stale GET and confirm it is dropped by the monotonic sequence guard
+        releaseStaleGet.signal()
+        await staleGetTask.value
+
+        XCTAssertTrue(coordinator.leaderboardGlobal)
+        XCTAssertEqual(coordinator.highScores.first?.name, "NEW", "Stale GET response must not overwrite newer leaderboard state")
+        XCTAssertEqual(coordinator.highScores.first?.score, 99999)
+        XCTAssertEqual(service.loadLocalHighScores().first?.name, "NEW")
+    }
+
+    func testAudioEngineRapidEnableBackgroundForegroundSafety() {
+        // Case A: Rapid enable -> immediate background -> immediate foreground while hardwareStartInFlight
+        let audio = AudioEngine(enableHardwareAudio: true)
+        XCTAssertFalse(audio.isEnabled())
+
+        for _ in 0..<3 {
+            if !audio.isEnabled() {
+                XCTAssertTrue(audio.toggle())
+            }
+            audio.setMusicMode(.playing)
+            audio.setBackgrounded(true)
+            audio.setMusicMode(.paused)
+            XCTAssertTrue(audio.getTelemetry().backgrounded)
+            XCTAssertFalse(audio.getTelemetry().musicPlaying)
+
+            audio.setBackgrounded(false)
+            audio.setMusicMode(.playing)
+            XCTAssertFalse(audio.getTelemetry().backgrounded)
+        }
+
+        let startDeadline = Date().addingTimeInterval(2.5)
+        while !audio.getTelemetry().engineRunning && Date() < startDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(audio.isEnabled())
+        XCTAssertFalse(audio.getTelemetry().backgrounded)
+        XCTAssertTrue(audio.getTelemetry().engineRunning, "Audio engine should recover cleanly after rapid bg/fg churn")
+        XCTAssertFalse(audio.toggle())
+
+        // Case B: Enable -> immediate background (stay backgrounded) -> hardwareQueue pauses safely after eng.start()
+        let bgAudio = AudioEngine(enableHardwareAudio: true)
+        XCTAssertTrue(bgAudio.toggle())
+        bgAudio.setBackgrounded(true)
+        XCTAssertTrue(bgAudio.getTelemetry().backgrounded)
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+        XCTAssertTrue(bgAudio.getTelemetry().backgrounded)
+        XCTAssertFalse(bgAudio.getTelemetry().engineRunning, "Backgrounded engine must remain paused once hardwareQueue finishes")
+        XCTAssertFalse(bgAudio.getTelemetry().musicPlaying)
+
+        bgAudio.setBackgrounded(false)
+        let resumeDeadline = Date().addingTimeInterval(2.5)
+        while !bgAudio.getTelemetry().engineRunning && Date() < resumeDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(bgAudio.getTelemetry().engineRunning, "Audio engine must start cleanly when foregrounded again")
+        XCTAssertFalse(bgAudio.toggle())
+    }
+
+    @MainActor
+    func testCoordinatorSelectedSeedPersistenceAcrossReinit() {
+        let bank = SeedBank.shared
+        let expectedFirst = bank.seedIDs.contains("TERRAPIN-01") ? "TERRAPIN-01" : (bank.seedIDs.first ?? "TERRAPIN-01")
+        XCTAssertGreaterThanOrEqual(bank.seedIDs.count, 3)
+
+        let coord1 = GameCoordinator(
+            userDefaults: testDefaults,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+        XCTAssertEqual(coord1.chrome.activeSeed, expectedFirst)
+        XCTAssertEqual(coord1.sim.seedLabel, expectedFirst)
+
+        // Cycle twice and verify persisted value in isolated UserDefaults suite
+        coord1.cycleSeed()
+        coord1.cycleSeed()
+        let expectedCycled = bank.seedIDs[2]
+        XCTAssertEqual(coord1.chrome.activeSeed, expectedCycled)
+        XCTAssertEqual(testDefaults.string(forKey: GameCoordinator.selectedSeedKey), expectedCycled)
+
+        // Re-init coordinator against same isolated UserDefaults: must restore persisted seed
+        let coord2 = GameCoordinator(
+            userDefaults: testDefaults,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+        XCTAssertEqual(coord2.chrome.activeSeed, expectedCycled)
+        XCTAssertEqual(coord2.sim.seedLabel, expectedCycled)
+
+        // Invalid persisted seed must safely fall back to TERRAPIN-01
+        testDefaults.set("BOGUS-SEED-999", forKey: GameCoordinator.selectedSeedKey)
+        let coord3 = GameCoordinator(
+            userDefaults: testDefaults,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+        XCTAssertEqual(coord3.chrome.activeSeed, "TERRAPIN-01")
+        XCTAssertEqual(coord3.sim.seedLabel, "TERRAPIN-01")
+    }
+}
+
+// MARK: - Async Mock URLProtocol for Concurrent Out-of-Order Request Tests
+
+private final class AtomicTestFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set() {
+        lock.withLock { value = true }
+    }
+
+    var isSet: Bool {
+        lock.withLock { value }
+    }
+}
+
+private final class AsyncMockLeaderboardURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: (@Sendable (URLRequest, @escaping @Sendable (Result<(HTTPURLResponse, Data), Error>) -> Void) -> Void)?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        handler(request) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case let .success((response, data)):
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: data)
+                self.client?.urlProtocolDidFinishLoading(self)
+            case let .failure(error):
+                self.client?.urlProtocol(self, didFailWithError: error)
+            }
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 // MARK: - Mock URLProtocol for Deterministic Offline/Remote Tests

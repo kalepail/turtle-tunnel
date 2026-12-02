@@ -82,7 +82,7 @@ struct SettingsModalView: View {
                         .tracking(1.5)
                         .foregroundStyle(Color(red: 0.94, green: 1.0, blue: 0.96))
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(accentColor.opacity(0.14))
+                        .background(accentColor.opacity(0.14), ignoresSafeAreaEdges: [])
                         .overlay(Rectangle().stroke(accentColor, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
@@ -97,9 +97,12 @@ struct SettingsModalView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: 360)
-            .background(Color(red: 3.0 / 255.0, green: 8.0 / 255.0, blue: 5.0 / 255.0).opacity(0.97))
+            .background {
+                Rectangle()
+                    .fill(Color(red: 3.0 / 255.0, green: 8.0 / 255.0, blue: 5.0 / 255.0).opacity(0.97))
+                    .shadow(color: accentColor.opacity(0.28), radius: 18)
+            }
             .overlay(Rectangle().stroke(accentColor, lineWidth: 1))
-            .shadow(color: accentColor.opacity(0.28), radius: 18)
             .padding(16)
     }
 
@@ -120,7 +123,7 @@ struct SettingsModalView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 8)
-            .background(Color(red: 4.0 / 255.0, green: 10.0 / 255.0, blue: 7.0 / 255.0).opacity(0.92))
+            .background(Color(red: 4.0 / 255.0, green: 10.0 / 255.0, blue: 7.0 / 255.0).opacity(0.92), ignoresSafeAreaEdges: [])
             .overlay(
                 Rectangle().stroke(
                     isOn ? accentColor.opacity(0.42) : Color(red: 0.68, green: 0.72, blue: 0.76).opacity(0.25),
