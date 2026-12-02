@@ -279,17 +279,14 @@ try {
     console.log('  [PASS] 10. Oversized >128 KiB body rejected with 413 payload_too_large');
   }
 
-  // 11. Legacy compatibility path (older iOS/web client without `v`): plausible score accepted, forged score rejected
+  // 11. Legacy POST is default-off (does not accept unverified writes, keeps old clients readable)
   {
-    const badLegacy = await postJson({ name: 'HCK', score: 5_000_000, depth: 10, seed: 'TERRAPIN-01' });
-    assert.equal(badLegacy.status, 400);
-    assert.equal(badLegacy.data.error, 'implausible_score');
-
-    const okLegacy = await postJson({ name: 'OLD', score: 1200, depth: 250, seed: 'TERRAPIN-01' });
-    assert.equal(okLegacy.status, 201);
-    assert.equal(okLegacy.data.accepted, true);
-    assert.equal(okLegacy.data.global, true);
-    console.log('  [PASS] 11. Legacy rollout compatibility works with tighter plausibility bounds');
+    const legacyPost = await postJson({ name: 'HAX', score: 695400, depth: 3780, seed: 'TERRAPIN-01' });
+    assert.equal(legacyPost.status, 201);
+    assert.equal(legacyPost.data.accepted, false, 'Unverified legacy writes must be rejected by default');
+    assert.equal(legacyPost.data.global, true);
+    assert.ok(!legacyPost.data.scores.some((s) => s.name === 'HAX'), 'Legacy fake score must NOT enter board');
+    console.log('  [PASS] 11. Legacy unverified POST safely returns accepted:false without mutating board');
   }
 
   console.log('\nALL 11 E2E VERIFIED LEADERBOARD & ANTI-CHEAT TESTS PASSED!');

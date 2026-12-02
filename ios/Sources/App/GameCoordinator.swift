@@ -497,6 +497,8 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             accumulator = SimConst.fixedDt
             clockResidual = 0
             displayLink?.isPaused = false
+            globalScoresCache = leaderboard.loadLocalHighScores()
+            refreshDisplayedHighScores()
             syncFlightChrome()
             markRenderDirty()
             syncPendingRunsAsync(forceRetryDue: false)
@@ -757,7 +759,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         runUsedPreview = false
         runUsedAutoPlay = isAutoPlay
         activeCompletedRunId = nil
-        if targetState == .playing && !isAutoPlay {
+        if (targetState == .playing || targetState == .paused) && !isAutoPlay {
             recorder.start(seed: seed)
         } else {
             recorder.abort()
@@ -1691,16 +1693,21 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         markRenderDirty()
     }
 
-    private func qualifiesForHighScorePrompt(scoreVal: Int, depthVal: Int) -> Bool {
+    private func beatsEntry(scoreVal: Int, depthVal: Int, _ entry: HighScoreEntry?) -> Bool {
+        guard let entry else { return true }
+        return scoreVal > entry.score || (scoreVal == entry.score && depthVal > entry.depth)
+    }
+
+    internal func qualifiesForHighScorePrompt(scoreVal: Int, depthVal: Int) -> Bool {
         guard scoreVal > 0 else { return false }
-        let minDisplayed = highScores.count < 5 ? 0 : (highScores.last?.score ?? 0)
-        let minGlobal10 = globalScoresCache.count < 10 ? 0 : (globalScoresCache.last?.score ?? 0)
+        let beatsDisplayed = highScores.count < 5 || beatsEntry(scoreVal: scoreVal, depthVal: depthVal, highScores.last)
+        let beatsGlobal10 = globalScoresCache.count < 10 || beatsEntry(scoreVal: scoreVal, depthVal: depthVal, globalScoresCache.last)
         let pb = leaderboard.loadPersonalBest()
         let beatsPb = pb == nil || scoreVal > pb!.score || (scoreVal == pb!.score && depthVal > pb!.depth)
         let meta = leaderboard.loadGlobalCacheMeta()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         let cacheStale = meta.fetchedAt == 0 || (nowMs - meta.fetchedAt) > 86_400_000
-        return scoreVal > minDisplayed || scoreVal > minGlobal10 || beatsPb || cacheStale
+        return beatsDisplayed || beatsGlobal10 || beatsPb || cacheStale
     }
 
     private func freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind) {
@@ -1783,8 +1790,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     private func handleSyncAck(_ ev: SyncAckEvent) {
         if !ev.scores.isEmpty {
-            globalScoresCache = ev.scores
-            leaderboardGlobal = true
+            let meta = leaderboard.loadGlobalCacheMeta()
+            if ev.boardRevision == 0 || ev.boardRevision >= meta.boardRevision {
+                globalScoresCache = ev.scores
+                leaderboardGlobal = true
+            }
         }
         refreshDisplayedHighScores()
         switch ev.ack.disposition {
@@ -1832,7 +1842,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         }
         guard bgTaskId != .invalid else { return }
         Task { [weak self] in
-            await self?.leaderboard.syncPendingRuns(forceRetryDue: false)
+            if let task = self?.syncPendingRunsAsync(forceRetryDue: false) {
+                await task.value
+            }
             if bgTaskId != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTaskId)
                 bgTaskId = .invalid

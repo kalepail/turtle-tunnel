@@ -287,73 +287,108 @@ function requestPersistentStorageOnce(): void {
   }
 }
 
-function enforcePendingBudgetFor(newRecord: PendingRunRecord): boolean {
+function planPendingEvictions(
+  newRecord: PendingRunRecord,
+  serializedLen: number,
+): { fits: boolean; toEvict: string[] } {
   const all = listPendingRuns().filter((r) => r.runId !== newRecord.runId);
-  const newLen = JSON.stringify(newRecord).length;
+  const evictSet = new Set<string>();
 
-  // First cap rejected entries to MAX_REJECTED_ENTRIES (oldest rejected first)
+  // 1. Trim rejected entries beyond MAX_REJECTED_ENTRIES (oldest playedAt first)
   const rejected = all.filter((r) => r.state === 'rejected').sort((a, b) => a.playedAt - b.playedAt);
-  while (rejected.length > MAX_REJECTED_ENTRIES) {
-    const drop = rejected.shift();
-    if (drop) deletePendingRun(drop.runId);
+  if (rejected.length > MAX_REJECTED_ENTRIES) {
+    for (const drop of rejected.slice(0, rejected.length - MAX_REJECTED_ENTRIES)) {
+      evictSet.add(drop.runId);
+    }
   }
 
-  const remaining = listPendingRuns().filter((r) => r.runId !== newRecord.runId);
-  let totalChars = newLen;
+  const remaining = all.filter((r) => !evictSet.has(r.runId));
+  const lengths = new Map<string, number>();
+  let totalChars = serializedLen;
   for (const r of remaining) {
-    totalChars += (localStorage.getItem(pendingKey(r.runId))?.length ?? 0);
+    const len = localStorage.getItem(pendingKey(r.runId))?.length ?? 0;
+    lengths.set(r.runId, len);
+    totalChars += len;
   }
-
-  if (remaining.length < MAX_PENDING_ENTRIES && totalChars <= MAX_PENDING_CHARS) {
-    return true;
-  }
-
-  // Never evict a higher-scoring unacknowledged run to make room for a lower-scoring run.
-  // Evict rejected first, then strictly lower-scoring queued runs.
-  const evictable = remaining
-    .filter(
-      (r) =>
-        r.state === 'rejected' ||
-        r.score < newRecord.score ||
-        (r.score === newRecord.score && r.depth < newRecord.depth),
-    )
-    .sort((a, b) => {
-      if (a.state === 'rejected' && b.state !== 'rejected') return -1;
-      if (b.state === 'rejected' && a.state !== 'rejected') return 1;
-      return a.score - b.score || a.depth - b.depth;
-    });
 
   let count = remaining.length;
-  for (const cand of evictable) {
-    if (count < MAX_PENDING_ENTRIES && totalChars <= MAX_PENDING_CHARS) break;
-    const len = localStorage.getItem(pendingKey(cand.runId))?.length ?? 0;
-    deletePendingRun(cand.runId);
-    totalChars -= len;
-    count--;
+  if (count >= MAX_PENDING_ENTRIES || totalChars > MAX_PENDING_CHARS) {
+    // Never evict a higher-scoring unacknowledged run to make room for a lower-scoring run.
+    const evictable = remaining
+      .filter(
+        (r) =>
+          r.state === 'rejected' ||
+          r.score < newRecord.score ||
+          (r.score === newRecord.score && r.depth < newRecord.depth),
+      )
+      .sort((a, b) => {
+        if (a.state === 'rejected' && b.state !== 'rejected') return -1;
+        if (b.state === 'rejected' && a.state !== 'rejected') return 1;
+        return a.score - b.score || a.depth - b.depth;
+      });
+
+    for (const cand of evictable) {
+      if (count < MAX_PENDING_ENTRIES && totalChars <= MAX_PENDING_CHARS) break;
+      evictSet.add(cand.runId);
+      totalChars -= lengths.get(cand.runId) ?? 0;
+      count--;
+    }
   }
 
-  return count < MAX_PENDING_ENTRIES && totalChars <= MAX_PENDING_CHARS;
+  return {
+    fits: count < MAX_PENDING_ENTRIES && totalChars <= MAX_PENDING_CHARS,
+    toEvict: Array.from(evictSet),
+  };
 }
 
 export function savePendingRun(record: PendingRunRecord): { ok: boolean; error?: string } {
   requestPersistentStorageOnce();
+  let serialized: string;
   try {
-    const serialized = JSON.stringify(record);
-    if (!enforcePendingBudgetFor(record)) {
-      return { ok: false, error: 'queue_budget_full' };
-    }
+    serialized = JSON.stringify(record);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'serialize_failed' };
+  }
+
+  const plan = planPendingEvictions(record, serialized.length);
+  if (!plan.fits) {
+    return { ok: false, error: 'queue_budget_full' };
+  }
+
+  // Snapshot any evicted keys so we can restore them if setItem throws QuotaExceededError
+  const backups: Array<[string, string]> = [];
+  for (const id of plan.toEvict) {
+    const k = pendingKey(id);
+    const val = localStorage.getItem(k);
+    if (val !== null) backups.push([k, val]);
+  }
+
+  try {
+    for (const [k] of backups) localStorage.removeItem(k);
     localStorage.setItem(pendingKey(record.runId), serialized);
     return { ok: true };
   } catch (err) {
-    // Attempt once more after trimming rejected entries on QuotaExceededError
+    // Try once more by also temporarily removing any remaining rejected runs
+    const extraBackups: Array<[string, string]> = [];
     try {
       const rejected = listPendingRuns()
-        .filter((r) => r.state === 'rejected')
+        .filter((r) => r.state === 'rejected' && r.runId !== record.runId)
         .sort((a, b) => a.playedAt - b.playedAt);
-      for (const r of rejected) deletePendingRun(r.runId);
-      localStorage.setItem(pendingKey(record.runId), JSON.stringify(record));
+      for (const r of rejected) {
+        const k = pendingKey(r.runId);
+        const val = localStorage.getItem(k);
+        if (val !== null) {
+          extraBackups.push([k, val]);
+          localStorage.removeItem(k);
+        }
+      }
+      localStorage.setItem(pendingKey(record.runId), serialized);
       return { ok: true };
     } catch {
+      // Restore all backed-up entries so a failed write never destroys existing runs
+      for (const [k, val] of [...extraBackups, ...backups]) {
+        try { localStorage.setItem(k, val); } catch { /* best-effort restore */ }
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : 'storage_write_failed',
@@ -415,6 +450,9 @@ export async function finalizePendingRunForUpload(
 ): Promise<{ ok: boolean; record?: PendingRunRecord; error?: string }> {
   const existing = getPendingRun(runId);
   if (!existing) return { ok: false, error: 'missing_pending_run' };
+  if (existing.state !== 'awaiting_initials') {
+    return { ok: false, error: 'already_finalized' };
+  }
 
   const cleanName = initials.toUpperCase().replace(/[^A-Z0-9]/g, '').padEnd(3, 'A').slice(0, 3);
   let enc: ReplayEncoding = existing.enc;

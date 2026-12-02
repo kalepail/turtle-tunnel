@@ -163,7 +163,7 @@
 
     <main>
       <div class="summary-box">
-        <p><strong>SHORT VERSION:</strong> Terrapin Tunnel does not track you, does not run ads, and does not require an account. Settings and local scores stay on your device. If you opt in to submit a high score to the global arcade table, only your 3-letter arcade initials, score, altitude, tunnel seed ID, and a compressed gameplay input replay (used solely to verify the run fairly) are sent.</p>
+        <p><strong>SHORT VERSION:</strong> Terrapin Tunnel does not track you, does not run ads, and does not require an account. Settings and local scores stay on your device. If you opt in to submit a high score to the global arcade table, only your 3-letter arcade initials, score, altitude, tunnel seed ID, a compressed gameplay input replay, and minimal non-personal run verification metadata (random run ID, platform/protocol tag, and run timestamp) are sent.</p>
       </div>
 
       <section aria-labelledby="no-tracking">
@@ -196,6 +196,7 @@
           <li><strong>Altitude:</strong> Maximum ascent reached in meters (up to <code>3,780m</code>).</li>
           <li><strong>Seed ID:</strong> Built-in tunnel seed identifier (for example, <code>TERRAPIN-01</code>).</li>
           <li><strong>Gameplay input replay:</strong> A compressed sequence of directional/steering inputs for that single run, used server-side to re-simulate and verify fair play without user accounts.</li>
+          <li><strong>Non-personal run metadata:</strong> A random per-run deduplication ID, generic platform/protocol tags (such as <code>web-v3</code> or <code>ios-v3</code>), tick count, run end state, and run timestamp (the timestamp and an 8-character run prefix are returned alongside public leaderboard entries).</li>
         </ul>
         <p>Top-10 entries are displayed publicly in the global arcade high-score table. Leaderboard records are not linked to your identity, Apple Account, device ID, or personal information. Please do not enter personal identifying details as your 3-character initials.</p>
       </section>

@@ -806,6 +806,34 @@ let pendingSyncTimer: number | null = null;
 const recorder = new RunRecorder();
 let activeCompletedRunId: string | null = null;
 let activeCompletedSnapshot: CanonicalTickArrays | null = null;
+let releaseInitialsLock: (() => void) | null = null;
+
+function releaseActiveInitialsLock(): void {
+  if (releaseInitialsLock) {
+    const fn = releaseInitialsLock;
+    releaseInitialsLock = null;
+    fn();
+  }
+}
+
+function tryClaimInitialsLock(runId: string): Promise<boolean> {
+  releaseActiveInitialsLock();
+  if (typeof navigator === 'undefined' || !navigator.locks || typeof navigator.locks.request !== 'function') {
+    return Promise.resolve(true);
+  }
+  return new Promise<boolean>((resolve) => {
+    void navigator.locks.request(`tt-initials-${runId}`, { ifAvailable: true }, (lock) => {
+      if (!lock) {
+        resolve(false);
+        return;
+      }
+      return new Promise<void>((release) => {
+        releaseInitialsLock = release;
+        resolve(true);
+      });
+    });
+  });
+}
 
 function refreshDisplayedHighScores(): void {
   highScores = mergeLeaderboardDisplay(globalScoresCache, listPendingRuns());
@@ -827,9 +855,12 @@ function schedulePendingSyncTimer(): void {
 
 function handleSyncAck(ev: SyncAckEvent): void {
   if (ev.scores.length > 0) {
-    globalScoresCache = ev.scores;
-    leaderboardGlobal = true;
-    lastLeaderboardFetchAt = performance.now();
+    const meta = loadGlobalCacheMeta();
+    if (ev.boardRevision === 0 || ev.boardRevision >= meta.boardRevision) {
+      globalScoresCache = ev.scores;
+      leaderboardGlobal = true;
+      lastLeaderboardFetchAt = performance.now();
+    }
   }
   refreshDisplayedHighScores();
   if (ev.ack.disposition === 'ranked_at_commit' && ev.ack.rank !== null) {
@@ -872,19 +903,24 @@ async function fetchGlobalScores(force = false): Promise<void> {
   void triggerPendingSync(false);
 }
 
+function beatsEntry(scoreVal: number, depthVal: number, entry: HighScoreEntry | undefined): boolean {
+  if (!entry) return true;
+  return scoreVal > entry.score || (scoreVal === entry.score && depthVal > (entry.depth || 0));
+}
+
 function qualifiesForHighScorePrompt(scoreVal: number, depthVal: number): boolean {
   if (scoreVal <= 0) return false;
-  const minDisplayed = highScores.length < 5 ? 0 : highScores[highScores.length - 1].score;
-  const minGlobal10 =
-    globalScoresCache.length < 10
-      ? 0
-      : globalScoresCache[globalScoresCache.length - 1].score;
+  const beatsDisplayed =
+    highScores.length < 5 || beatsEntry(scoreVal, depthVal, highScores[highScores.length - 1]);
+  const beatsGlobal10 =
+    globalScoresCache.length < 10 ||
+    beatsEntry(scoreVal, depthVal, globalScoresCache[globalScoresCache.length - 1]);
   const pb = loadPersonalBest();
   const beatsPb =
     !pb || scoreVal > pb.score || (scoreVal === pb.score && depthVal > pb.depth);
   const meta = loadGlobalCacheMeta();
   const cacheStale = meta.fetchedAt === 0 || Date.now() - meta.fetchedAt > 86_400_000;
-  return scoreVal > minDisplayed || scoreVal > minGlobal10 || beatsPb || (cacheStale && scoreVal > 0);
+  return beatsDisplayed || beatsGlobal10 || beatsPb || (cacheStale && scoreVal > 0);
 }
 
 function freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind): void {
@@ -929,6 +965,7 @@ function freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind): void {
   if (persisted.ok) {
     activeCompletedRunId = runId;
     activeCompletedSnapshot = snap;
+    void tryClaimInitialsLock(runId);
   } else {
     showBanner('STORAGE FULL', 'LOCAL RUN COULD NOT BE SAVED');
   }
@@ -1224,9 +1261,15 @@ function resetGame(targetState: GameState, seedOverride = activeSeed): void {
   pendingVictoryPromptTimer = 0;
   runUsedPreview = false;
   runUsedAutoPlay = autoPlayEnabled;
+  releaseActiveInitialsLock();
   activeCompletedRunId = null;
   activeCompletedSnapshot = null;
-  if (targetState === STATES.PLAYING && !autoPlayEnabled && !previewSummitMode && startDistanceParam === null) {
+  if (
+    (targetState === STATES.PLAYING || targetState === STATES.PAUSED) &&
+    !autoPlayEnabled &&
+    !previewSummitMode &&
+    startDistanceParam === null
+  ) {
     recorder.start(activeSeed);
   } else {
     recorder.abort();
@@ -2141,13 +2184,16 @@ function submitInitials() {
   const snap = activeCompletedSnapshot;
   activeCompletedRunId = null;
   activeCompletedSnapshot = null;
+  releaseActiveInitialsLock();
 
   closeInitialsModal();
 
   if (runId) {
     void finalizePendingRunForUpload(runId, clean, snap).then((res) => {
       if (!res.ok) {
-        showBanner('STORAGE FULL', 'SCORE COULD NOT BE QUEUED');
+        if (res.error === 'queue_budget_full' || res.error === 'storage_write_failed') {
+          showBanner('STORAGE FULL', 'SCORE COULD NOT BE QUEUED');
+        }
         return;
       }
       refreshDisplayedHighScores();
@@ -2175,6 +2221,7 @@ function cancelInitials(): void {
     activeCompletedRunId = null;
     activeCompletedSnapshot = null;
   }
+  releaseActiveInitialsLock();
   closeInitialsModal();
 }
 
@@ -2860,6 +2907,15 @@ window.addEventListener('pageshow', () => {
 });
 window.addEventListener('storage', (ev) => {
   if (!ev.key || ev.key.startsWith('tt.pending.v1.') || ev.key === 'terrapin_tunnel_highscores_v2') {
+    if (pendingHighScore && activeCompletedRunId) {
+      const rec = getPendingRun(activeCompletedRunId);
+      if (!rec || rec.state !== 'awaiting_initials') {
+        activeCompletedRunId = null;
+        activeCompletedSnapshot = null;
+        releaseActiveInitialsLock();
+        closeInitialsModal();
+      }
+    }
     globalScoresCache = loadLocalHighScores();
     refreshDisplayedHighScores();
   }
@@ -3308,16 +3364,25 @@ async function waitForBootAssets(): Promise<void> {
   void fetchGlobalScores(true);
   void triggerPendingSync(true);
 
-  // Restore any interrupted awaiting_initials run saved before tab close
+  // Restore any interrupted awaiting_initials run saved before tab close,
+  // only if no other live tab currently holds the initials modal lock for it.
   const awaiting = listPendingRuns().find((r) => r.state === 'awaiting_initials');
   if (awaiting && !pendingHighScore && !autoPlayEnabled && !previewSummitMode && startDistanceParam === null) {
-    activeCompletedRunId = awaiting.runId;
-    activeCompletedSnapshot = null;
-    window.setTimeout(() => {
-      if (activeCompletedRunId === awaiting.runId && !pendingHighScore) {
-        openHighScorePrompt();
+    void tryClaimInitialsLock(awaiting.runId).then((claimed) => {
+      if (!claimed || pendingHighScore || activeCompletedRunId !== null) return;
+      const stillAwaiting = getPendingRun(awaiting.runId);
+      if (!stillAwaiting || stillAwaiting.state !== 'awaiting_initials') {
+        releaseActiveInitialsLock();
+        return;
       }
-    }, 800);
+      activeCompletedRunId = awaiting.runId;
+      activeCompletedSnapshot = null;
+      window.setTimeout(() => {
+        if (activeCompletedRunId === awaiting.runId && !pendingHighScore) {
+          openHighScorePrompt();
+        }
+      }, 800);
+    });
   }
 
   const fontsReady = document.fonts && document.fonts.ready

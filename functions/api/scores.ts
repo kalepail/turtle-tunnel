@@ -16,6 +16,7 @@ interface Env {
   LEADERBOARD_DB?: D1Database;
   LEADERBOARD?: KVNamespace;
   REQUIRE_VERIFIED_ONLY?: string;
+  ALLOW_LEGACY_WRITES?: string;
 }
 
 interface ScoreEntry {
@@ -60,7 +61,7 @@ interface RunRow {
 }
 
 const KV_KEY = 'top_scores_v2';
-const VERIFIER_BUILD = 'v2-sim2-20261202';
+const VERIFIER_BUILD = 'v2-sim2-20261202b';
 const MAX_ENTRIES = 10;
 const MAX_LEGACY_DEPTH = 3780;
 const MAX_LEGACY_ZERO_DEPTH_SCORE = 25000;
@@ -85,6 +86,10 @@ const CORS_HEADERS: Record<string, string> = {
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: CORS_HEADERS });
+}
+
+function visibleStatusClause(verifiedOnly: boolean): string {
+  return verifiedOnly ? `status = 'verified'` : `status IN ('verified', 'legacy')`;
 }
 
 const FALLBACK_INITIALS = 'AAA';
@@ -219,6 +224,7 @@ async function ensureSchemaAndMigrateKv(env: Env): Promise<void> {
   if (!db) return;
 
   if (!schemaReadyPromise) {
+    let kvReadFailed = false;
     schemaReadyPromise = (async () => {
       await db.batch([
         db.prepare(`CREATE TABLE IF NOT EXISTS board_meta (
@@ -265,13 +271,14 @@ async function ensureSchemaAndMigrateKv(env: Env): Promise<void> {
         )`),
       ]);
 
-      // One-time legacy import from KV if bound
+      // One-time legacy import from KV if bound; never mark migrated on transient KV read error
       const meta = await db
         .prepare('SELECT kv_migrated FROM board_meta WHERE id = 1')
         .first<{ kv_migrated: number }>();
 
       if (meta && meta.kv_migrated === 0) {
         const stmts: D1PreparedStatement[] = [];
+        let kvReadOk = true;
         if (env.LEADERBOARD) {
           try {
             const raw = await env.LEADERBOARD.get(KV_KEY, 'json');
@@ -305,16 +312,25 @@ async function ensureSchemaAndMigrateKv(env: Env): Promise<void> {
               }
             }
           } catch {
-            // Do not fail startup if KV read errors; still mark migrated only if we didn't crash
+            kvReadOk = false;
+            kvReadFailed = true;
           }
         }
-        stmts.push(db.prepare('UPDATE board_meta SET kv_migrated = 1 WHERE id = 1'));
-        await db.batch(stmts);
+        if (kvReadOk) {
+          stmts.push(db.prepare('UPDATE board_meta SET kv_migrated = 1 WHERE id = 1'));
+          await db.batch(stmts);
+        }
       }
     })().catch((err) => {
       schemaReadyPromise = null;
       throw err;
     });
+
+    await schemaReadyPromise;
+    if (kvReadFailed) {
+      schemaReadyPromise = null;
+    }
+    return;
   }
 
   await schemaReadyPromise;
@@ -324,7 +340,7 @@ async function queryTopBoard(
   db: D1Database,
   verifiedOnly: boolean,
 ): Promise<{ scores: ScoreEntry[]; boardRevision: number }> {
-  const statusClause = verifiedOnly ? `status = 'verified'` : `status IN ('verified', 'legacy')`;
+  const statusClause = visibleStatusClause(verifiedOnly);
   const [rowsRes, metaRes] = await db.batch([
     db.prepare(
       `SELECT run_id, name, score, depth, seed, status, played_at, created_at
@@ -420,13 +436,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const db = env.LEADERBOARD_DB;
   const verifiedOnly = env.REQUIRE_VERIFIED_ONLY === 'true';
+  const allowLegacyWrites = env.ALLOW_LEGACY_WRITES === 'true' && !verifiedOnly;
+  const statusClause = visibleStatusClause(verifiedOnly);
 
   // =========================================================================
-  // LEGACY PROTOCOL PATH (no `v` field — older web/iOS clients during rollout)
+  // LEGACY PROTOCOL PATH (no `v` field — default-off for writes, keeps old clients readable)
   // =========================================================================
   if (body.v === undefined || body.v === null) {
-    if (verifiedOnly) {
-      const { scores, boardRevision } = await queryTopBoard(db, true);
+    if (!allowLegacyWrites) {
+      const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
       return json({ scores, global: true, variant: 'v3', accepted: false, boardRevision }, 201);
     }
 
@@ -464,7 +482,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ).bind(legacyRunId, displayName, score, depth, seed, now, now),
         db.prepare('UPDATE board_meta SET revision = revision + 1 WHERE id = 1'),
       ]);
-      const { scores, boardRevision } = await queryTopBoard(db, false);
+      const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
       return json({ scores, global: true, variant: 'v3', accepted: true, boardRevision }, 201);
     } catch {
       return json({ error: 'write_failed' }, 500);
@@ -524,8 +542,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   const inputsB64 = body.inputs;
 
-  // Preserve pre-profanity charset-cleaned initials for requestDigest binding
-  // so the client's precomputed digest matches even if profanity filter normalizes name -> AAA.
   const rawSubmittedName = cleanInitialsCharset(body.name);
   const displayName = sanitizeDisplayInitials(rawSubmittedName);
   const clientTag = cleanClientTag(body.client);
@@ -550,12 +566,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
 
   try {
-    // 1. Fast idempotency check (0ms replay CPU)
-    const existingReceipt = await db
-      .prepare('SELECT * FROM receipts WHERE run_id = ?')
-      .bind(runId)
-      .first<ReceiptRow>();
+    // 1. Fast idempotency check (0ms replay CPU), including owner recovery if an old run lacked a receipt
+    const [existingReceiptRes, existingOwnedRunRes] = await db.batch([
+      db.prepare('SELECT * FROM receipts WHERE run_id = ?').bind(runId),
+      db.prepare('SELECT run_id, proof_digest, name, score, depth, created_at FROM runs WHERE run_id = ?').bind(runId),
+    ]);
 
+    const existingReceipt = (existingReceiptRes.results?.[0] as unknown as ReceiptRow | undefined) ?? null;
     if (existingReceipt) {
       if (existingReceipt.request_digest !== requestDigest) {
         return json({ proto: 2, error: 'run_id_conflict' }, 409);
@@ -574,40 +591,52 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       );
     }
 
-    // 2. Fast below-cutoff check against top 10 VERIFIED runs (0ms replay CPU)
-    const tenthVerified = await db
-      .prepare(
-        `SELECT score, depth
-         FROM runs
-         WHERE status = 'verified'
-         ORDER BY score DESC, depth DESC, created_at ASC
-         LIMIT 1 OFFSET ?`
-      )
-      .bind(MAX_ENTRIES - 1)
-      .first<{ score: number; depth: number }>();
+    const existingOwnedRun = (existingOwnedRunRes.results?.[0] as unknown as {
+      run_id: string;
+      proof_digest: string | null;
+      name: string;
+      score: number;
+      depth: number;
+      created_at: number;
+    } | undefined) ?? null;
 
-    if (
-      tenthVerified &&
-      (claimedScore < tenthVerified.score ||
-        (claimedScore === tenthVerified.score && claimedDepth <= tenthVerified.depth))
-    ) {
-      const meta = await db
-        .prepare('SELECT revision FROM board_meta WHERE id = 1')
-        .first<{ revision: number }>();
-      const rev = meta?.revision ?? 1;
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO receipts
-           (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
-           VALUES (?, ?, NULL, ?, 'below_cutoff', ?, ?, ?, NULL, ?, ?)`
-        )
-        .bind(runId, requestDigest, runId, claimedScore, claimedDepth, displayName, rev, now)
-        .run();
-
-      const stored = await db
-        .prepare('SELECT * FROM receipts WHERE run_id = ?')
-        .bind(runId)
-        .first<ReceiptRow>();
+    if (existingOwnedRun) {
+      // Defense-in-depth recovery if a prior run row ever existed without a receipt
+      const [rankRes, metaRes] = await db.batch([
+        db.prepare(
+          `SELECT COUNT(*) + 1 AS rank FROM runs
+           WHERE ${statusClause}
+             AND (score > ? OR (score = ? AND depth > ?) OR (score = ? AND depth = ? AND created_at < ?))`
+        ).bind(
+          existingOwnedRun.score,
+          existingOwnedRun.score,
+          existingOwnedRun.depth,
+          existingOwnedRun.score,
+          existingOwnedRun.depth,
+          existingOwnedRun.created_at,
+        ),
+        db.prepare('SELECT revision FROM board_meta WHERE id = 1'),
+      ]);
+      const rank = ((rankRes.results?.[0] as unknown as { rank: number } | undefined)?.rank) ?? 1;
+      const rev = ((metaRes.results?.[0] as unknown as { revision: number } | undefined)?.revision) ?? 1;
+      const disp: ReceiptDisposition = rank <= MAX_ENTRIES ? 'ranked_at_commit' : 'verified_unranked';
+      await db.prepare(
+        `INSERT OR IGNORE INTO receipts
+         (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        runId,
+        requestDigest,
+        existingOwnedRun.proof_digest,
+        runId,
+        disp,
+        existingOwnedRun.score,
+        existingOwnedRun.depth,
+        existingOwnedRun.name,
+        rank,
+        rev,
+        now,
+      ).run();
       const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
       return json(
         {
@@ -616,7 +645,49 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           variant: 'v3',
           boardRevision,
           scores,
-          ack: stored ? formatReceiptAck(stored) : {
+          ack: {
+            runId,
+            requestDigest,
+            proofDigest: existingOwnedRun.proof_digest,
+            canonicalRunId: runId,
+            disposition: disp,
+            score: existingOwnedRun.score,
+            depth: existingOwnedRun.depth,
+            name: existingOwnedRun.name,
+            rank,
+            boardRevision,
+          },
+        },
+        200,
+      );
+    }
+
+    // 2. Fast stateless below-cutoff check against the SAME visible board predicate (0ms replay CPU, 0 D1 writes)
+    const tenthVisible = await db
+      .prepare(
+        `SELECT score, depth
+         FROM runs
+         WHERE ${statusClause}
+         ORDER BY score DESC, depth DESC, created_at ASC
+         LIMIT 1 OFFSET ?`
+      )
+      .bind(MAX_ENTRIES - 1)
+      .first<{ score: number; depth: number }>();
+
+    if (
+      tenthVisible &&
+      (claimedScore < tenthVisible.score ||
+        (claimedScore === tenthVisible.score && claimedDepth <= tenthVisible.depth))
+    ) {
+      const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
+      return json(
+        {
+          proto: 2,
+          global: true,
+          variant: 'v3',
+          boardRevision,
+          scores,
+          ack: {
             runId,
             requestDigest,
             proofDigest: null,
@@ -639,41 +710,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return json({ proto: 2, error: 'invalid_replay_payload' }, 422);
     }
 
-    // 4. Canonical encoding-independent proof digest + fast duplicate check (0ms replay CPU)
+    // 4. Canonical encoding-independent proof digest + fast stateless duplicate check (0ms replay CPU, 0 D1 writes)
     const proofDigest = await computeProofDigest(simV, seed, decoded);
     const existingByProof = await db
       .prepare('SELECT run_id, name, score, depth FROM runs WHERE proof_digest = ?')
       .bind(proofDigest)
       .first<{ run_id: string; name: string; score: number; depth: number }>();
 
-    if (existingByProof) {
-      const meta = await db
-        .prepare('SELECT revision FROM board_meta WHERE id = 1')
-        .first<{ revision: number }>();
-      const rev = meta?.revision ?? 1;
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO receipts
-           (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
-           VALUES (?, ?, ?, ?, 'duplicate_of_verified', ?, ?, ?, NULL, ?, ?)`
-        )
-        .bind(
-          runId,
-          requestDigest,
-          proofDigest,
-          existingByProof.run_id,
-          existingByProof.score,
-          existingByProof.depth,
-          existingByProof.name,
-          rev,
-          now,
-        )
-        .run();
-
-      const stored = await db
-        .prepare('SELECT * FROM receipts WHERE run_id = ?')
-        .bind(runId)
-        .first<ReceiptRow>();
+    if (existingByProof && existingByProof.run_id !== runId) {
       const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
       return json(
         {
@@ -682,7 +726,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           variant: 'v3',
           boardRevision,
           scores,
-          ack: stored ? formatReceiptAck(stored) : {
+          ack: {
             runId,
             requestDigest,
             proofDigest,
@@ -724,14 +768,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       );
     }
 
-    // 6. Atomic D1 commit (handles concurrent identical-proof & same-runId races safely)
-    await db
-      .prepare(
+    // 6. Single atomic D1 batch transaction:
+    //    inserts run, conditionally archives top-10 replay & bumps board revision,
+    //    records immutable owner receipt (with rank computed over the exact visible board),
+    //    and reads back winner + receipt + standings + revision.
+    const rankSubquery = (alias: string) =>
+      `(SELECT COUNT(*) + 1 FROM runs r2 WHERE ${statusClause} AND (r2.score > ${alias}.score OR (r2.score = ${alias}.score AND r2.depth > ${alias}.depth) OR (r2.score = ${alias}.score AND r2.depth = ${alias}.depth AND r2.created_at < ${alias}.created_at)))`;
+
+    const batchResults = await db.batch([
+      // [0] Insert verified run (UNIQUE(proof_digest) guarantees single canonical winner)
+      db.prepare(
         `INSERT OR IGNORE INTO runs
          (run_id, proof_digest, status, name, score, depth, seed, sim_v, ticks, end_kind, client, played_at, created_at)
          VALUES (?, ?, 'verified', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
+      ).bind(
         runId,
         verification.proofDigest,
         displayName,
@@ -744,97 +794,91 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         clientTag,
         playedAt,
         now,
-      )
-      .run();
-
-    const winner = await db
-      .prepare('SELECT run_id, name, score, depth, created_at FROM runs WHERE proof_digest = ?')
-      .bind(verification.proofDigest)
-      .first<{ run_id: string; name: string; score: number; depth: number; created_at: number }>();
-
-    const isOwner = winner?.run_id === runId;
-    let rank: number | null = null;
-    let disposition: ReceiptDisposition = 'duplicate_of_verified';
-
-    if (isOwner && winner) {
-      const rankRow = await db
-        .prepare(
-          `SELECT COUNT(*) + 1 AS rank
-           FROM runs
-           WHERE status = 'verified'
-             AND (score > ? OR (score = ? AND depth > ?) OR (score = ? AND depth = ? AND created_at < ?))`
-        )
-        .bind(
-          winner.score,
-          winner.score,
-          winner.depth,
-          winner.score,
-          winner.depth,
-          winner.created_at,
-        )
-        .first<{ rank: number }>();
-
-      rank = rankRow?.rank ?? 1;
-      disposition = rank <= MAX_ENTRIES ? 'ranked_at_commit' : 'verified_unranked';
-    }
-
-    const commitStmts: D1PreparedStatement[] = [];
-    if (disposition === 'ranked_at_commit') {
-      commitStmts.push(db.prepare('UPDATE board_meta SET revision = revision + 1 WHERE id = 1'));
-      commitStmts.push(
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO replays (run_id, enc, inputs_b64, created_at)
-             VALUES (?, ?, ?, ?)`
-          )
-          .bind(runId, enc, inputsB64, now),
-      );
-    }
-    commitStmts.push(db.prepare('SELECT revision FROM board_meta WHERE id = 1'));
-    const commitRes = await db.batch(commitStmts);
-    const revResults = (commitRes[commitRes.length - 1]?.results ?? []) as unknown as Array<{
-      revision: number;
-    }>;
-    const revAfterCommit = revResults[0]?.revision ?? 1;
-
-    const canonicalRunId = winner?.run_id ?? runId;
-    const ackScore = winner?.score ?? verification.score;
-    const ackDepth = winner?.depth ?? verification.depth;
-    const ackName = winner?.name ?? displayName;
-
-    await db
-      .prepare(
+      ),
+      // [1] Archive replay blob only if this runId won and ranked in visible top 10
+      db.prepare(
+        `INSERT OR IGNORE INTO replays (run_id, enc, inputs_b64, created_at)
+         SELECT r.run_id, ?, ?, ?
+         FROM runs r
+         WHERE r.run_id = ? AND r.proof_digest = ? AND ${rankSubquery('r')} <= ?`
+      ).bind(enc, inputsB64, now, runId, verification.proofDigest, MAX_ENTRIES),
+      // [2] Bump board revision only if this runId won, had no receipt yet, and ranked in visible top 10
+      db.prepare(
+        `UPDATE board_meta
+         SET revision = revision + 1
+         WHERE id = 1
+           AND EXISTS (
+             SELECT 1 FROM runs r
+             WHERE r.run_id = ? AND r.proof_digest = ?
+               AND NOT EXISTS (SELECT 1 FROM receipts rc WHERE rc.run_id = r.run_id)
+               AND ${rankSubquery('r')} <= ?
+           )`
+      ).bind(runId, verification.proofDigest, MAX_ENTRIES),
+      // [3] Insert immutable receipt for canonical owner run
+      db.prepare(
         `INSERT OR IGNORE INTO receipts
          (run_id, request_digest, proof_digest, canonical_run_id, disposition, score, depth, name, rank, board_revision, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        runId,
-        requestDigest,
-        verification.proofDigest,
-        canonicalRunId,
-        disposition,
-        ackScore,
-        ackDepth,
-        ackName,
-        disposition === 'duplicate_of_verified' ? null : rank,
-        revAfterCommit,
-        now,
-      )
-      .run();
+         SELECT
+           r.run_id,
+           ?,
+           r.proof_digest,
+           r.run_id,
+           CASE WHEN ${rankSubquery('r')} <= ? THEN 'ranked_at_commit' ELSE 'verified_unranked' END,
+           r.score,
+           r.depth,
+           r.name,
+           ${rankSubquery('r')},
+           (SELECT revision FROM board_meta WHERE id = 1),
+           ?
+         FROM runs r
+         WHERE r.run_id = ? AND r.proof_digest = ?`
+      ).bind(requestDigest, MAX_ENTRIES, now, runId, verification.proofDigest),
+      // [4] Read canonical winner by proof_digest
+      db.prepare('SELECT run_id, name, score, depth FROM runs WHERE proof_digest = ?').bind(verification.proofDigest),
+      // [5] Read persisted owner receipt (if this runId won)
+      db.prepare('SELECT * FROM receipts WHERE run_id = ?').bind(runId),
+      // [6] Read visible top board
+      db.prepare(
+        `SELECT run_id, name, score, depth, seed, status, played_at, created_at
+         FROM runs
+         WHERE ${statusClause}
+         ORDER BY score DESC, depth DESC, created_at ASC
+         LIMIT ?`
+      ).bind(MAX_ENTRIES),
+      // [7] Read current board revision
+      db.prepare('SELECT revision FROM board_meta WHERE id = 1'),
+    ]);
 
-    const finalReceipt = await db
-      .prepare('SELECT * FROM receipts WHERE run_id = ?')
-      .bind(runId)
-      .first<ReceiptRow>();
+    const winner = (batchResults[4]?.results?.[0] as unknown as {
+      run_id: string;
+      name: string;
+      score: number;
+      depth: number;
+    } | undefined) ?? null;
+    const finalReceipt = (batchResults[5]?.results?.[0] as unknown as ReceiptRow | undefined) ?? null;
+    const topRows = ((batchResults[6]?.results ?? []) as unknown as RunRow[]).map(formatRunRow);
+    const boardRevision =
+      ((batchResults[7]?.results?.[0] as unknown as { revision: number } | undefined)?.revision) ?? 1;
+    const scores = topRows.length > 0 ? topRows : DEFAULT_SCORES.map((s) => ({ ...s }));
 
-    if (finalReceipt && finalReceipt.request_digest !== requestDigest) {
-      return json({ proto: 2, error: 'run_id_conflict' }, 409);
+    if (finalReceipt) {
+      if (finalReceipt.request_digest !== requestDigest) {
+        return json({ proto: 2, error: 'run_id_conflict' }, 409);
+      }
+      return json(
+        {
+          proto: 2,
+          global: true,
+          variant: 'v3',
+          boardRevision,
+          scores,
+          ack: formatReceiptAck(finalReceipt),
+        },
+        201,
+      );
     }
 
-    const { scores, boardRevision } = await queryTopBoard(db, verifiedOnly);
-    const httpStatus = disposition === 'duplicate_of_verified' ? 200 : 201;
-
+    // Lost a concurrent identical-proof race -> return stateless duplicate_of_verified receipt
     return json(
       {
         proto: 2,
@@ -842,22 +886,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         variant: 'v3',
         boardRevision,
         scores,
-        ack: finalReceipt
-          ? formatReceiptAck(finalReceipt)
-          : {
-              runId,
-              requestDigest,
-              proofDigest: verification.proofDigest,
-              canonicalRunId,
-              disposition,
-              score: ackScore,
-              depth: ackDepth,
-              name: ackName,
-              rank: disposition === 'duplicate_of_verified' ? null : rank,
-              boardRevision: revAfterCommit,
-            },
+        ack: {
+          runId,
+          requestDigest,
+          proofDigest: verification.proofDigest,
+          canonicalRunId: winner?.run_id ?? runId,
+          disposition: 'duplicate_of_verified' as ReceiptDisposition,
+          score: winner?.score ?? verification.score,
+          depth: winner?.depth ?? verification.depth,
+          name: winner?.name ?? displayName,
+          rank: null,
+          boardRevision,
+        },
       },
-      httpStatus,
+      200,
     );
   } catch {
     return json({ proto: 2, error: 'write_failed' }, 500);

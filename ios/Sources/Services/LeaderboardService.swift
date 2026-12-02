@@ -375,15 +375,17 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
             let encoded = try JSONEncoder().encode(record)
             let all = listPendingRunsUnlocked().filter { $0.runId != record.runId }
 
-            // Cap rejected entries first (oldest playedAt first)
+            var evictIds = Set<String>()
+
+            // 1. Plan rejected trimming beyond maxRejectedFiles (oldest playedAt first)
             let rejected = all.filter { $0.state == .rejected }.sorted { $0.playedAt < $1.playedAt }
             if rejected.count > Self.maxRejectedFiles {
                 for drop in rejected.prefix(rejected.count - Self.maxRejectedFiles) {
-                    try? FileManager.default.removeItem(at: pendingFileURL(for: drop.runId))
+                    evictIds.insert(drop.runId)
                 }
             }
 
-            let remaining = listPendingRunsUnlocked().filter { $0.runId != record.runId }
+            let remaining = all.filter { !evictIds.contains($0.runId) }
             var totalBytes = encoded.count
             var sizes: [String: Int] = [:]
             for r in remaining {
@@ -409,17 +411,22 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
                     }
                 for cand in evictable {
                     if count < Self.maxPendingFiles && totalBytes <= Self.maxPendingBytes { break }
-                    try? FileManager.default.removeItem(at: pendingFileURL(for: cand.runId))
+                    evictIds.insert(cand.runId)
                     totalBytes -= sizes[cand.runId] ?? 0
                     count -= 1
                 }
             }
 
+            // Refuse without deleting anything if replacement still cannot fit
             guard count < Self.maxPendingFiles && totalBytes <= Self.maxPendingBytes else {
                 return false
             }
 
+            // Write replacement atomically FIRST, then delete planned evictions so a write error loses nothing
             try encoded.write(to: pendingFileURL(for: record.runId), options: .atomic)
+            for id in evictIds {
+                try? FileManager.default.removeItem(at: pendingFileURL(for: id))
+            }
             return true
         } catch {
             return false
@@ -464,7 +471,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
 
     @discardableResult
     public func finalizePendingRunForUpload(runId: String, initials: String) -> PendingRunRecord? {
-        guard var existing = getPendingRun(runId) else { return nil }
+        guard var existing = getPendingRun(runId), existing.state == .awaitingInitials else { return nil }
         let cleanName = Self.sanitizeInitials(initials, padToThree: true)
         let digest = ReplayCodec.computeRequestDigest(
             runId: existing.runId,

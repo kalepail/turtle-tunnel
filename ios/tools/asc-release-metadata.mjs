@@ -338,8 +338,13 @@ async function step2AppInfoAndCategories() {
     }
   }
 
-  // App Info Localization (en-US)
-  const locs = (infosRes.json?.included || []).filter((x) => x.type === 'appInfoLocalizations');
+  // App Info Localization (en-US) — scoped strictly to the selected appInfo's relationships
+  const appInfoLocIds = new Set(
+    (appInfo.relationships?.appInfoLocalizations?.data || []).map((x) => x.id)
+  );
+  const locs = (infosRes.json?.included || []).filter(
+    (x) => x.type === 'appInfoLocalizations' && (appInfoLocIds.size === 0 || appInfoLocIds.has(x.id))
+  );
   const enLoc = locs.find((l) => l.attributes?.locale === LOCALE);
   if (!enLoc) {
     record('errors', 'AppInfoLocalization', `No ${LOCALE} appInfoLocalization found`);
@@ -425,10 +430,17 @@ async function step4And5VersionAndLocalization() {
     return null;
   }
 
+  const EDITABLE_STATES = new Set([
+    'PREPARE_FOR_SUBMISSION',
+    'DEVELOPER_REJECTED',
+    'REJECTED',
+    'METADATA_REJECTED',
+  ]);
   const versions = versRes.json?.data || [];
-  const version = versions.find((v) => v.attributes?.appStoreState === 'PREPARE_FOR_SUBMISSION') || versions[0];
+  const version = versions.find((v) => EDITABLE_STATES.has(v.attributes?.appStoreState));
   if (!version) {
-    record('errors', 'AppStoreVersion', 'No editable iOS appStoreVersion found');
+    const states = versions.map((v) => `${v.attributes?.versionString}(${v.attributes?.appStoreState})`).join(', ') || 'none';
+    record('warnings', 'AppStoreVersion', `No editable iOS appStoreVersion found (existing: ${states}); skipping version metadata`);
     return null;
   }
   console.log(`Editable iOS version: id=${version.id}, current versionString=${version.attributes.versionString}, state=${version.attributes.appStoreState}`);
@@ -450,8 +462,13 @@ async function step4And5VersionAndLocalization() {
     }
   }
 
-  // 5. Version Localization (en-US)
-  const locs = (versRes.json?.included || []).filter((x) => x.type === 'appStoreVersionLocalizations');
+  // 5. Version Localization (en-US) — scoped strictly to the selected version's relationships
+  const verLocIds = new Set(
+    (version.relationships?.appStoreVersionLocalizations?.data || []).map((x) => x.id)
+  );
+  const locs = (versRes.json?.included || []).filter(
+    (x) => x.type === 'appStoreVersionLocalizations' && (verLocIds.size === 0 || verLocIds.has(x.id))
+  );
   const enLoc = locs.find((l) => l.attributes?.locale === LOCALE);
   if (!enLoc) {
     record('errors', 'AppStoreVersionLocalization', `No ${LOCALE} localization found`);
@@ -476,7 +493,11 @@ async function step4And5VersionAndLocalization() {
     }
   }
 
-  const reviewDetail = (versRes.json?.included || []).find((x) => x.type === 'appStoreReviewDetails') || null;
+  const reviewDetailId = version.relationships?.appStoreReviewDetail?.data?.id;
+  const reviewDetail =
+    (versRes.json?.included || []).find(
+      (x) => x.type === 'appStoreReviewDetails' && (!reviewDetailId || x.id === reviewDetailId)
+    ) || null;
   return { version, enLoc, reviewDetail };
 }
 

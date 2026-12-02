@@ -884,6 +884,50 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertEqual(service.loadLocalHighScores().first?.name, "KLP")
         XCTAssertEqual(service.loadGlobalCacheMeta().boardRevision, 5)
     }
+
+    @MainActor
+    func testSeedChangeWhilePausedKeepsRecorderActiveAndDepthTiebreakQualifies() {
+        let suiteName = "com.tinyanvil.terrapintunnel.seedpause.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("terrapin-seedpause-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let service = LeaderboardService(userDefaults: testDefaults, storageDirectory: tempDir)
+        let top10 = (0..<10).map { i in
+            HighScoreEntry(name: "P\(i)A", score: 50_000 - i * 1_000, depth: 500, seed: "TERRAPIN-01")
+        }
+        service.saveLocalHighScores(top10)
+        service.saveGlobalCacheMeta(GlobalCacheMeta(
+            boardRevision: 3,
+            fetchedAt: Int64(Date().timeIntervalSince1970 * 1000.0)
+        ))
+        service.updatePersonalBest(PersonalBestRecord(
+            name: "ME1",
+            score: 99_999,
+            depth: 3780,
+            seed: "TERRAPIN-01",
+            playedAt: Int64(Date().timeIntervalSince1970 * 1000.0)
+        ))
+
+        let coord = GameCoordinator(
+            userDefaults: testDefaults,
+            leaderboard: service,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+
+        // 1. Seed change while paused must arm the RunRecorder for the resumed run
+        coord.resetGame(targetState: .paused, seed: "TERRAPIN-04")
+        XCTAssertTrue(coord.recorder.active, "Paused reset must keep RunRecorder armed")
+        XCTAssertEqual(coord.recorder.seed, "TERRAPIN-04")
+
+        // 2. Depth tiebreak at 10th-place score (41,000 pts, depth 500)
+        XCTAssertFalse(coord.qualifiesForHighScorePrompt(scoreVal: 41_000, depthVal: 500))
+        XCTAssertTrue(coord.qualifiesForHighScorePrompt(scoreVal: 41_000, depthVal: 501), "Tying 10th place on score with greater depth must qualify")
+    }
 }
 
 // MARK: - Async Mock URLProtocol for Concurrent Out-of-Order Request Tests
