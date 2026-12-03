@@ -49,7 +49,7 @@ if (!sawMode) {
 // Target metadata specification
 const TARGET = {
   app: {
-    contentRightsDeclaration: 'USES_THIRD_PARTY_CONTENT',
+    contentRightsDeclaration: 'DOES_NOT_USE_THIRD_PARTY_CONTENT',
   },
   categories: {
     primaryCategory: 'GAMES',
@@ -129,11 +129,25 @@ const TARGET = {
     contactEmail: 'hi@tinyanvil.com',
     demoAccountRequired: false,
     notes: [
-      'No login, account, or demo credentials are required to play Terrapin Tunnel.',
-      'Audio/SFX starts OFF by design: toggle "[ ] SFX: OFF" on the CRT title screen or press the cabinet bezel SFX button to enable sound effects and chiptune music.',
-      'All 14 deterministic cavern seeds are fully playable offline.',
-      'The optional 3-letter arcade leaderboard submits a score and 3-character initials to https://terrapin.tyler.link/api/scores only when the player chooses to submit after a run.',
-      'Supports touch, MFi/Bluetooth game controllers, hardware keyboards, and adaptive iPhone, iPad, and iPhone Duo layouts.',
+      'Guideline 2.1 New App Submission Details:',
+      '',
+      '1. Physical Device Screen Recording:',
+      'Attached in App Review Attachments (captured on a physical iPhone running the latest iOS), beginning from launching Terrapin Tunnel on the Home Screen and demonstrating audio toggle, gameplay, CRT phosphor/settings controls, and the Game Over / high-score flow. The app has no account registration, login, paid content, or in-app purchases. The only player-entered text is optional 3-letter arcade initials for top-10 scores, which are strictly filtered against a profanity blocklist on-device and server-side and can be moderated/hidden server-side.',
+      '',
+      '2. Purpose & Target Audience:',
+      'Terrapin Tunnel is a free retro CRT-styled ASCII arcade flyer for casual and arcade players of all ages (4+). Players pilot an ASCII flying turtle up through 9 subterranean caverns (3,780m) to reach the Big Sky, chasing high scores across 14 deterministic cave seeds. It delivers a focused, ad-free, offline-first arcade experience with zero accounts or monetization.',
+      '',
+      '3. Setup & Accessing Main Features:',
+      'No login, demo credentials, or sample files are required. Launch the app and tap the CRT screen (or "[ NEW RUN ]") to fly immediately by dragging on screen, using an MFi/Bluetooth controller, or using a hardware keyboard. Audio/SFX starts OFF by design; tap "[ ] SFX: OFF" on the title screen or press the cabinet bezel SFX button to enable sound effects and chiptune music. Cabinet bezel controls provide PAUSE, MODE (RGB / P31 green / P39 amber-green CRT phosphor), AUTO (autopilot demo), SEED (cycle all 14 deterministic cavern seeds), and SET (settings overlay). Qualifying runs on verified seeds prompt for optional 3-letter initials; offline runs queue locally and sync automatically when back online.',
+      '',
+      '4. External Services, Tools, & Platforms:',
+      'Core gameplay runs 100% locally and offline using native Apple frameworks (Swift, Metal, AVFoundation, CoreHaptics, GameController) with no third-party SDKs, ads, analytics, payment processors, authentication providers, or AI services. The only external service is our first-party leaderboard API (https://terrapin.tyler.link/api/scores) hosted on Cloudflare Pages Functions + Cloudflare D1, which serves the global top-10 arcade board and deterministically replays submitted runs to verify fair play. Privacy and support pages are hosted on the same domain.',
+      '',
+      '5. Regional Differences:',
+      'None. Terrapin Tunnel functions identically across all regions and territories with no region-specific features, content, or restrictions.',
+      '',
+      '6. Regulated Industry / Protected Third-Party Material:',
+      'Not applicable. Terrapin Tunnel does not operate in a regulated industry and does not include protected third-party IP. All source code, ASCII artwork, sound effects, and soundtrack music tracks are original works with full commercial ownership and distribution rights held by Tiny Anvil, LLC.',
     ].join('\n'),
   },
   betaLocalization: {
