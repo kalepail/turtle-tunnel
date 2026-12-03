@@ -44,12 +44,14 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
   - **Acceptance criteria (real device, NOT CPU `renderMs` alone):**
     - Record `window.__TERRAPIN__.getState().renderer` (`webgl2` vs `canvas2d`), `frameDtMs` (`avg`, `p95`, `max`, `slow20`), and `renderMs`.
     - Target: `frameDtMs.p95 <= 17.5 ms` (60 Hz) / `<= 9.0 ms` (120 Hz) and `slow20 === 0` during Zone 3+ and `[T]` Turbo.
-- [ ] **Measure sustained 5-minute mobile thermal behavior (iOS Safari & Android Chrome)**
-  - Current DPR caps (`src/main.ts`): `2.5x` (`cssW <= 480`), `1.5x` (`> 1.8M` CSS px), `2.0x` otherwise.
-  - Verify the 5-tap GPU CRT fragment shader + 60/120 Hz loop avoids thermal throttling over 5 minutes.
-  - **Caution:** Do not auto-step DPR mid-run without care—changing DPR triggers a synchronous 3-pass GL atlas rebake (`282` `fillText` + `3` `getImageData` readbacks) and FBO reallocation. Shedding the CRT post-pass first is much cheaper and hitch-free.
+- [ ] **Measure sustained 5–10 minute thermal & battery impact (Mobile Web + Native iOS, and future Android)**
+  - **Mobile Web (iOS Safari & Android Chrome):** Current DPR caps (`src/main.ts`): `2.5x` (`cssW <= 480`), `1.5x` (`> 1.8M` CSS px), `2.0x` otherwise. Verify the 5-tap GPU CRT fragment shader + 60/120 Hz loop avoids thermal throttling and excessive battery drain over 5–10 minutes.
+    - *Caution:* Do not auto-step DPR mid-run without care—changing DPR triggers a synchronous 3-pass GL atlas rebake (`282` `fillText` + `3` `getImageData` readbacks) and FBO reallocation. Shedding the CRT post-pass first is much cheaper and hitch-free.
+  - **Native iOS / iPadOS (Xcode Instruments — Energy Log & Metal System Trace):** Measure battery drain (%/10 min), GPU frame time, and `ProcessInfo.thermalState` across sustained 120 Hz ProMotion vs. 60 Hz runs (`SCAN: ON` vs. `OFF`, `SFX` + `CoreHaptics` active) and verify low idle draw under the existing 15–20 Hz `CAFrameRateRange` pause/attract throttle (`ios/Sources/App/GameCoordinator.swift`).
+    - Evaluate adding a `ProcessInfo.thermalStateDidChangeNotification` / Low Power Mode listener to gracefully cap `120 Hz → 60 Hz` or shed the Metal CRT post-pass under `.serious` / `.critical` thermal load.
+  - **Future Native Android:** Mirror the same 5–10 min thermal/battery pass with Android Studio Energy Profiler / Perfetto and wire `PowerManager.ThermalStatusListener` + Android Game Mode API (`GameManager`).
 - [ ] **Interactive Firefox (Gecko) & Android WebView WebGL2 verification**
-  - Note: `failIfMajorPerformanceCaveat: true` did **not** reject SwiftShader in headless Chrome 158 (software GL still ran on `webgl2` while 30%+ of frames missed 20 ms). Confirm real Firefox & Android WebView behavior and add a runtime frame-pacing watchdog (see §4).
+  - Note: `failIfMajorPerformanceCaveat: true` did **not** reject SwiftShader in headless Chrome 158 (software GL still ran on `webgl2` while 30%+ of frames missed 20 ms). Confirm real Firefox & Android WebView behavior and verify the shipped runtime frame-pacing watchdog (§4) sheds CRT / steps DPR cleanly if software GL is hit.
 
 ---
 
@@ -61,7 +63,7 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
 
 - [?] **Decide whether to keep current V3 vertical responsiveness or add pointer airbrake resistance**
   - **Actual current kinematics (corrected):** Controls are **not** symmetric 1:1 across modes:
-    - Pointer: `320 cols/s` lateral X, `220 rows/s` vertical Y (`src/game-core.ts:50-51, 1476-1479`), plus `1.05×` tablet gain and `offset`-mode arrival easing.
+    - Pointer: `320 cols/s` lateral X (`POINTER_MAX_VX`), `220 rows/s` vertical Y (`POINTER_MAX_VY` in `src/game-core.ts`), plus `1.05×` tablet gain and `offset`-mode arrival easing.
     - Keyboard: `46 cols/s` X, `30 rows/s` up, `Math.max(30, speed * 1.1)` down (symmetric `30/30` through Zones 1–7; faster downward only past ~3,254 m / Zone 8 or during Turbo).
     - Note: Zone 2 adds `WATER` currents, Zone 3 unlocks static lasers/turrets/seekers, and first-loop `SWEEP_LASER` unlocks in **Zone 4** (not Zone 3).
   - **Option 1 — Keep V3 controls as baseline (recommended default):** Fast lateral sweeps (`320 cols/s` crosses the screen in ~0.15 s) account for much of Zone 1 collection anyway; Zone 1 generosity naturally fades once Zone 2–4 speeds and hazards kick in.
@@ -84,20 +86,21 @@ Origin: Playtester reported Zone 3+ dropping to 30–40 FPS and heavy chugging d
 - [?] **Architecture constraints to settle before prototyping:**
   - **Arena generation & scroll:** `openCorridor` does not exist yet (only `openSky`). Freeze distance & row-scroll score inside the arena (with a boss timeout) so stalling can't farm infinite score or advance zones mid-fight; isolate boss RNG onto its own stream derived from `seedUint32` so corridor suppression doesn't scramble post-boss terrain.
   - **Verification & solver contract:** `scripts/verify-seeds.ts` runs strict zero-power-up (`ignorePowerups: true`) clears. Mandatory rocket pickups break strict verification unless either (a) the boss retreats on timeout (kills are bonus) or (b) boss rockets are treated as non-powerup arena triggers, AND both `SkilledSolver` and live `HumanAutopilot` (`AI: ON`) model boss shots & rocket collection.
-  - **Renderer deduplication first:** Both `renderer.ts` and `webgl-renderer.ts` currently duplicate ~600 lines of scene drawing. Extract a shared draw-list layer before building boss visuals/animations once.
+  - **Cross-platform sim & render parity:** Web renderer deduplication is already complete (`src/scene-draw.ts`), but any boss mode must also maintain parity with native iOS (`ios/Sources/Core/TerrapinSim.swift`, `ios/Sources/Render/SceneDraw.swift`) and future native Android.
 - [ ] **Throwaway prototype path (if greenlit):** Single Zone 3 boss behind `?boss=1` (excluded from leaderboard submission), tested with a full manual run (not `?start=` safe-intro rows).
 
 ---
 
 ## 3. Measurement & Telemetry Backlog
 
-- [ ] **Real-device performance matrix (delivered `frameDtMs` + `renderMs` + backend)**
-  - Test `?seed=TERRAPIN-04&start=840&autoplay=1` (Zone 3 Turbo at ~885 m) AND uninterrupted manual runs across:
+- [ ] **Real-device performance, thermal & battery matrix (delivered `frameDtMs` + `renderMs` + backend + energy)**
+  - Test `?seed=TERRAPIN-04&start=840&autoplay=1` (Zone 3 Turbo at ~885 m) AND uninterrupted 5–10 min manual runs across:
     - Playtester's device/browser
-    - Mid-range Android phone (Chrome + WebView)
+    - Native iOS / iPadOS (60 Hz iPhone + 120 Hz ProMotion iPhone/iPad via `PerfTelemetry` & Xcode Energy/Metal Instruments)
+    - Mid-range Android phone (Chrome + WebView; plus native Android Profiler once built)
     - Older iPhone / iPad (iOS Safari)
     - Windows laptop (Chrome, Edge, Firefox)
-    - 120 Hz ProMotion MacBook / iPhone
+    - 120 Hz ProMotion MacBook (Web)
 - [x] **Opt-in live perf HUD (`?perf=1`)**
   - Implemented (`src/main.ts`, `src/styles.css`): Displays `backend`, `FPS` (from `frameDtMs`), `DPR`, `frameDtMs p95/slow20`, `renderMs p95`, active `particles`, and `SCAN`/watchdog state at ~4 Hz via `textContent` with zero overhead when absent.
 - [x] **Local playtest gameplay metrics**
@@ -143,7 +146,30 @@ Full findings, prior-art citations, and measurements recorded in [docs/performan
 
 ---
 
-## 5. Dropped (Evaluated & Rejected)
+## 5. Platform & Distribution Backlog (iOS / Android)
+
+- [ ] **Apple Game Center & Apple Games integration (iOS/iPadOS)**
+  - Current state: No `GameKit` import or Game Center entitlement in `ios/project.yml` / `ios/Sources/App/Info.plist`; native iOS currently uses only the custom cross-platform replay-verified leaderboard (`https://terrapin.tyler.link/api/scores` via `ios/Sources/Services/LeaderboardService.swift`), though `GameController` (Bluetooth/MFi), `CoreHaptics`, and 120 Hz Metal rendering are already wired up.
+  - Enable the Game Center capability/entitlement on App ID `com.tinyanvil.terrapintunnel` and in `ios/project.yml`.
+  - Import `GameKit`, authenticate `GKLocalPlayer.local` non-blockingly on launch (preserving instant offline play when signed out), and expose a Game Center dashboard trigger (e.g., inside `SYS` or via `GKAccessPoint` without obstructing the CRT viewport).
+  - Configure Game Center leaderboards in App Store Connect and mirror verified human scores alongside `terrapin.tyler.link/api/scores` (keeping `AI: ON` / autopilot runs excluded).
+  - Define and wire Game Center achievements & Apple Games challenges (e.g., biome milestones, first 3,780 m Big Sky summit clear, streak/turbo feats).
+- [ ] **Native Android app & Google Play distribution**
+  - Product direction: Keep the web app (`https://terrapin.tyler.link`) lean and instantly playable in-browser while directing mobile players toward native apps (iOS live now, Android next).
+  - Current state: Native builds are iOS & iPadOS only (`TARGETED_DEVICE_FAMILY: "1,2"`, iOS 17+, `SUPPORTS_MACCATALYST: NO` in `ios/project.yml`); Android currently has mobile browser support only.
+  - Scope & build a native Android target (Kotlin + OpenGL ES/Vulkan) with deterministic simulation parity against `public/seeds.json`, replay-verified `https://terrapin.tyler.link/api/scores` sync with durable offline queue, offline play, hardware gamepad (`InputDevice`) & haptics (`VibrationEffect`) support, and Android Game Mode / thermal throttling hooks.
+  - Once live on Google Play, mirror the iOS web funnel (`btnAppStore` / `btnMobAppStore` in `index.html`) with an Android/Google Play install CTA for Android browsers.
+- [ ] **Google Play Games Services (PGS v2) integration (Android equivalent of Apple Game Center)**
+  - Integrate Play Games Services SDK v2 (`com.google.android.gms:play-services-games-v2`) with non-blocking silent sign-in on launch and clean offline/non-GMS fallback (no sign-in wall for local play).
+  - Configure Play Games Console leaderboards and mirror verified human scores alongside `https://terrapin.tyler.link/api/scores` (keeping `AI: ON` / autopilot runs excluded).
+  - Define and wire Play Games achievements matching the iOS Game Center milestone catalog (biome milestones, first 3,780 m Big Sky summit clear, streak/turbo feats) and expose a Play Games dashboard trigger inside `SYS`.
+  - Evaluate Google Play Games on PC keyboard/controller eligibility once the core Android app is stable.
+
+---
+
+## 6. Dropped (Evaluated & Rejected)
+
+- **Offline PWA Service Worker for web (`terrapin.tyler.link`):** Dropped. Web is intentionally kept lean as an instant-play browser experience that funnels mobile users toward the native iOS (and upcoming native Android) apps; a service worker adds cache-invalidation complexity for offline capabilities that belong in the native builds.
 
 - **WebGPU renderer backend (5/5 unanimous rejection — Dec 1, 2026):** Dropped. Scene workload is ~1,100–1,700 instanced quads (~60 KB/frame) in 2–5 draw calls (`render.p95 = 0.2 ms` CPU in WebGL2); GPU cost is fill rate (API-identical). Adding WebGPU would introduce a 3rd backend, WGSL parity, async boot init, and device-loss complexity for ~0 FPS gain. See [docs/performance-and-input-audit.md](./docs/performance-and-input-audit.md#5-explicitly-rejected-optimizations-55-unanimous).
 - **Making `touchstart` / `touchmove` passive:** Dropped. Non-passive `touchstart` `preventDefault()` + `touch-action: none` is load-bearing on iOS Safari to suppress the magnifying loupe, selection callout, and double-tap zoom.
