@@ -56,7 +56,7 @@ const TARGET = {
     preferredSubcategories: ['GAMES_ARCADE', 'GAMES_ACTION', 'GAMES_CASUAL'],
   },
   appInfoLocalization: {
-    subtitle: 'Retro ASCII CRT Arcade Flyer',
+    subtitle: 'Offline Retro ASCII Arcade',
     privacyPolicyUrl: 'https://terrapin.tyler.link/privacy',
   },
   ageRating: {
@@ -103,23 +103,37 @@ const TARGET = {
   },
   versionLocalization: {
     description: [
-      'Pilot an ASCII flying turtle up through nine subterranean caverns to breach the Big Sky at 3,780 meters.',
+      'A retro arcade game drawn in ASCII characters on a glowing CRT screen. Steer a flying turtle up nine caves, dodging stalactites, drones, sweeping lasers, turret fire, and homing missiles as the scroll speeds up and the walls close in.',
       '',
-      'Terrapin Tunnel is a pure retro CRT arcade flyer built for precision dodging and high-score chasing. Thread tight cave shafts, weave past homing missiles and sweeping lasers, collect speed boosts, and climb from the deep magma core all the way to open sky.',
+      'One hit ends the run unless you are carrying a shield. Open sky is 3,780 meters up, about four minutes for a clean climb.',
       '',
-      'HIGHLIGHTS',
-      '• 9 Subterranean Biomes: Ascend 3,780m through nine distinct caverns, hazards, and shifting phosphor atmospheres until you reach the Big Sky.',
-      '• 120 Hz Metal CRT Renderer: Authentic scanlines, phosphor glow, subtle curvature, and crisp ASCII glyph rendering at up to 120 fps.',
-      '• Classic Phosphor Modes: Switch anytime between full RGB, vintage green P31, and long-persistence P39 CRT phosphors.',
-      '• Tactile Core Haptics: Custom haptic feedback tuned to thruster pulses, near-misses, pickups, and impacts.',
-      '• Play Your Way: Responsive touch controls plus full hardware game controller and keyboard support.',
-      '• 14 Deterministic Offline Seeds: Practice and master 14 handcrafted cave seeds completely offline—every run on a seed shares the exact layout.',
-      '• Adaptive Layouts: Tailored cabinet and screen proportions across iPhone, iPad, and native iPhone Duo poses.',
-      '• Optional 3-Letter Arcade Leaderboard: Post your initials to the global high-score board when you want, or play 100% offline.',
-      '• Zero Distractions: No ads, no in-app purchases, and no accounts required.',
+      'WHAT YOU DO',
+      '• Thread tight cave shafts, slip past drones and turret bolts for CLOSE SHAVE bonuses, and duck into side alcoves for high-value relics.',
+      '• Bait homing missiles into walls, laser beams, enemies, or each other to score extra points and extend your combo.',
+      '• Chain stars, gems, and relics up to a x5 multiplier, or stack 2X OVERDRIVE to push bonuses to x10.',
+      '• Grab five power-ups along the climb: TURBO SHELL smashes straight through boulders, turrets, and missiles; SHELL SHIELD absorbs one hit; CHRONO DRIFT slows the cave down; STAR MAGNET pulls treasure in; 2X OVERDRIVE doubles your score.',
+      '',
+      'NINE CAVES TO OPEN SKY',
+      'Moss Grotto, Crystal Aquifer, Ancient Ruins, Sunken Clockwork, Magma Chimney, Glacial Rift, Bio Abyss, Astral Void, and Solar Corona. Each zone adds new trouble: patrol drones, cross-currents, pulsing laser gates, sweeping beams, seeker pods, and gravity rifts. Break through Solar Corona and you keep flying out into open sky and deep space.',
+      '',
+      'When you crash, the game tells you exactly how. IMPALED ON STALACTITE. VAPORIZED BY LASER GATE.',
+      '',
+      'SEEDS AND HIGH SCORES',
+      '• 14 ranked cave seeds. Each seed builds the exact same cavern layout every run so you can learn a route and beat your best.',
+      '• Every ranked seed is proven beatable start-to-summit by a no-power-up solver.',
+      '• Post your initials to the global top 10. Our server replays every submitted run before it counts.',
+      '• Runs finished offline are saved on-device and sync automatically when you reconnect.',
+      '',
+      'ON IPHONE AND IPAD',
+      '• Up to 120 fps on ProMotion displays, with CRT scanlines and three screen colors: full RGB, green phosphor, and amber.',
+      '• Haptics on pickups, near misses, missile locks, smashes, shield breaks, and crashes.',
+      '• Play with touch, game controller, or hardware keyboard.',
+      '• Sound and music start switched off. Tap SFX to turn them on.',
+      '• Turn on AI in settings to watch the autopilot fly any cave.',
+      '• No ads or in-app purchases, and you never sign in.',
     ].join('\n'),
-    keywords: 'turtle,cave,shmup,dodge,missile,laser,pixel,8bit,chiptune,score,leaderboard,gamepad,120hz,indie',
-    promotionalText: 'Pilot an ASCII flying turtle up 9 subterranean caverns to breach the Big Sky. 120 Hz Metal CRT rendering, tactile Core Haptics, and native iPhone Duo poses.',
+    keywords: 'turtle,cave,crt,dodge,flying,missile,laser,controller,wifi,hard,reflex,8bit,chiptune,score,indie,sky',
+    promotionalText: 'Fly an ASCII turtle up nine caves to open sky. Dodge lasers, bait homing missiles into walls, and smash hazards on turbo. Plays offline, no ads.',
     supportUrl: 'https://terrapin.tyler.link/support',
     marketingUrl: 'https://terrapin.tyler.link',
   },
@@ -132,16 +146,16 @@ const TARGET = {
       'Guideline 2.1 New App Submission Details:',
       '',
       '1. Physical Device Screen Recording:',
-      'Attached in App Review Attachments (terrapin-tunnel-demo.mp4, captured on a physical iPhone running the latest iOS), demonstrating the Game Over / global leaderboard view, starting a new run, real-time touch steering, pickups/shields/combos, and biome progression across caverns. The app has no account registration, login, paid content, or in-app purchases. The only player-entered text is optional 1-3 character arcade initials for top-10 scores, which are strictly filtered against a profanity blocklist on-device and server-side and can be moderated/hidden server-side.',
+      'Attached in App Review Attachments (terrapin-tunnel-demo.mp4, captured on a physical iPhone running the latest iOS), demonstrating the Game Over / global leaderboard view, starting a new run, real-time touch steering, pickups/shields/combos, and biome progression across caverns. The app has no account registration, login, paid content, or in-app purchases. The only player-entered text is optional 1-3 character arcade initials for top-10 scores, which are filtered against a profanity blocklist server-side and can be moderated/hidden server-side.',
       '',
       '2. Purpose & Target Audience:',
-      'Terrapin Tunnel is a free retro CRT-styled ASCII arcade flyer for casual and arcade players of all ages (4+). Players pilot an ASCII flying turtle up through 9 subterranean caverns (3,780m) to reach the Big Sky, chasing high scores across 14 deterministic cave seeds. It delivers a focused, ad-free, offline-first arcade experience with zero accounts or monetization.',
+      'Terrapin Tunnel is a free retro CRT-styled ASCII arcade game for casual and arcade players of all ages (4+). Players pilot an ASCII flying turtle up through 9 subterranean caverns (3,780m) to reach the Big Sky, chasing high scores across 14 deterministic cave seeds. It delivers a focused, ad-free, offline-first arcade experience with zero accounts or monetization.',
       '',
       '3. Setup & Accessing Main Features:',
-      'No login, demo credentials, or sample files are required. Launch the app and tap the CRT screen (or "[ NEW RUN ]") to fly immediately by dragging on screen, using an MFi/Bluetooth controller, or using a hardware keyboard. Audio/SFX starts OFF by design; tap "[ ] SFX: OFF" on the title screen or press the cabinet bezel SFX button to enable sound effects and chiptune music. Cabinet bezel controls provide PAUSE, MODE (RGB / P31 green / P39 amber-green CRT phosphor), AUTO (autopilot demo), SEED (cycle all 14 deterministic cavern seeds), and SET (settings overlay). Qualifying runs on verified seeds prompt for optional 3-letter initials; offline runs queue locally and sync automatically when back online.',
+      'No login, demo credentials, or sample files are required. Launch the app and tap the CRT screen (or "[ NEW RUN ]") to fly immediately by dragging on screen, using an MFi/Bluetooth controller, or using a hardware keyboard. Audio/SFX starts OFF by design; tap "[ ] SFX: OFF" on the title screen or toggle SFX inside the top-bar SYS settings sheet to enable sound effects and chiptune music. The top bar provides Pause (||) and SYS (settings sheet for SEED, AI autopilot, CRT color RGB/P31 green/amber, SFX, HAPTIC, and PERF). Qualifying runs on verified seeds prompt for optional 1-3 character initials; offline runs queue locally and sync automatically when back online.',
       '',
       '4. External Services, Tools, & Platforms:',
-      'Core gameplay runs 100% locally and offline using native Apple frameworks (Swift, Metal, AVFoundation, CoreHaptics, GameController) with no third-party SDKs, ads, analytics, payment processors, authentication providers, or AI services. The only external service is our first-party leaderboard API (https://terrapin.tyler.link/api/scores) hosted on Cloudflare Pages Functions + Cloudflare D1, which serves the global top-10 arcade board and deterministically replays submitted runs to verify fair play. Privacy and support pages are hosted on the same domain.',
+      'Core gameplay runs 100% locally and offline using native Apple frameworks (Swift, Metal, AVFoundation, CoreHaptics, GameController) with no third-party SDKs, ads, analytics, payment processors, authentication providers, or AI services. The only external service is our first-party leaderboard API (https://terrapin.tyler.link/api/scores) hosted on Cloudflare Pages Functions + Cloudflare D1, which serves the global top-10 arcade board and deterministically replays submitted runs before ranking. Privacy and support pages are hosted on the same domain.',
       '',
       '5. Regional Differences:',
       'None. Terrapin Tunnel functions identically across all regions and territories with no region-specific features, content, or restrictions.',
@@ -155,7 +169,7 @@ const TARGET = {
     feedbackEmail: 'hi@tinyanvil.com',
     marketingUrl: 'https://terrapin.tyler.link',
     privacyPolicyUrl: 'https://terrapin.tyler.link/privacy',
-    description: 'Pilot an ASCII flying turtle up 9 subterranean caverns to the 3,780m Big Sky. Features 120 Hz Metal CRT rendering (RGB/P31/P39 phosphors), Core Haptics, 14 offline deterministic seeds, touch/controller/keyboard input, and adaptive iPhone/iPad/iPhone Duo layouts.',
+    description: 'Fly an ASCII turtle up nine caves to the 3,780m open sky. Dodge sweeping lasers, bait homing missiles into walls, smash hazards with Turbo Shell, and climb a replay-verified global top 10 across 14 offline seeds. Supports touch, controller, keyboard, haptics, and up to 120 fps.',
   },
 };
 
@@ -363,7 +377,13 @@ async function step2AppInfoAndCategories() {
   if (!enLoc) {
     record('errors', 'AppInfoLocalization', `No ${LOCALE} appInfoLocalization found`);
   } else {
+    const editableInfoStates = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJECTED', 'METADATA_REJECTED']);
+    const infoState = appInfo.attributes?.appStoreState || '';
     const patch = diffFields(enLoc.attributes, TARGET.appInfoLocalization);
+    if (patch.subtitle !== undefined && !editableInfoStates.has(infoState)) {
+      record('warnings', `AppInfoLocalization (${LOCALE})`, `subtitle cannot be edited in state ${infoState}; staged for next version`);
+      delete patch.subtitle;
+    }
     if (Object.keys(patch).length === 0) {
       record('unchanged', `AppInfoLocalization (${LOCALE})`, `subtitle="${enLoc.attributes.subtitle}", privacyPolicyUrl=${enLoc.attributes.privacyPolicyUrl}`);
     } else if (!apply) {

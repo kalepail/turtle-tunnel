@@ -1,7 +1,7 @@
 {
   "name": "Terrapin Tunnel",
   "short_name": "Terrapin",
-  "description": "ASCII CRT arcade flyer. Pilot a flying turtle upward through 9 subterranean biomes to breach the Big Sky.",
+  "description": "Retro ASCII CRT arcade game. Fly a turtle up nine caves to open sky, dodging lasers and baiting homing missiles into walls.",
   "id": "/",
   "start_url": "/",
   "display": "standalone",

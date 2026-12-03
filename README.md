@@ -2,14 +2,14 @@
 
 [![Terrapin Tunnel — ASCII CRT Arcade Flyer](public/og-card.png)](https://terrapin.tyler.link)
 
-An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime dependencies** — play live at [terrapin.tyler.link](https://terrapin.tyler.link). Pilot a flying turtle upward through 8 distinct subterranean biomes and the Solar Corona breach gauntlet—dodging wall turrets, sweeping lasers, environmental currents, and heat-seeking missiles you can bait into walls or enemies—to break out into the Big Sky and drift into Deep Space.
+An ASCII CRT arcade game built with TypeScript, Vite (zero web runtime dependencies), and native Swift/Metal for iOS & iPadOS — play live in your browser at [terrapin.tyler.link](https://terrapin.tyler.link) or download on the [Apple App Store](https://apps.apple.com/app/id6841933990). Fly a turtle up nine caves (Moss Grotto through Solar Corona) — dodging wall turrets, sweeping lasers, and cross-currents, baiting heat-seeking missiles into walls or hazards, and smashing obstacles with Turbo Shell — to break out into open sky at `3,780m` and drift into Deep Space.
 
 ## Controls
 
 - **Keyboard:** `WASD` or Arrow keys to steer with V3 razor-sharp arcade kinematics (`46 cols/s` lateral, `30 rows/s` vertical, `~67ms` ramp, instant opposite-direction snap-reversal, and crisp stop-on-release), `Space` start/pause/resume/restart (`Enter` start/restart, `P`/`Esc` pause), `N` cycle verified seed, `B` toggle live AI solver, `C` phosphor palette, `M` audio.
 - **Mouse / Touch:** Direct 1:1 locked-anchor relative steering everywhere (quick click to grab/ungrab or click-and-drag with desktop mouse; hold-to-drag with multi-touch relay on touchscreens, bottom thumb deck, and landscape rails) with zero acceleration inertia, persistent grab offset with zero regrabs, pixel-1 playfield-edge reversal, true wind/current drift through your grip, and continuous multi-substep swept collision & collectible anti-tunneling.
 - **URL params:**
-  - `?seed=TERRAPIN-07` — play a specific verified seed
+  - `?seed=TERRAPIN-08` — play a specific verified seed
   - `?autoplay=1` — watch the verified legal-input solver (`HumanAutopilot`) fly live (never submits to leaderboard)
   - `?renderer=2d|webgl` — force the Canvas2D glyph-atlas fallback (`2d`) or WebGL2 instanced GPU renderer (`webgl`, default)
   - `?perf=1` — enable the live performance HUD (`backend`, FPS, delivered `frameDtMs`, CPU `renderMs`, particle count)
@@ -30,12 +30,16 @@ An ASCII CRT arcade flyer built with TypeScript, Vite, and **zero runtime depend
 | `src/renderer.ts` | Canvas2D glyph-atlas fallback renderer with 44-row strip caching, phosphor glow scaling, and automatic fallback when WebGL2 is unavailable or disabled via `?renderer=2d`. |
 | `src/palettes.ts` | Phosphor CRT colorways (`RGB` Full Color, `P31` Classic Green, `P39` Amber CRT) and 9 biome palettes. |
 | `src/audio.ts` | Zero-dependency procedural Web Audio synthesizer & looping chiptune / space-drift soundtrack. |
-| `src/leaderboard.ts` | LocalStorage + `/api/scores` global high-score client. |
+| `src/detmath.ts` | Bit-exact IEEE-754 deterministic trig/hypot helpers shared with native Swift (`ios/Sources/Core/DetMath.swift`) for cross-engine replay parity (`SIM_VERSION = 2`). |
+| `src/replay.ts` | Canonical tick-input recorder and compact `tt1` / `tt1+deflate-raw` replay encoder/decoder for server-side fair-play verification. |
+| `src/verified-seeds.ts` | Canonical 14-seed bank matching `public/seeds.json`. |
+| `src/leaderboard.ts` | Durable offline pending-run queue (`localStorage` + `navigator.locks`), backoff sync engine, and `/api/scores` client. |
 | `src/main.ts` | Responsive viewport/cabinet layout (desktop, tablet, phone, iPhone Duo), fixed-timestep rAF loop with world interpolation, dual-mode touch/pointer steering, `?perf=1` / `?renderer=` wiring, and UI controls. |
 | `src/styles.css` | CRT bezel, phosphor scanlines, responsive layout, and touch-deck styles. |
 | `public/` | Static assets copied verbatim to `dist/` (`seeds.json`, `_headers`, icons, OG card, manifest, `robots.txt`, `sitemap.xml`). |
 | `scripts/verify-seeds.ts` | Headless Node verifier proving end-to-end Summit Clears, pointer-path clears (`HumanAutopilot`), and difficulty balance (runs natively on Node 22.18+/24+). |
-| `functions/api/scores.ts` | Typed Cloudflare Pages Function for the KV-backed global leaderboard (`top_scores_v2`) with score/depth plausibility validation. |
+| `functions/api/scores.ts` | Typed Cloudflare Pages Function backed by Cloudflare D1 (`migrations/0001_leaderboard.sql`) that deterministically replays submitted runs before ranking and issues receipt acks for safe offline queue flush. |
+| `ios/` | Native iOS & iPadOS Swift/Metal app (120 Hz ProMotion CRT shader, Core Haptics, GameController, bit-exact `DetMath`/`TerrapinSim`, and durable offline sync queue). |
 
 ## Development, Build & Verification
 
@@ -67,8 +71,9 @@ Production builds output hashed, minified JS/CSS + minified HTML into `dist/`. `
 
 ```bash
 cp wrangler.example.toml wrangler.toml
-wrangler kv namespace create LEADERBOARD
-# Paste the KV namespace ID into wrangler.toml (gitignored)
+wrangler d1 create terrapin-leaderboard-prod
+# Paste the D1 database_id into wrangler.toml (gitignored), then migrate:
+wrangler d1 migrations apply terrapin-leaderboard-prod --remote -y
 npm run deploy
 ```
 
