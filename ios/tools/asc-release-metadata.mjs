@@ -132,7 +132,7 @@ const TARGET = {
       'Guideline 2.1 New App Submission Details:',
       '',
       '1. Physical Device Screen Recording:',
-      'Attached in App Review Attachments (captured on a physical iPhone running the latest iOS), beginning from launching Terrapin Tunnel on the Home Screen and demonstrating audio toggle, gameplay, CRT phosphor/settings controls, and the Game Over / high-score flow. The app has no account registration, login, paid content, or in-app purchases. The only player-entered text is optional 3-letter arcade initials for top-10 scores, which are strictly filtered against a profanity blocklist on-device and server-side and can be moderated/hidden server-side.',
+      'Attached in App Review Attachments (terrapin-tunnel-demo.mp4, captured on a physical iPhone running the latest iOS), demonstrating the Game Over / global leaderboard view, starting a new run, real-time touch steering, pickups/shields/combos, and biome progression across caverns. The app has no account registration, login, paid content, or in-app purchases. The only player-entered text is optional 1-3 character arcade initials for top-10 scores, which are strictly filtered against a profanity blocklist on-device and server-side and can be moderated/hidden server-side.',
       '',
       '2. Purpose & Target Audience:',
       'Terrapin Tunnel is a free retro CRT-styled ASCII arcade flyer for casual and arcade players of all ages (4+). Players pilot an ASCII flying turtle up through 9 subterranean caverns (3,780m) to reach the Big Sky, chasing high scores across 14 deterministic cave seeds. It delivers a focused, ad-free, offline-first arcade experience with zero accounts or monetization.',
