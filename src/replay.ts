@@ -247,19 +247,41 @@ export function encodeReplayTT1(data: CanonicalTickArrays): Uint8Array {
   return new Uint8Array(out);
 }
 
-export function decodeReplayTT1(
+export type ReplayDecodeErrorReason =
+  | 'invalid_base64'
+  | 'unsupported_encoding'
+  | 'inflate_unavailable'
+  | 'inflate_too_large'
+  | 'inflate_failed'
+  | 'raw_too_large'
+  | 'invalid_expected_ticks'
+  | 'empty_or_oversized_raw'
+  | 'reserved_flag_bits'
+  | 'pointer_with_key_bits'
+  | 'opposing_key_axes'
+  | 'invalid_run_length'
+  | 'tick_overflow'
+  | 'truncated_pointer_varint'
+  | 'pointer_coord_oob'
+  | 'tick_underflow';
+
+export type ReplayDecodeResult =
+  | { ok: true; data: CanonicalTickArrays }
+  | { ok: false; reason: ReplayDecodeErrorReason };
+
+export function decodeReplayTT1Detailed(
   bytes: Uint8Array,
   expectedTicks: number,
-): CanonicalTickArrays | null {
+): ReplayDecodeResult {
   if (
     !Number.isInteger(expectedTicks) ||
     expectedTicks < 1 ||
     expectedTicks > MAX_REPLAY_TICKS
   ) {
-    return null;
+    return { ok: false, reason: 'invalid_expected_ticks' };
   }
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_RAW_REPLAY_BYTES) {
-    return null;
+    return { ok: false, reason: 'empty_or_oversized_raw' };
   }
 
   const flags = new Uint8Array(expectedTicks);
@@ -286,38 +308,42 @@ export function decodeReplayTT1(
 
   while (pos < bytes.byteLength) {
     const hdr = bytes[pos++];
-    if ((hdr & FLAG_RESERVED_MASK) !== 0) return null;
+    if ((hdr & FLAG_RESERVED_MASK) !== 0) return { ok: false, reason: 'reserved_flag_bits' };
 
     const f = hdr & 0x1f;
     const isPtr = (f & FLAG_POINTER) !== 0;
     if (isPtr) {
       // Canonical pointer frames must clear keyboard bits
-      if ((f & 0x0f) !== 0) return null;
+      if ((f & 0x0f) !== 0) return { ok: false, reason: 'pointer_with_key_bits' };
     } else {
       // Canonical keyboard frames must cancel opposing axes
-      if ((f & (FLAG_LEFT | FLAG_RIGHT)) === (FLAG_LEFT | FLAG_RIGHT)) return null;
-      if ((f & (FLAG_UP | FLAG_DOWN)) === (FLAG_UP | FLAG_DOWN)) return null;
+      if ((f & (FLAG_LEFT | FLAG_RIGHT)) === (FLAG_LEFT | FLAG_RIGHT)) {
+        return { ok: false, reason: 'opposing_key_axes' };
+      }
+      if ((f & (FLAG_UP | FLAG_DOWN)) === (FLAG_UP | FLAG_DOWN)) {
+        return { ok: false, reason: 'opposing_key_axes' };
+      }
     }
 
     let runLen = 1;
     if ((hdr & FLAG_HAS_RUNLEN) !== 0) {
       runLen = readVarUint();
-      if (runLen < 2) return null;
+      if (runLen < 2) return { ok: false, reason: 'invalid_run_length' };
     }
-    if (tick + runLen > expectedTicks) return null;
+    if (tick + runLen > expectedTicks) return { ok: false, reason: 'tick_overflow' };
 
     let x = 0;
     let y = 0;
     if (isPtr) {
       const zzX = readVarUint();
       const zzY = readVarUint();
-      if (zzX < 0 || zzY < 0) return null;
+      if (zzX < 0 || zzY < 0) return { ok: false, reason: 'truncated_pointer_varint' };
       const dx = (zzX >>> 1) ^ -(zzX & 1);
       const dy = (zzY >>> 1) ^ -(zzY & 1);
       x = prevQx + dx;
       y = prevQy + dy;
       if (x < 0 || x > POINTER_QUANT_MAX || y < 0 || y > POINTER_QUANT_MAX) {
-        return null;
+        return { ok: false, reason: 'pointer_coord_oob' };
       }
       prevQx = x;
       prevQy = y;
@@ -331,8 +357,16 @@ export function decodeReplayTT1(
     }
   }
 
-  if (tick !== expectedTicks) return null;
-  return { ticks: expectedTicks, flags, qx, qy };
+  if (tick !== expectedTicks) return { ok: false, reason: 'tick_underflow' };
+  return { ok: true, data: { ticks: expectedTicks, flags, qx, qy } };
+}
+
+export function decodeReplayTT1(
+  bytes: Uint8Array,
+  expectedTicks: number,
+): CanonicalTickArrays | null {
+  const res = decodeReplayTT1Detailed(bytes, expectedTicks);
+  return res.ok ? res.data : null;
 }
 
 // =============================================================================
@@ -402,11 +436,17 @@ export async function compressDeflateRaw(raw: Uint8Array): Promise<Uint8Array | 
   }
 }
 
-export async function decompressDeflateRawBounded(
+type DecompressResult =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: 'inflate_unavailable' | 'inflate_too_large' | 'inflate_failed' };
+
+async function decompressDeflateRawDetailed(
   compressed: Uint8Array,
   maxBytes = MAX_RAW_REPLAY_BYTES,
-): Promise<Uint8Array | null> {
-  if (typeof DecompressionStream === 'undefined') return null;
+): Promise<DecompressResult> {
+  if (typeof DecompressionStream === 'undefined') {
+    return { ok: false, reason: 'inflate_unavailable' };
+  }
   try {
     const ds = new DecompressionStream('deflate-raw');
     const writer = ds.writable.getWriter();
@@ -423,7 +463,7 @@ export async function decompressDeflateRawBounded(
         total += value.byteLength;
         if (total > maxBytes) {
           await reader.cancel().catch(() => {});
-          return null;
+          return { ok: false, reason: 'inflate_too_large' };
         }
         chunks.push(value);
       }
@@ -435,10 +475,18 @@ export async function decompressDeflateRawBounded(
       out.set(c, offset);
       offset += c.byteLength;
     }
-    return out;
+    return { ok: true, bytes: out };
   } catch {
-    return null;
+    return { ok: false, reason: 'inflate_failed' };
   }
+}
+
+export async function decompressDeflateRawBounded(
+  compressed: Uint8Array,
+  maxBytes = MAX_RAW_REPLAY_BYTES,
+): Promise<Uint8Array | null> {
+  const res = await decompressDeflateRawDetailed(compressed, maxBytes);
+  return res.ok ? res.bytes : null;
 }
 
 export async function encodeReplayForWire(
@@ -452,23 +500,36 @@ export async function encodeReplayForWire(
   return { enc: 'tt1', inputs: bytesToBase64(raw) };
 }
 
+export async function decodeReplayFromWireDetailed(
+  enc: ReplayEncoding,
+  inputsB64: string,
+  expectedTicks: number,
+): Promise<ReplayDecodeResult> {
+  const wireBytes = base64ToBytes(inputsB64, MAX_WIRE_BODY_BYTES);
+  if (!wireBytes) return { ok: false, reason: 'invalid_base64' };
+  let rawBytes: Uint8Array | null;
+  if (enc === 'tt1+deflate-raw') {
+    const inflated = await decompressDeflateRawDetailed(wireBytes, MAX_RAW_REPLAY_BYTES);
+    if (!inflated.ok) return { ok: false, reason: inflated.reason };
+    rawBytes = inflated.bytes;
+  } else if (enc === 'tt1') {
+    if (wireBytes.byteLength > MAX_RAW_REPLAY_BYTES) {
+      return { ok: false, reason: 'raw_too_large' };
+    }
+    rawBytes = wireBytes;
+  } else {
+    return { ok: false, reason: 'unsupported_encoding' };
+  }
+  return decodeReplayTT1Detailed(rawBytes, expectedTicks);
+}
+
 export async function decodeReplayFromWire(
   enc: ReplayEncoding,
   inputsB64: string,
   expectedTicks: number,
 ): Promise<CanonicalTickArrays | null> {
-  const wireBytes = base64ToBytes(inputsB64, MAX_WIRE_BODY_BYTES);
-  if (!wireBytes) return null;
-  let rawBytes: Uint8Array | null;
-  if (enc === 'tt1+deflate-raw') {
-    rawBytes = await decompressDeflateRawBounded(wireBytes, MAX_RAW_REPLAY_BYTES);
-  } else if (enc === 'tt1') {
-    rawBytes = wireBytes.byteLength <= MAX_RAW_REPLAY_BYTES ? wireBytes : null;
-  } else {
-    return null;
-  }
-  if (!rawBytes) return null;
-  return decodeReplayTT1(rawBytes, expectedTicks);
+  const res = await decodeReplayFromWireDetailed(enc, inputsB64, expectedTicks);
+  return res.ok ? res.data : null;
 }
 
 // =============================================================================

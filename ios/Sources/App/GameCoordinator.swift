@@ -1,6 +1,7 @@
 import Foundation
 import MetalKit
 import Network
+import os.log
 import UIKit
 
 // =============================================================================
@@ -71,6 +72,7 @@ private final class DisplayLinkProxy: NSObject {
 @MainActor
 public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate {
     public static let selectedSeedKey = "terrapin_selected_seed"
+    private static let logger = Logger(subsystem: "com.tinyanvil.terrapintunnel", category: "GameCoordinator")
 
     @Published public private(set) var chrome = CabinetChromeState()
 
@@ -364,6 +366,9 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
         if renderer == nil {
             renderer = MetalRenderer(device: device, pixelFormat: mtkView.colorPixelFormat)
+            if renderer == nil {
+                Self.logger.error("MetalRenderer initialization failed for pixelFormat=\(mtkView.colorPixelFormat.rawValue)")
+            }
         }
         startDisplayLinkIfNeeded()
         markRenderDirty()
@@ -693,6 +698,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
                 refreshDisplayedHighScores()
                 syncPendingRunsAsync(forceRetryDue: true)
             } else {
+                Self.logger.error("Failed to finalize completed run for upload run=\(String(completedId.prefix(8)), privacy: .public)")
                 showBanner("STORAGE FULL", sub: "SCORE COULD NOT BE QUEUED")
                 markRenderDirty()
             }
@@ -1727,6 +1733,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         guard activeCompletedRunId == nil else { return }
         let scoreVal = Int(floor(sim.score))
         let depthVal = Int(floor(sim.distance))
+        let overflowed = recorder.overflowed
         let snap = recorder.snapshot()
         let runId = recorder.runId
         let seed = recorder.seed
@@ -1747,7 +1754,12 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             return
         }
 
-        guard let snap, !runId.isEmpty else { return }
+        guard let snap, !runId.isEmpty else {
+            if overflowed {
+                Self.logger.warning("Replay recorder overflowed; skipping global submission seed=\(seed, privacy: .public) score=\(scoreVal) depth=\(depthVal)")
+            }
+            return
+        }
         guard qualifiesForHighScorePrompt(scoreVal: scoreVal, depthVal: depthVal) else { return }
 
         if leaderboard.persistCompletedRunSync(
@@ -1759,10 +1771,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             end: endKind,
             snapshot: snap,
             defaultName: savedInitials,
-            client: "ios-v3"
+            client: LeaderboardService.defaultClientTag
         ) != nil {
             activeCompletedRunId = runId
         } else {
+            Self.logger.error("Failed to persist completed run sync run=\(String(runId.prefix(8)), privacy: .public) score=\(scoreVal)")
             showBanner("STORAGE FULL", sub: "LOCAL RUN COULD NOT BE SAVED")
         }
     }

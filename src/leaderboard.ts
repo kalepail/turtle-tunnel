@@ -92,6 +92,19 @@ export interface SyncAckEvent {
   boardRevision: number;
 }
 
+export interface SyncDiagnosticEvent {
+  kind: 'acked' | 'rejected' | 'retry' | 'missing_receipt' | 'storage_error';
+  runId: string;
+  score: number;
+  depth: number;
+  seed: string;
+  attempts: number;
+  offlineDelayMs: number;
+  status?: number;
+  error: string;
+  detail?: string;
+}
+
 const DEFAULT_SCORES: HighScoreEntry[] = [
   { name: 'TER', score: 4200, depth: 820, seed: 'TERRAPIN-01' },
   { name: 'SHL', score: 2600, depth: 540, seed: 'TERRAPIN-01' },
@@ -549,6 +562,12 @@ function requeueRejectedIfVerifierUpdated(serverVerifier: string | null): void {
   const rejected = listPendingRuns().filter(
     (r) => r.state === 'rejected' && r.lastVerifier !== serverVerifier && r.requestDigest.length > 0,
   );
+  if (rejected.length > 0) {
+    console.info('[tt-sync] verifier updated; requeuing rejected runs', {
+      verifier: serverVerifier,
+      count: rejected.length,
+    });
+  }
   for (const r of rejected) {
     savePendingRun({
       ...r,
@@ -685,6 +704,7 @@ async function runSingleFlightSync(
   onAck?: (ev: SyncAckEvent) => void,
   onQueueChanged?: () => void,
   forceRetryDue = false,
+  onDiagnostic?: (ev: SyncDiagnosticEvent) => void,
 ): Promise<void> {
   if (!window.location.protocol.startsWith('http')) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -718,6 +738,7 @@ async function runSingleFlightSync(
       client: current.client,
       playedAt: current.playedAt,
     });
+    const offlineDelayMs = Math.max(0, Date.now() - current.playedAt);
 
     try {
       const res = await fetch(API_URL, {
@@ -763,6 +784,20 @@ async function runSingleFlightSync(
             }
           }
           deletePendingRun(current.runId);
+          if (offlineDelayMs >= 60_000 || current.attempts > 0 || matched.ack.disposition === 'duplicate_of_verified') {
+            onDiagnostic?.({
+              kind: 'acked',
+              runId: current.runId.slice(0, 8),
+              score: matched.ack.score,
+              depth: matched.ack.depth,
+              seed: current.seed,
+              attempts: current.attempts,
+              offlineDelayMs,
+              status: res.status,
+              error: matched.ack.disposition,
+              detail: matched.ack.rank !== null ? `rank=${matched.ack.rank}` : undefined,
+            });
+          }
           onAck?.({
             entry: current,
             ack: matched.ack,
@@ -780,6 +815,23 @@ async function runSingleFlightSync(
           nextAttemptAt: Date.now() + computeNextBackoffMs(attempts, null),
           lastError: 'missing_receipt_ack',
         });
+        console.warn('[tt-sync] missing v2 receipt ack; keeping run queued', {
+          runId: current.runId.slice(0, 8),
+          status: res.status,
+          attempts,
+          offlineDelayMs,
+        });
+        onDiagnostic?.({
+          kind: 'missing_receipt',
+          runId: current.runId.slice(0, 8),
+          score: current.score,
+          depth: current.depth,
+          seed: current.seed,
+          attempts,
+          offlineDelayMs,
+          status: res.status,
+          error: 'missing_receipt_ack',
+        });
         onQueueChanged?.();
         break;
       }
@@ -792,13 +844,62 @@ async function runSingleFlightSync(
         protoV2Error &&
         (res.status === 400 || res.status === 409 || res.status === 413 || res.status === 422)
       ) {
-        const errCode = String((data as Record<string, unknown>).error ?? `http_${res.status}`);
-        savePendingRun({
+        const obj = data as Record<string, unknown>;
+        const errCode = String(obj.error ?? `http_${res.status}`);
+        const srvScore = typeof obj.serverScore === 'number' ? obj.serverScore : undefined;
+        const srvDepth = typeof obj.serverDepth === 'number' ? obj.serverDepth : undefined;
+        const srvEnd = typeof obj.serverEnd === 'string' ? obj.serverEnd : undefined;
+        const srvReason = typeof obj.reason === 'string' ? obj.reason : undefined;
+        const srvMsg = typeof obj.message === 'string' ? obj.message : undefined;
+        const detail =
+          srvScore !== undefined
+            ? `srv=${srvScore}/${srvDepth ?? '?'}/${srvEnd ?? '?'}`
+            : (srvReason ?? srvMsg);
+        const storedErr = detail ? `${errCode}(${detail})`.slice(0, 140) : errCode;
+        const attempts = current.attempts + 1;
+        const saved = savePendingRun({
           ...current,
           state: 'rejected',
-          lastError: errCode,
+          lastError: storedErr,
           lastVerifier: verifier,
-          attempts: current.attempts + 1,
+          attempts,
+        });
+        if (!saved.ok) {
+          onDiagnostic?.({
+            kind: 'storage_error',
+            runId: current.runId.slice(0, 8),
+            score: current.score,
+            depth: current.depth,
+            seed: current.seed,
+            attempts,
+            offlineDelayMs,
+            status: res.status,
+            error: saved.error ?? 'save_rejected_failed',
+          });
+        }
+        console.warn('[tt-sync] run permanently rejected by server', {
+          runId: current.runId.slice(0, 8),
+          status: res.status,
+          error: errCode,
+          detail,
+          claimed: `${current.score}/${current.depth}/${current.end}`,
+          seed: current.seed,
+          ticks: current.ticks,
+          attempts,
+          offlineDelayMs,
+          verifier,
+        });
+        onDiagnostic?.({
+          kind: 'rejected',
+          runId: current.runId.slice(0, 8),
+          score: current.score,
+          depth: current.depth,
+          seed: current.seed,
+          attempts,
+          offlineDelayMs,
+          status: res.status,
+          error: errCode,
+          detail,
         });
         onQueueChanged?.();
         continue;
@@ -807,22 +908,55 @@ async function runSingleFlightSync(
       // 3. Transient failure (408, 429, 5xx, 401/403/404, 3xx, etc.): keep & retry with backoff.
       const attempts = current.attempts + 1;
       const retryAfterMs = parseRetryAfterMs(res.headers.get('Retry-After'));
+      const backoffMs = computeNextBackoffMs(attempts, retryAfterMs);
       savePendingRun({
         ...current,
         attempts,
-        nextAttemptAt: Date.now() + computeNextBackoffMs(attempts, retryAfterMs),
+        nextAttemptAt: Date.now() + backoffMs,
         lastError: `http_${res.status}`,
+      });
+      console.warn('[tt-sync] transient upload failure; retrying with backoff', {
+        runId: current.runId.slice(0, 8),
+        status: res.status,
+        attempts,
+        backoffMs,
+        offlineDelayMs,
+      });
+      onDiagnostic?.({
+        kind: 'retry',
+        runId: current.runId.slice(0, 8),
+        score: current.score,
+        depth: current.depth,
+        seed: current.seed,
+        attempts,
+        offlineDelayMs,
+        status: res.status,
+        error: `http_${res.status}`,
+        detail: `backoffMs=${backoffMs}`,
       });
       onQueueChanged?.();
       break;
-    } catch {
+    } catch (err) {
       // Network error / offline / timeout: keep & retry with backoff; stop pass
       const attempts = current.attempts + 1;
+      const backoffMs = computeNextBackoffMs(attempts, null);
+      const errDetail = err instanceof Error ? err.message : 'network_error';
       savePendingRun({
         ...current,
         attempts,
-        nextAttemptAt: Date.now() + computeNextBackoffMs(attempts, null),
+        nextAttemptAt: Date.now() + backoffMs,
         lastError: 'network_error',
+      });
+      onDiagnostic?.({
+        kind: 'retry',
+        runId: current.runId.slice(0, 8),
+        score: current.score,
+        depth: current.depth,
+        seed: current.seed,
+        attempts,
+        offlineDelayMs,
+        error: 'network_error',
+        detail: errDetail.slice(0, 120),
       });
       onQueueChanged?.();
       break;
@@ -833,6 +967,7 @@ async function runSingleFlightSync(
 export function syncPendingRuns(options?: {
   onAck?: (ev: SyncAckEvent) => void;
   onQueueChanged?: () => void;
+  onDiagnostic?: (ev: SyncDiagnosticEvent) => void;
   forceRetryDue?: boolean;
 }): Promise<void> {
   if (inProcessSyncPromise) return inProcessSyncPromise;
@@ -841,13 +976,23 @@ export function syncPendingRuns(options?: {
     if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
       await navigator.locks.request('tt-score-sync', { ifAvailable: true }, async (lock) => {
         if (!lock) return;
-        await runSingleFlightSync(options?.onAck, options?.onQueueChanged, options?.forceRetryDue);
+        await runSingleFlightSync(
+          options?.onAck,
+          options?.onQueueChanged,
+          options?.forceRetryDue,
+          options?.onDiagnostic,
+        );
       });
     } else {
       const ownerId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       if (!acquireFallbackLease(ownerId)) return;
       try {
-        await runSingleFlightSync(options?.onAck, options?.onQueueChanged, options?.forceRetryDue);
+        await runSingleFlightSync(
+          options?.onAck,
+          options?.onQueueChanged,
+          options?.forceRetryDue,
+          options?.onDiagnostic,
+        );
       } finally {
         releaseFallbackLease(ownerId);
       }

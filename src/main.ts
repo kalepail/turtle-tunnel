@@ -46,6 +46,7 @@ import {
   syncPendingRuns,
   nextPendingRetryDelayMs,
   type SyncAckEvent,
+  type SyncDiagnosticEvent,
 } from './leaderboard.ts';
 import {
   createRenderer,
@@ -70,6 +71,79 @@ import type {
   SeedManifest,
   SimInput,
 } from './types.ts';
+
+const WEB_CLIENT_TAG = `web-v3/${typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '3.0.1'}`;
+const LAST_CRASH_STORAGE_KEY = 'tt.last_crash.v1';
+
+interface ClientDiagEvent {
+  ts: number;
+  kind: 'crash' | 'webgl' | 'sync' | 'storage';
+  event: string;
+  detail?: string;
+}
+
+const CLIENT_DIAG_MAX = 30;
+const clientDiagRing: ClientDiagEvent[] = [];
+
+function readPersistedLastCrash(): ClientDiagEvent | null {
+  try {
+    const raw = sessionStorage.getItem(LAST_CRASH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ClientDiagEvent>;
+    if (parsed && typeof parsed.ts === 'number' && typeof parsed.event === 'string') {
+      return {
+        ts: parsed.ts,
+        kind: 'crash',
+        event: parsed.event,
+        detail: typeof parsed.detail === 'string' ? parsed.detail : undefined,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function recordClientDiag(
+  kind: ClientDiagEvent['kind'],
+  event: string,
+  detail?: string,
+): void {
+  const entry: ClientDiagEvent = {
+    ts: Date.now(),
+    kind,
+    event,
+    detail: detail ? detail.slice(0, 240) : undefined,
+  };
+  clientDiagRing.push(entry);
+  if (clientDiagRing.length > CLIENT_DIAG_MAX) {
+    clientDiagRing.shift();
+  }
+  if (kind === 'crash') {
+    try {
+      sessionStorage.setItem(LAST_CRASH_STORAGE_KEY, JSON.stringify(entry));
+    } catch {
+      // ignore storage errors
+    }
+    console.error('[tt-crash]', entry);
+  } else if (kind === 'webgl' || kind === 'storage') {
+    console.warn(`[tt-${kind}]`, entry);
+  }
+}
+
+window.addEventListener('error', (ev) => {
+  const msg = ev.error instanceof Error
+    ? `${ev.error.name}: ${ev.error.message}`
+    : (ev.message || 'uncaught_error');
+  const loc = ev.filename ? ` @${ev.filename.split('/').pop()}:${ev.lineno}:${ev.colno}` : '';
+  recordClientDiag('crash', 'window_error', `${msg}${loc}`);
+});
+
+window.addEventListener('unhandledrejection', (ev) => {
+  const r = ev.reason;
+  const msg = r instanceof Error ? `${r.name}: ${r.message}` : String(r ?? 'unhandled_rejection');
+  recordClientDiag('crash', 'unhandled_rejection', msg);
+});
 
 const AudioEngine = createAudioEngine();
 
@@ -160,6 +234,7 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       glContextLost = true;
+      recordClientDiag('webgl', 'webglcontextlost', `state=${sim.state} tick=${sim.tick}`);
       clearAllInputs();
       if (sim.state === STATES.PLAYING && !autoPlayEnabled) {
         sim.state = STATES.PAUSED;
@@ -180,16 +255,21 @@ function attachCanvas2D(mustReplaceCanvas: boolean): void {
         renderBackend = 'webgl2';
         crtScreen.classList.add('webgl-crt');
         resizeCanvas();
+        recordClientDiag('webgl', 'webglcontextrestored', 'backend=webgl2');
       } else {
         // Cannot acquire 2D context on a GL-bound canvas; swap the DOM node cleanly
         attachCanvas2D(true);
         resizeCanvas();
+        recordClientDiag('webgl', 'webgl_restore_fallback_2d', 'backend=canvas2d');
       }
       schedulePipelineDrain();
     });
   } else {
     // If WebGL2 context acquisition succeeded but shader/resource init returned null,
     // HTML Canvas locks context type per element — replace <canvas> before requesting 2D.
+    if (gl) {
+      recordClientDiag('webgl', 'webgl_init_fallback_2d', 'shader_or_resource_init_failed');
+    }
     attachCanvas2D(Boolean(gl));
   }
 }
@@ -229,6 +309,7 @@ declare global {
     __TERRAPIN__?: {
       variant: 'v3';
       getState: () => Record<string, unknown>;
+      getDiagnostics: () => Record<string, unknown>;
     };
   }
 }
@@ -877,6 +958,10 @@ async function triggerPendingSync(forceRetryDue = false): Promise<void> {
     forceRetryDue,
     onAck: handleSyncAck,
     onQueueChanged: refreshDisplayedHighScores,
+    onDiagnostic: (ev: SyncDiagnosticEvent) => {
+      const info = `run=${ev.runId} err=${ev.error} status=${ev.status ?? '-'} att=${ev.attempts} delayMs=${ev.offlineDelayMs}${ev.detail ? ` ${ev.detail}` : ''}`;
+      recordClientDiag('sync', `sync_${ev.kind}`, info);
+    },
   });
   schedulePendingSyncTimer();
 }
@@ -927,6 +1012,7 @@ function freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind): void {
   if (activeCompletedRunId !== null) return;
   const scoreVal = Math.floor(sim.score);
   const depthVal = Math.floor(sim.distance);
+  const overflowed = recorder.overflowed;
   const snap = recorder.snapshot();
   const runId = recorder.runId;
   const seed = recorder.seed;
@@ -948,7 +1034,12 @@ function freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind): void {
     return;
   }
 
-  if (!snap || !runId) return;
+  if (!snap || !runId) {
+    if (overflowed) {
+      recordClientDiag('storage', 'recorder_overflowed', `seed=${seed} score=${scoreVal} depth=${depthVal}`);
+    }
+    return;
+  }
   if (!qualifiesForHighScorePrompt(scoreVal, depthVal)) return;
 
   const persisted = persistCompletedRunSync({
@@ -960,13 +1051,14 @@ function freezeCompletedRunAtTerminalTransition(endKind: ReplayEndKind): void {
     end: endKind,
     snapshot: snap,
     defaultName: savedInitials,
-    client: 'web-v3',
+    client: WEB_CLIENT_TAG,
   });
   if (persisted.ok) {
     activeCompletedRunId = runId;
     activeCompletedSnapshot = snap;
     void tryClaimInitialsLock(runId);
   } else {
+    recordClientDiag('storage', 'persist_run_failed', `run=${runId.slice(0, 8)} err=${persisted.error ?? 'unknown'} score=${scoreVal}`);
     showBanner('STORAGE FULL', 'LOCAL RUN COULD NOT BE SAVED');
   }
 }
@@ -2191,6 +2283,7 @@ function submitInitials() {
   if (runId) {
     void finalizePendingRunForUpload(runId, clean, snap).then((res) => {
       if (!res.ok) {
+        recordClientDiag('storage', 'finalize_run_failed', `run=${runId.slice(0, 8)} err=${res.error ?? 'unknown'}`);
         if (res.error === 'queue_budget_full' || res.error === 'storage_write_failed') {
           showBanner('STORAGE FULL', 'SCORE COULD NOT BE QUEUED');
         }
@@ -3315,6 +3408,27 @@ window.__TERRAPIN__ = {
     topScore: highScores[0] ? highScores[0].score : 0,
     audio: AudioEngine.getTelemetry(),
     fullscreen: mobileFullscreen?.getTelemetry() ?? null,
+  }),
+  getDiagnostics: () => ({
+    client: WEB_CLIENT_TAG,
+    renderer: renderBackend,
+    online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    lastCrash: readPersistedLastCrash(),
+    events: clientDiagRing.slice(),
+    pendingRuns: listPendingRuns().map((r) => ({
+      runId: r.runId.slice(0, 8),
+      state: r.state,
+      seed: r.seed,
+      score: r.score,
+      depth: r.depth,
+      ticks: r.ticks,
+      end: r.end,
+      enc: r.enc,
+      attempts: r.attempts,
+      offlineAgeMs: Math.max(0, Date.now() - r.playedAt),
+      lastError: r.lastError ?? null,
+      lastVerifier: r.lastVerifier ?? null,
+    })),
   }),
 };
 

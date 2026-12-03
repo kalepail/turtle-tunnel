@@ -7,7 +7,7 @@
 // =============================================================================
 
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -302,7 +302,126 @@ try {
     console.log('  [PASS] 12. Short 1-2 char initials preserved without padding and matched requestDigest');
   }
 
-  console.log('\nALL 12 E2E VERIFIED LEADERBOARD & ANTI-CHEAT TESTS PASSED!');
+  // 13. Corrupted replay payload -> 422 invalid_replay_payload (with specific decode_reason, NO raw replay stored)
+  //     AND malformed JSON -> 400 (0 D1 audit writes), AND repeated identical (event, runId) deduped to 1 row
+  const badReplayRunId = generateRunId();
+  {
+    const badJsonRes = await fetch(BASE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    assert.equal(badJsonRes.status, 400);
+
+    const badBody = {
+      v: 2,
+      runId: badReplayRunId,
+      name: 'BAD',
+      seed: 'TERRAPIN-01',
+      simV: SIM_VERSION,
+      ticks: 100,
+      score: 999999,
+      depth: 1200,
+      end: 'CRASH',
+      enc: 'tt1',
+      inputs: 'AAAA', // valid base64, decodes to 3 zero ticks -> tick_underflow
+      client: 'web-v3/3.0.1',
+      playedAt: Date.now() - 180_000,
+    };
+    const r1 = await postJson(badBody);
+    assert.equal(r1.status, 422);
+    assert.equal(r1.data.error, 'invalid_replay_payload');
+    assert.equal(r1.data.reason, 'tick_underflow');
+    // Immediate retry of same bad runId should be deduped in audit_events
+    const r2 = await postJson(badBody);
+    assert.equal(r2.status, 422);
+    console.log('  [PASS] 13. Invalid replay payload returns decode reason, skips raw blob storage, and dedups');
+  }
+
+  // 14. Delayed offline retry of an already-committed run logs offline_retry_ack with offline_delay_ms
+  {
+    const delayedRetryBody = {
+      ...summitEnv.body,
+      client: 'ios-v3/3.0.1',
+      playedAt: Date.now() - 600_000,
+    };
+    const { status, data } = await postJson(delayedRetryBody);
+    assert.equal(status, 200);
+    assert.equal(data.ack.runId, summitRun.runId);
+    console.log('  [PASS] 14. Delayed offline retry returns 200 idempotent ack with offline telemetry');
+  }
+
+  // 15. Verify bounded D1 audit_events table captured anti-cheat, protocol, & offline events
+  //     while excluding routine commits and pre-validation garbage (413 / invalid_json / legacy)
+  {
+    const queryAuditRows = () => {
+      const rawAudit = execFileSync(
+        'npx',
+        [
+          'wrangler',
+          'd1',
+          'execute',
+          'terrapin-leaderboard-prod',
+          '--local',
+          '--persist-to',
+          PERSIST_DIR,
+          '--json',
+          '--command',
+          'SELECT category, event, run_id, client, claimed_score, server_score, offline_delay_ms, detail, CASE WHEN replay_b64 IS NOT NULL THEN 1 ELSE 0 END AS has_replay FROM audit_events ORDER BY id ASC;',
+        ],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      return JSON.parse(rawAudit)[0]?.results ?? [];
+    };
+
+    // Poll up to 3s for waitUntil writes to flush to local SQLite (avoids fixed-sleep flake)
+    let rows = [];
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      rows = queryAuditRows();
+      if (rows.length >= 7) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const byEvent = (ev) => rows.filter((r) => r.event === ev);
+    assert.equal(byEvent('run_id_conflict').length, 1, 'Expected 1 run_id_conflict audit row');
+    assert.ok(!String(byEvent('run_id_conflict')[0].detail).includes('KLP'), 'Must not log player initials in audit detail');
+    assert.equal(byEvent('duplicate_of_verified').length, 1, 'Expected 1 duplicate_of_verified audit row');
+    assert.ok(!String(byEvent('duplicate_of_verified')[0].detail).includes('KLP'), 'Must not log player initials in duplicate detail');
+
+    const mismatchRows = byEvent('replay_mismatch');
+    assert.equal(mismatchRows.length, 1, 'Expected 1 replay_mismatch audit row');
+    assert.equal(mismatchRows[0].claimed_score, 5_000_000);
+    assert.equal(mismatchRows[0].server_score, shortRun.score);
+    assert.equal(mismatchRows[0].has_replay, 1, 'replay_mismatch should store bounded validated replay_b64 sample');
+
+    const truncRows = byEvent('replay_truncated');
+    assert.equal(truncRows.length, 1, 'Expected 1 replay_truncated audit row');
+    assert.equal(truncRows[0].has_replay, 1);
+
+    const invalidPayloadRows = byEvent('invalid_replay_payload');
+    assert.equal(invalidPayloadRows.length, 1, 'Duplicate invalid_replay_payload for same runId must dedup to 1 row');
+    assert.equal(invalidPayloadRows[0].category, 'protocol', 'Decode failures belong in protocol category');
+    assert.equal(invalidPayloadRows[0].has_replay, 0, 'Unvalidated decode failures must NEVER store raw replay_b64');
+    assert.equal(invalidPayloadRows[0].client, 'web-v3/3.0.1');
+    assert.ok(String(invalidPayloadRows[0].detail).includes('decode_reason=tick_underflow'), `Expected tick_underflow detail, got: ${invalidPayloadRows[0].detail}`);
+    assert.ok(invalidPayloadRows[0].offline_delay_ms >= 150_000, 'Expected offline_delay_ms recorded on delayed rejection');
+
+    assert.equal(byEvent('seed_not_ranked').length, 1, 'Expected 1 seed_not_ranked protocol audit row');
+
+    const offlineRetryRows = byEvent('offline_retry_ack');
+    assert.equal(offlineRetryRows.length, 1, 'Expected 1 offline_retry_ack audit row');
+    assert.equal(offlineRetryRows[0].client, 'ios-v3/3.0.1');
+    assert.ok(offlineRetryRows[0].offline_delay_ms >= 500_000);
+
+    // Pre-validation garbage & legacy noise must NOT create D1 audit rows (cost protection)
+    assert.equal(byEvent('payload_too_large').length, 0, '413 payload_too_large must not write to D1');
+    assert.equal(byEvent('invalid_json').length, 0, '400 invalid_json must not write to D1');
+    assert.equal(byEvent('legacy_write_blocked').length, 0, 'legacy_write_blocked must not write to D1');
+    console.log(`  [PASS] 15. Bounded D1 audit_events verified (${rows.length} high-signal rows; 0 noise rows; 0 raw blobs on decode fail)`);
+  }
+
+  console.log('\nALL 15 E2E VERIFIED LEADERBOARD, ANTI-CHEAT & AUDIT LOG TESTS PASSED!');
 } catch (err) {
   console.error('\nE2E TEST FAILED:', err);
   if (serverStderr) console.error('Wrangler stderr:\n', serverStderr.slice(-2000));

@@ -70,7 +70,14 @@ function htmlMinifyAndCompressionReport(): Plugin {
   };
 }
 
+const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+  version?: string;
+};
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version ?? '3.0.1'),
+  },
   plugins: [htmlMinifyAndCompressionReport()],
   build: {
     outDir: 'dist',

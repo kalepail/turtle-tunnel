@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 
 // =============================================================================
 // TERRAPIN TUNNEL — LEADERBOARD CLIENT, DURABLE OFFLINE QUEUE & VERIFIED SYNC
@@ -39,6 +40,16 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
     public static let maxRejectedFiles = 5
     public static let defaultSeed = "TERRAPIN-01"
 
+    public static var defaultClientTag: String {
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ver, !ver.isEmpty {
+            return "ios-v3/\(ver)"
+        }
+        return "ios-v3"
+    }
+
+    private static let logger = Logger(subsystem: "com.tinyanvil.terrapintunnel", category: "Leaderboard")
     private static let backoffScheduleMs: [Int64] = [5_000, 15_000, 60_000, 300_000]
 
     public static let defaultScores: [HighScoreEntry] = [
@@ -413,6 +424,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
 
             // Refuse without deleting anything if replacement still cannot fit
             guard count < Self.maxPendingFiles && totalBytes <= Self.maxPendingBytes else {
+                Self.logger.error("Pending queue budget full; refused run=\(String(record.runId.prefix(8)), privacy: .public) score=\(record.score) count=\(count) bytes=\(totalBytes)")
                 return false
             }
 
@@ -423,6 +435,8 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
             }
             return true
         } catch {
+            let nsErr = error as NSError
+            Self.logger.error("Pending run write failed run=\(String(record.runId.prefix(8)), privacy: .public) domain=\(nsErr.domain, privacy: .public) code=\(nsErr.code) detail=\(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -437,7 +451,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         end: ReplayEndKind,
         snapshot: CanonicalTickArrays,
         defaultName: String,
-        client: String = "ios-v3"
+        client: String = LeaderboardService.defaultClientTag
     ) -> PendingRunRecord? {
         let wire = ReplayCodec.encodeForWire(snapshot)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
@@ -542,7 +556,11 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         meta.verifier = serverVerifier
         saveGlobalCacheMeta(meta)
 
-        for var rec in listPendingRuns() where rec.state == .rejected && rec.lastVerifier != serverVerifier && !rec.requestDigest.isEmpty {
+        let requeued = listPendingRuns().filter { $0.state == .rejected && $0.lastVerifier != serverVerifier && !$0.requestDigest.isEmpty }
+        if !requeued.isEmpty {
+            Self.logger.notice("Verifier updated; requeuing \(requeued.count) rejected run(s) verifier=\(serverVerifier, privacy: .private)")
+        }
+        for var rec in requeued {
             rec.state = .queued
             rec.attempts = 0
             rec.nextAttemptAt = 0
@@ -651,8 +669,11 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
                 "client": current.client,
                 "playedAt": current.playedAt,
             ]
+            let runPrefix = String(current.runId.prefix(8))
+            let offlineDelayMs = max(0, Int64(Date().timeIntervalSince1970 * 1000.0) - current.playedAt)
 
             guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyDict) else {
+                Self.logger.error("Failed to serialize pending run JSON run=\(runPrefix, privacy: .public)")
                 continue
             }
 
@@ -667,6 +688,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else {
+                    Self.logger.warning("Sync invalid URLResponse run=\(runPrefix, privacy: .public) attempts=\(current.attempts + 1) delayMs=\(offlineDelayMs)")
                     scheduleRetry(&current, error: "invalid_response", retryAfterMs: nil)
                     onQueueChanged?()
                     break
@@ -700,6 +722,9 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
                             }
                         }
                         deletePendingRun(current.runId)
+                        if offlineDelayMs >= 60_000 || current.attempts > 0 || matched.ack.disposition == .duplicateOfVerified {
+                            Self.logger.notice("Synced run=\(runPrefix, privacy: .public) disp=\(matched.ack.disposition.rawValue, privacy: .public) rank=\(matched.ack.rank ?? -1) score=\(matched.ack.score) attempts=\(current.attempts) delayMs=\(offlineDelayMs)")
+                        }
                         onAck?(SyncAckEvent(
                             entry: current,
                             ack: matched.ack,
@@ -711,6 +736,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
                     }
 
                     // Bare 2xx without matching v2 receipt (e.g. captive portal): MUST KEEP
+                    Self.logger.warning("Sync missing v2 receipt ack run=\(runPrefix, privacy: .public) status=\(http.statusCode) attempts=\(current.attempts + 1) delayMs=\(offlineDelayMs)")
                     scheduleRetry(&current, error: "missing_receipt_ack", retryAfterMs: nil)
                     onQueueChanged?()
                     break
@@ -719,21 +745,41 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
                 // 2. Permanent proto v2 rejection (400 / 409 / 413 / 422): preserve locally in rejected state
                 let isProtoV2 = (root?["proto"] as? Int) == 2
                 if isProtoV2 && (http.statusCode == 400 || http.statusCode == 409 || http.statusCode == 413 || http.statusCode == 422) {
+                    let errCode = (root?["error"] as? String) ?? "http_\(http.statusCode)"
+                    let srvScore = root?["serverScore"] as? Int
+                    let srvDepth = root?["serverDepth"] as? Int
+                    let srvEnd = root?["serverEnd"] as? String
+                    let srvReason = root?["reason"] as? String
+                    let srvMsg = root?["message"] as? String
+                    let detail: String? = {
+                        if let srvScore {
+                            return "srv=\(srvScore)/\(srvDepth.map(String.init) ?? "?")/\(srvEnd ?? "?")"
+                        }
+                        return srvReason ?? srvMsg
+                    }()
+                    let storedErr = detail.map { String("\(errCode)(\($0))".prefix(140)) } ?? errCode
                     current.state = .rejected
                     current.attempts += 1
-                    current.lastError = (root?["error"] as? String) ?? "http_\(http.statusCode)"
+                    current.lastError = storedErr
                     current.lastVerifier = verifier
-                    savePendingRun(current)
+                    let persisted = savePendingRun(current)
+                    if !persisted {
+                        Self.logger.error("Failed to persist rejected state run=\(runPrefix, privacy: .public)")
+                    }
+                    Self.logger.error("Run permanently rejected run=\(runPrefix, privacy: .public) status=\(http.statusCode) code=\(errCode, privacy: .public) srvScore=\(srvScore ?? -1) srvDepth=\(srvDepth ?? -1) claimed=\(current.score)/\(current.depth)/\(current.end.rawValue, privacy: .public) seed=\(current.seed, privacy: .public) ticks=\(current.ticks) delayMs=\(offlineDelayMs) detail=\(detail ?? "none", privacy: .private) verifier=\(verifier ?? "none", privacy: .private)")
                     onQueueChanged?()
                     continue
                 }
 
                 // 3. Transient failure (408, 429, 5xx, 401/403/404, etc.): keep & retry with backoff
                 let retryAfterMs = Self.parseRetryAfterMs(http.value(forHTTPHeaderField: "Retry-After"))
+                Self.logger.warning("Sync transient HTTP failure run=\(runPrefix, privacy: .public) status=\(http.statusCode) attempts=\(current.attempts + 1) delayMs=\(offlineDelayMs)")
                 scheduleRetry(&current, error: "http_\(http.statusCode)", retryAfterMs: retryAfterMs)
                 onQueueChanged?()
                 break
             } catch {
+                let nsErr = error as NSError
+                Self.logger.info("Sync network error run=\(runPrefix, privacy: .public) attempts=\(current.attempts + 1) delayMs=\(offlineDelayMs) domain=\(nsErr.domain, privacy: .public) code=\(nsErr.code) detail=\(error.localizedDescription, privacy: .private)")
                 scheduleRetry(&current, error: "network_error", retryAfterMs: nil)
                 onQueueChanged?()
                 break
