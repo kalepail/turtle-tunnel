@@ -195,10 +195,10 @@
           <li><strong>Score:</strong> Numeric run score.</li>
           <li><strong>Altitude:</strong> Maximum ascent reached in meters (up to <code>3,780m</code>).</li>
           <li><strong>Seed ID:</strong> Built-in tunnel seed identifier (for example, <code>TERRAPIN-01</code>).</li>
-          <li><strong>Gameplay input replay:</strong> A compressed sequence of directional/steering inputs for that single run, used server-side to re-simulate and verify fair play without user accounts.</li>
+          <li><strong>Gameplay input replay:</strong> A compressed sequence of directional/steering inputs for that single run, used server-side to re-simulate and verify fair play without user accounts. Replays for runs that rank in the top 10 are archived alongside the leaderboard record so standings remain auditable.</li>
           <li><strong>Non-personal run metadata:</strong> A random per-run deduplication ID, generic platform/app-version tags (such as <code>web-v3/3.0.1</code> or <code>ios-v3/3.0.1</code>), tick count, run end state, and run timestamp (the timestamp and an 8-character run prefix are returned alongside public leaderboard entries).</li>
         </ul>
-        <p>Top-10 entries are displayed publicly in the global arcade high-score table. To diagnose fair-play verifier mismatches and server errors, rejected or anomalous submission records (including validated replay inputs, without personal identifiers) may be kept in a bounded server audit log for up to 30 days before automatic pruning. Leaderboard records are not linked to your identity, Apple Account, device ID, or personal information. Please do not enter personal identifying details as your 3-character initials.</p>
+        <p>The public leaderboard API returns the top 10 entries (with the top 5 displayed on the arcade screen), and verified run records and deduplication receipts are stored without personal identifiers. To diagnose fair-play verifier mismatches, delayed offline sync outcomes, and server errors, non-personal submission event records (including bounded replay samples for rejections or mismatches) may be kept in a bounded server audit log and periodically pruned after 30 days. Leaderboard records are not linked to your identity, Apple Account, device ID, or personal information. Please do not enter personal identifying details as your 3-character initials.</p>
       </section>
 
       <section aria-labelledby="children">

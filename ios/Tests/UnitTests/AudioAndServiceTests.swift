@@ -992,6 +992,38 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertEqual(coord.sim.state, .playing)
         XCTAssertEqual(coord.sim.distance, 0, accuracy: 1e-9)
     }
+
+    @MainActor
+    func testSpaceKeyMatchesWebStartPauseResumeBehavior() {
+        let suiteName = "com.tinyanvil.terrapintunnel.test.spaceKey.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let service = LeaderboardService(userDefaults: testDefaults)
+        let coord = GameCoordinator(
+            userDefaults: testDefaults,
+            leaderboard: service,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+
+        XCTAssertEqual(coord.sim.state, .attract)
+        coord.handleSpaceKey()
+        XCTAssertEqual(coord.sim.state, .playing, "Space from ATTRACT must start flight")
+
+        coord.handleSpaceKey()
+        XCTAssertEqual(coord.sim.state, .paused, "Space while PLAYING must pause flight")
+
+        coord.handleSpaceKey()
+        XCTAssertEqual(coord.sim.state, .playing, "Space while PAUSED must resume flight")
+
+        // Must ignore Space while SYS menu is open
+        coord.openSettings()
+        XCTAssertEqual(coord.sim.state, .paused)
+        coord.handleSpaceKey()
+        XCTAssertTrue(coord.chrome.settingsOpen, "Space must not dismiss SYS settings sheet")
+        XCTAssertEqual(coord.sim.state, .paused)
+    }
 }
 
 // MARK: - Async Mock URLProtocol for Concurrent Out-of-Order Request Tests

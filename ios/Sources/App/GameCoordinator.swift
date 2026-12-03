@@ -532,6 +532,15 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
         }
     }
 
+    public func handleSpaceKey() {
+        guard !isPendingHighScore, !isSettingsOpen else { return }
+        if sim.state == .playing || sim.state == .paused {
+            togglePause()
+        } else {
+            startOrRestart(fromTouch: false)
+        }
+    }
+
     public func togglePause() {
         if isSettingsOpen {
             closeSettings()

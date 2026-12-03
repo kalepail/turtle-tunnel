@@ -181,7 +181,9 @@ public final class CabinetViewController: UIViewController {
                 coordinator.keyDown = true
                 if coordinator.chrome.autoPlayEnabled { coordinator.toggleAutoPlay() }
                 handled = true
-            case .keyboardSpacebar, .keyboardReturnOrEnter:
+            case .keyboardSpacebar:
+                coordinator.handleSpaceKey(); handled = true
+            case .keyboardReturnOrEnter:
                 coordinator.startOrRestart(fromTouch: false); handled = true
             case .keyboardP, .keyboardEscape:
                 coordinator.togglePause(); handled = true

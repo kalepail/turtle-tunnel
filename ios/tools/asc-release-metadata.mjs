@@ -102,7 +102,7 @@ const TARGET = {
     copyright: '2026 Tiny Anvil, LLC',
   },
   versionLocalization: {
-    whatsNew: 'Fixed the AI autopilot toggle in the SYS menu so turning AI: ON closes settings and starts or resumes autopilot flight immediately.',
+    whatsNew: 'Fixed the AI autopilot toggle in the SYS menu so turning AI: ON closes settings and starts or resumes autopilot flight immediately, and aligned hardware keyboard Spacebar pause with the web arcade.',
     description: [
       'A retro arcade game drawn in ASCII characters on a glowing CRT screen. Steer a flying turtle up nine caves, dodging stalactites, drones, sweeping lasers, turret fire, and homing missiles as the scroll speeds up and the walls close in.',
       '',
