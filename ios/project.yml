@@ -39,9 +39,9 @@ targets:
         buildPhase: resources
       - path: ../public/seeds.json
         buildPhase: resources
-      - path: ../public/audio/theme-1-endless-bit-runner-v1.mp3
+      - path: ../public/audio/theme-1-endless-bit-runner-v1.m4a
         buildPhase: resources
-      - path: ../public/audio/theme-2-magenta-panic-runner-v1.mp3
+      - path: ../public/audio/theme-2-magenta-panic-runner-v1.m4a
         buildPhase: resources
     info:
       path: Sources/App/Info.plist

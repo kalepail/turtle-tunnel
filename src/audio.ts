@@ -77,12 +77,12 @@ export const THEME_TRACKS: readonly ThemeTrackSpec[] = [
   {
     id: 'endless-bit-runner',
     title: 'Endless Bit Runner',
-    url: './audio/theme-1-endless-bit-runner-v1.mp3',
+    url: './audio/theme-1-endless-bit-runner-v1.m4a',
   },
   {
     id: 'magenta-panic-runner',
     title: 'Magenta Panic Runner',
-    url: './audio/theme-2-magenta-panic-runner-v1.mp3',
+    url: './audio/theme-2-magenta-panic-runner-v1.m4a',
   },
 ] as const;
 

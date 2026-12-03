@@ -5,8 +5,8 @@ final class BootstrapTests: XCTestCase {
     func testBundledResourcesExist() throws {
         let appBundle = Bundle(for: TerrapinSim.self)
         XCTAssertNotNil(appBundle.url(forResource: "seeds", withExtension: "json"), "seeds.json must be bundled")
-        XCTAssertNotNil(appBundle.url(forResource: "theme-1-endless-bit-runner-v1", withExtension: "mp3"), "Theme 1 MP3 must be bundled")
-        XCTAssertNotNil(appBundle.url(forResource: "theme-2-magenta-panic-runner-v1", withExtension: "mp3"), "Theme 2 MP3 must be bundled")
+        XCTAssertNotNil(appBundle.url(forResource: "theme-1-endless-bit-runner-v1", withExtension: "m4a"), "Theme 1 M4A must be bundled")
+        XCTAssertNotNil(appBundle.url(forResource: "theme-2-magenta-panic-runner-v1", withExtension: "m4a"), "Theme 2 M4A must be bundled")
 
         let seedsUrl = try XCTUnwrap(appBundle.url(forResource: "seeds", withExtension: "json"))
         let data = try Data(contentsOf: seedsUrl)

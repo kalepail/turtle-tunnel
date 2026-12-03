@@ -183,8 +183,8 @@ expect "CADisableMinimumFrameDuration" "$(info "$APP" CADisableMinimumFrameDurat
 expect "CADisableMinimumFrameDurationOnPhone" "$(info "$APP" CADisableMinimumFrameDurationOnPhone)" "true"
 expect "PrivacyInfo.xcprivacy" "$([ -f "$APP/PrivacyInfo.xcprivacy" ] && echo present || echo missing)" "present"
 expect "seeds.json" "$([ -f "$APP/seeds.json" ] && echo present || echo missing)" "present"
-expect "theme-1 mp3" "$([ -f "$APP/theme-1-endless-bit-runner-v1.mp3" ] && echo present || echo missing)" "present"
-expect "theme-2 mp3" "$([ -f "$APP/theme-2-magenta-panic-runner-v1.mp3" ] && echo present || echo missing)" "present"
+expect "theme-1 m4a" "$([ -f "$APP/theme-1-endless-bit-runner-v1.m4a" ] && echo present || echo missing)" "present"
+expect "theme-2 m4a" "$([ -f "$APP/theme-2-magenta-panic-runner-v1.m4a" ] && echo present || echo missing)" "present"
 expect "Assets.car" "$([ -f "$APP/Assets.car" ] && echo present || echo missing)" "present"
 
 # Check required-reason APIs referenced by the binary (all must be declared in PrivacyInfo.xcprivacy).

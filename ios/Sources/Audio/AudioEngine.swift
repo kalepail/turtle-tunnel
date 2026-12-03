@@ -28,13 +28,13 @@ public final class AudioEngine: AudioEngineProtocol, @unchecked Sendable {
             id: "endless-bit-runner",
             title: "Endless Bit Runner",
             resourceName: "theme-1-endless-bit-runner-v1",
-            fileExtension: "mp3"
+            fileExtension: "m4a"
         ),
         ThemeTrackSpec(
             id: "magenta-panic-runner",
             title: "Magenta Panic Runner",
             resourceName: "theme-2-magenta-panic-runner-v1",
-            fileExtension: "mp3"
+            fileExtension: "m4a"
         ),
     ]
 
