@@ -604,6 +604,11 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
     }
 
     public func toggleAutoPlay() {
+        guard !isPendingHighScore else { return }
+        if !isAutoPlay && sim.state == .freeSky && pendingVictoryPromptTimer > 0 {
+            openHighScorePrompt()
+            return
+        }
         haptics.play(.uiClick)
         isAutoPlay.toggle()
         chrome.autoPlayEnabled = isAutoPlay
@@ -611,7 +616,18 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
             runUsedAutoPlay = true
             recorder.abort()
             autopilot.reset()
-            if sim.state != .playing && !isSettingsOpen {
+            if isSettingsOpen {
+                isSettingsOpen = false
+                chrome.settingsOpen = false
+                pausedBySettings = false
+            }
+            if sim.state == .paused && sim.distance > 0 {
+                audio.startEngineIfNeeded()
+                sim.state = .playing
+                audio.setMusicMode(.playing)
+                syncFlightChrome()
+            } else if sim.state != .playing {
+                audio.startEngineIfNeeded()
                 resetGame(targetState: .playing, seed: activeSeedValue)
             }
         }

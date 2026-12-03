@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Idempotent App Store Connect release metadata configurator for Terrapin Tunnel.
 // Configures app attributes, categories, localizations, age rating (4+),
-// App Store version 3.0.0, Free ($0) pricing & territory availability,
+// App Store version 3.0.1, Free ($0) pricing & territory availability,
 // App Review & Beta App Review details, Beta App Localization, and inspects
 // screenshot display classes / App Asset Library ref data.
 //
@@ -98,10 +98,11 @@ const TARGET = {
     },
   },
   version: {
-    versionString: '3.0.0',
+    versionString: '3.0.1',
     copyright: '2026 Tiny Anvil, LLC',
   },
   versionLocalization: {
+    whatsNew: 'Fixed the AI autopilot toggle in the SYS menu so turning AI: ON closes settings and starts or resumes autopilot flight immediately.',
     description: [
       'A retro arcade game drawn in ASCII characters on a glowing CRT screen. Steer a flying turtle up nine caves, dodging stalactites, drones, sweeping lasers, turret fire, and homing missiles as the scroll speeds up and the walls close in.',
       '',

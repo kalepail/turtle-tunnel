@@ -119,6 +119,43 @@ final class TerrapinUITests: XCTestCase {
     }
 
     @MainActor
+    func testSystemMenuAiToggleLaunchesAutopilot() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTesting", "-perfHud", "-seed", "TERRAPIN-01"]
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        sleep(1)
+
+        let before = probeText(app)
+        XCTAssertTrue(before.contains("state=ATTRACT"), "Expected ATTRACT before SYS AI toggle, got: \(before)")
+        XCTAssertTrue(before.contains("ai=OFF"), "Expected ai=OFF initially, got: \(before)")
+
+        let sysBtn = app.buttons["btnSettings"]
+        XCTAssertTrue(sysBtn.waitForExistence(timeout: 5))
+        sysBtn.tap()
+
+        let overlay = app.otherElements["settingsOverlay"]
+        XCTAssertTrue(overlay.waitForExistence(timeout: 5))
+
+        let aiBtn = app.buttons["sysBtnAuto"]
+        XCTAssertTrue(aiBtn.waitForExistence(timeout: 3))
+        aiBtn.tap()
+
+        // Settings menu must close automatically and autopilot must launch immediately
+        let closedPred = NSPredicate(format: "exists == false")
+        expectation(for: closedPred, evaluatedWith: overlay)
+        waitForExpectations(timeout: 3)
+
+        sleep(3)
+        let after = probeText(app)
+        print("[UITest] After SYS AI: ON probe: \(after)")
+        XCTAssertTrue(after.contains("state=PLAYING"), "Expected autopilot to be PLAYING, got: \(after)")
+        XCTAssertTrue(after.contains("ai=ON"), "Expected ai=ON after tapping AI in SYS, got: \(after)")
+        let dist = Int(parseField(after, key: "dist") ?? "0") ?? 0
+        XCTAssertGreaterThan(dist, 10, "Autopilot should advance >10m after toggling AI: ON in SYS, got: \(after)")
+    }
+
+    @MainActor
     func testAutopilotSustainedPerformanceAndRotation() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

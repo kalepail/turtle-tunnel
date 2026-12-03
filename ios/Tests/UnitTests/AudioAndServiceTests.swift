@@ -931,6 +931,67 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertFalse(coord.qualifiesForHighScorePrompt(scoreVal: 41_000, depthVal: 500))
         XCTAssertTrue(coord.qualifiesForHighScorePrompt(scoreVal: 41_000, depthVal: 501), "Tying 10th place on score with greater depth must qualify")
     }
+
+    @MainActor
+    func testToggleAutoPlayFromSettingsClosesMenuAndStartsOrResumesFlight() {
+        let suiteName = "com.tinyanvil.terrapintunnel.test.aiToggle.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let service = LeaderboardService(userDefaults: testDefaults)
+        let coord = GameCoordinator(
+            userDefaults: testDefaults,
+            leaderboard: service,
+            audio: AudioEngine(enableHardwareAudio: false),
+            autoFetchGlobalScores: false
+        )
+
+        // 1. From ATTRACT -> SYS -> AI: ON must close SYS and start flying immediately
+        XCTAssertEqual(coord.sim.state, .attract)
+        coord.openSettings()
+        XCTAssertTrue(coord.chrome.settingsOpen)
+
+        coord.toggleAutoPlay()
+        XCTAssertTrue(coord.chrome.autoPlayEnabled)
+        XCTAssertFalse(coord.chrome.settingsOpen, "Enabling AI from SYS on ATTRACT must dismiss SYS")
+        XCTAssertEqual(coord.sim.state, .playing, "Enabling AI from SYS on ATTRACT must launch autopilot flight")
+        XCTAssertFalse(coord.recorder.active, "Autopilot runs must never record for leaderboard submission")
+
+        // 2. Disabling AI from SYS keeps SYS open so the player can adjust other toggles
+        coord.openSettings()
+        XCTAssertTrue(coord.chrome.settingsOpen)
+        XCTAssertEqual(coord.sim.state, .paused)
+        coord.toggleAutoPlay()
+        XCTAssertFalse(coord.chrome.autoPlayEnabled)
+        XCTAssertTrue(coord.chrome.settingsOpen, "Disabling AI inside SYS should keep SYS open")
+        coord.closeSettings()
+        XCTAssertEqual(coord.sim.state, .playing)
+
+        // 3. Mid-flight -> SYS -> AI: ON resumes from the current distance instead of resetting to 0m
+        for _ in 0..<30 {
+            coord.sim.step(dt: SimConst.fixedDt, input: SimInput())
+        }
+        let midFlightDistance = coord.sim.distance
+        XCTAssertGreaterThan(midFlightDistance, 0)
+
+        coord.openSettings()
+        XCTAssertEqual(coord.sim.state, .paused)
+        coord.toggleAutoPlay()
+        XCTAssertTrue(coord.chrome.autoPlayEnabled)
+        XCTAssertFalse(coord.chrome.settingsOpen)
+        XCTAssertEqual(coord.sim.state, .playing)
+        XCTAssertEqual(coord.sim.distance, midFlightDistance, accuracy: 1e-9, "Mid-flight AI takeover should resume seamlessly from current altitude")
+
+        // 4. From GAME OVER -> SYS -> AI: ON closes SYS and starts a fresh run at 0m
+        coord.toggleAutoPlay() // turn off
+        coord.sim.state = .gameOver
+        coord.openSettings()
+        coord.toggleAutoPlay()
+        XCTAssertTrue(coord.chrome.autoPlayEnabled)
+        XCTAssertFalse(coord.chrome.settingsOpen)
+        XCTAssertEqual(coord.sim.state, .playing)
+        XCTAssertEqual(coord.sim.distance, 0, accuracy: 1e-9)
+    }
 }
 
 // MARK: - Async Mock URLProtocol for Concurrent Out-of-Order Request Tests
