@@ -1142,7 +1142,7 @@ function readSavedInitials(): string {
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '')
       .slice(0, 3);
-    return clean ? clean.padEnd(3, 'A') : 'AAA';
+    return clean || 'AAA';
   } catch {
     return 'AAA';
   }
@@ -1178,7 +1178,7 @@ function syncInitialsPromptText(): void {
   } else {
     initialsSub.textContent = typed.length > 0
       ? 'PRESS ENTER TO SAVE'
-      : `TYPE 3 INITIALS • DEFAULT ${saved}`;
+      : `TYPE 1-3 INITIALS • DEFAULT ${saved}`;
   }
 }
 
@@ -2176,8 +2176,8 @@ function submitInitials() {
   if (!pendingHighScore) return;
   if (!initialsOpenedFromGesture && performance.now() - initialsOpenedAt < 450) return;
   const saved = readSavedInitials();
-  const typed = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const clean = typed.length > 0 ? typed.padEnd(3, 'A').slice(0, 3) : saved;
+  const typed = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+  const clean = typed || saved;
   try { localStorage.setItem('terrapin_last_initials', clean); } catch (_) {}
 
   const runId = activeCompletedRunId;

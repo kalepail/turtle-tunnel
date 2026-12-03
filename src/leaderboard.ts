@@ -454,7 +454,7 @@ export async function finalizePendingRunForUpload(
     return { ok: false, error: 'already_finalized' };
   }
 
-  const cleanName = initials.toUpperCase().replace(/[^A-Z0-9]/g, '').padEnd(3, 'A').slice(0, 3);
+  const cleanName = initials.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AAA';
   let enc: ReplayEncoding = existing.enc;
   let inputs = existing.inputs;
 

@@ -483,7 +483,10 @@ final class AudioAndServiceTests: XCTestCase {
         XCTAssertEqual(service.loadLastInitials(), "AAA")
 
         service.saveLastInitials("t!")
-        XCTAssertEqual(service.loadLastInitials(), "TAA")
+        XCTAssertEqual(service.loadLastInitials(), "T")
+
+        service.saveLastInitials("ty")
+        XCTAssertEqual(service.loadLastInitials(), "TY")
 
         service.saveLastInitials("abc99")
         XCTAssertEqual(service.loadLastInitials(), "ABC")
@@ -545,7 +548,7 @@ final class AudioAndServiceTests: XCTestCase {
               "global": true,
               "accepted": true,
               "scores": [
-                {"name": "KAA", "score": 12345, "depth": 1500, "seed": "TERRAPIN-01"}
+                {"name": "K", "score": 12345, "depth": 1500, "seed": "TERRAPIN-01"}
               ]
             }
             """
@@ -556,7 +559,7 @@ final class AudioAndServiceTests: XCTestCase {
         let posted = await service.postGlobalScore(HighScoreEntry(name: "k", score: 12345, depth: 1500, seed: "terrapin-01"))
         XCTAssertNotNil(posted)
         XCTAssertTrue(posted?.isGlobal == true)
-        XCTAssertEqual(posted?.scores.first?.name, "KAA")
+        XCTAssertEqual(posted?.scores.first?.name, "K")
         XCTAssertEqual(posted?.scores.first?.score, 12345)
 
         // 3. HTTP 500 returns nil gracefully

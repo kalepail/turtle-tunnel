@@ -658,10 +658,7 @@ public final class GameCoordinator: NSObject, ObservableObject, MTKViewDelegate 
 
     public func saveHighScore(initials: String) {
         guard isPendingHighScore else { return }
-        let clean = String(initials.uppercased().unicodeScalars.filter {
-            ($0.value >= 65 && $0.value <= 90) || ($0.value >= 48 && $0.value <= 57)
-        }.prefix(3))
-        let finalName = String((clean + "AAA").prefix(3))
+        let finalName = LeaderboardService.sanitizeInitials(initials)
         leaderboard.saveLastInitials(finalName)
         chrome.lastInitials = finalName
 

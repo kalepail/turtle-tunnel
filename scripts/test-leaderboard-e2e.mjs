@@ -68,7 +68,7 @@ async function buildEnvelope(run, { name = 'KLP', forceRaw = false, runIdOverrid
     ? { enc: 'tt1', inputs: bytesToBase64(encodeReplayTT1(run.snap)) }
     : await encodeReplayForWire(run.snap);
   const runId = runIdOverride ?? run.runId;
-  const rawName = name.toUpperCase().replace(/[^A-Z0-9]/g, '').padEnd(3, 'A').slice(0, 3);
+  const rawName = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AAA';
   const digest = await computeRequestDigest({
     runId,
     name: rawName,
@@ -289,7 +289,20 @@ try {
     console.log('  [PASS] 11. Legacy unverified POST safely returns accepted:false without mutating board');
   }
 
-  console.log('\nALL 11 E2E VERIFIED LEADERBOARD & ANTI-CHEAT TESTS PASSED!');
+  // 12. 1-2 character initials (e.g. 'TY') are preserved without 'A' padding and match requestDigest
+  {
+    const shortNameRun = recordRun({ seed: 'TERRAPIN-03', mode: 'keyboard' });
+    const shortNameEnv = await buildEnvelope(shortNameRun, { name: 'ty' });
+    assert.equal(shortNameEnv.body.name, 'TY');
+    const { status, data } = await postJson(shortNameEnv.body);
+    assert.equal(status, 201);
+    assert.equal(data.ack.name, 'TY', '2-char initials must not be right-padded with A');
+    assert.equal(data.ack.requestDigest, shortNameEnv.digest);
+    assert.ok(data.scores.some((s) => s.name === 'TY' && s.score === shortNameRun.score));
+    console.log('  [PASS] 12. Short 1-2 char initials preserved without padding and matched requestDigest');
+  }
+
+  console.log('\nALL 12 E2E VERIFIED LEADERBOARD & ANTI-CHEAT TESTS PASSED!');
 } catch (err) {
   console.error('\nE2E TEST FAILED:', err);
   if (serverStderr) console.error('Wrangler stderr:\n', serverStderr.slice(-2000));

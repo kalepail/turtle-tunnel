@@ -88,19 +88,13 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
 
     // MARK: - Sanitization Helpers
 
-    public static func sanitizeInitials(_ raw: String, padToThree: Bool = true) -> String {
+    public static func sanitizeInitials(_ raw: String) -> String {
         let filtered = String(
             raw.uppercased().unicodeScalars.filter { scalar in
                 (scalar.value >= 65 && scalar.value <= 90) || (scalar.value >= 48 && scalar.value <= 57)
             }.prefix(3)
         )
-        if filtered.isEmpty {
-            return "AAA"
-        }
-        if padToThree && filtered.count < 3 {
-            return filtered + String(repeating: "A", count: 3 - filtered.count)
-        }
-        return filtered
+        return filtered.isEmpty ? "AAA" : filtered
     }
 
     public static func sanitizeSeed(_ raw: String?) -> String {
@@ -122,7 +116,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         for item in entries {
             guard out.count < limit else { break }
             guard item.score >= 0 else { continue }
-            let cleanName = sanitizeInitials(item.name, padToThree: false)
+            let cleanName = sanitizeInitials(item.name)
             let cleanDepth = max(0, item.depth)
             let cleanSeed = sanitizeSeed(item.seed)
             let cleanTs: Int64? = (item.ts ?? 0) > 0 ? item.ts : nil
@@ -156,7 +150,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
             }
 
             let rawName = dict["name"] as? String ?? "AAA"
-            let cleanName = sanitizeInitials(rawName, padToThree: false)
+            let cleanName = sanitizeInitials(rawName)
             let score = Int(floor(rawScore))
 
             let rawDepth = numericDouble(from: dict["depth"]) ?? 0
@@ -235,11 +229,11 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
         guard let raw = defaults.string(forKey: Self.lastInitialsKey) else {
             return "AAA"
         }
-        return Self.sanitizeInitials(raw, padToThree: true)
+        return Self.sanitizeInitials(raw)
     }
 
     public func saveLastInitials(_ initials: String) {
-        let clean = Self.sanitizeInitials(initials, padToThree: true)
+        let clean = Self.sanitizeInitials(initials)
         defaults.set(clean, forKey: Self.lastInitialsKey)
     }
 
@@ -451,7 +445,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
             q: 1,
             runId: runId,
             state: .awaitingInitials,
-            name: Self.sanitizeInitials(defaultName, padToThree: true),
+            name: Self.sanitizeInitials(defaultName),
             seed: Self.sanitizeSeed(seed),
             simV: simV,
             ticks: snapshot.ticks,
@@ -472,7 +466,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
     @discardableResult
     public func finalizePendingRunForUpload(runId: String, initials: String) -> PendingRunRecord? {
         guard var existing = getPendingRun(runId), existing.state == .awaitingInitials else { return nil }
-        let cleanName = Self.sanitizeInitials(initials, padToThree: true)
+        let cleanName = Self.sanitizeInitials(initials)
         let digest = ReplayCodec.computeRequestDigest(
             runId: existing.runId,
             name: cleanName,
@@ -577,7 +571,7 @@ public final class LeaderboardService: LeaderboardServiceProtocol, @unchecked Se
 
     public func postGlobalScore(_ entry: HighScoreEntry) async -> LeaderboardResponse? {
         let payload = HighScoreEntry(
-            name: Self.sanitizeInitials(entry.name, padToThree: true),
+            name: Self.sanitizeInitials(entry.name),
             score: max(0, entry.score),
             depth: max(0, entry.depth),
             seed: Self.sanitizeSeed(entry.seed),

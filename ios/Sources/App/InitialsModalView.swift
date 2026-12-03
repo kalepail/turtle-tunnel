@@ -1,7 +1,7 @@
 import SwiftUI
 
 // =============================================================================
-// PURE ASCII CRT HIGH-SCORE 3-LETTER INITIALS MODAL
+// PURE ASCII CRT HIGH-SCORE INITIALS MODAL
 // =============================================================================
 
 struct InitialsModalView: View {
@@ -84,7 +84,7 @@ struct InitialsModalView: View {
                     }
                     .accessibilityIdentifier("initialsInput")
 
-                Text("ENTER 3 INITIALS")
+                Text("ENTER 1-3 INITIALS")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(accentColor.opacity(0.78))
 

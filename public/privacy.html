@@ -191,7 +191,7 @@
         <p>Submitting a score to the shared global arcade table is completely optional. You can play Terrapin Tunnel offline at any time using its built-in deterministic tunnel seeds.</p>
         <p>When you achieve a qualifying score and choose to save your initials, the app queues your run locally and sends only the following non-personal arcade fields over HTTPS to <code>https://terrapin.tyler.link/api/scores</code> (hosted on Cloudflare Pages and Cloudflare D1) once online:</p>
         <ul>
-          <li><strong>Arcade initials:</strong> 3 uppercase alphanumeric characters (<code>A-Z</code>, <code>0-9</code>). Offensive or slur combinations are automatically normalized to <code>AAA</code>.</li>
+          <li><strong>Arcade initials:</strong> 1 to 3 uppercase alphanumeric characters (<code>A-Z</code>, <code>0-9</code>). Offensive or slur combinations are automatically normalized to <code>AAA</code>.</li>
           <li><strong>Score:</strong> Numeric run score.</li>
           <li><strong>Altitude:</strong> Maximum ascent reached in meters (up to <code>3,780m</code>).</li>
           <li><strong>Seed ID:</strong> Built-in tunnel seed identifier (for example, <code>TERRAPIN-01</code>).</li>

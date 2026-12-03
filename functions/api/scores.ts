@@ -61,7 +61,7 @@ interface RunRow {
 }
 
 const KV_KEY = 'top_scores_v2';
-const VERIFIER_BUILD = 'v2-sim2-20261202b';
+const VERIFIER_BUILD = 'v2-sim2-20261202c';
 const MAX_ENTRIES = 10;
 const MAX_LEGACY_DEPTH = 3780;
 const MAX_LEGACY_ZERO_DEPTH_SCORE = 25000;
@@ -142,7 +142,7 @@ function cleanInitialsCharset(raw: unknown): string {
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 3);
-  return (cleaned || FALLBACK_INITIALS).padEnd(3, 'A');
+  return cleaned || FALLBACK_INITIALS;
 }
 
 function sanitizeDisplayInitials(raw: unknown): string {
