@@ -686,6 +686,17 @@ html, body {
   letter-spacing: 0.06em;
 }
 
+.hw-hint a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hw-hint a:hover,
+.hw-hint a:focus-visible {
+  color: var(--accent);
+}
+
 /* Dedicated unobstructed mobile thumb steering deck (portrait phones) */
 .touch-deck {
   display: none;
