@@ -1334,6 +1334,7 @@ html, body {
   display: none;
 }
 
+.cabinet-wrap[data-layout="portrait"] .brand-plate,
 .cabinet-wrap[data-layout="portrait"] .brand-copy {
   display: contents;
 }

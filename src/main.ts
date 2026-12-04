@@ -2391,6 +2391,7 @@ let pausedBySettings = false;
 function openSettings() {
   if (settingsOpen) return;
   settingsOpen = true;
+  syncPlayAction();
   clearAllInputs();
   if (sim.state === STATES.PLAYING) {
     sim.state = STATES.PAUSED;
@@ -2431,6 +2432,7 @@ function resumePausedFlight(): void {
 function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
+  syncPlayAction();
   settingsOverlay.classList.remove('active');
   btnSettings.setAttribute('aria-expanded', 'false');
   if (pausedBySettings && sim.state === STATES.PAUSED) {
