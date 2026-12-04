@@ -75,14 +75,19 @@
     <header class="crt-top-bar" id="crtTopBar">
       <div class="brand-plate">
         <span class="brand-badge">TT-84</span>
-        <h1 class="brand-title">TERRAPIN TUNNEL</h1>
+        <div class="brand-copy">
+          <h1 class="brand-title">TERRAPIN TUNNEL</h1>
+          <p class="game-summary">Free CRT-inspired browser arcade. Pilot an ASCII flying turtle through nine hazardous subterranean biomes to the Big Sky.</p>
+        </div>
       </div>
       <div class="power-cluster">
         <span id="seedLabel">SEED: TERRAPIN-01</span>
         <span class="power-led" id="powerLed" aria-hidden="true"></span>
+        <button class="play-action" id="btnPlayHeader" type="button" aria-label="Play Terrapin Tunnel free browser arcade game" hidden>PLAY FREE</button>
         <a class="top-app-link" id="btnAppStore" href="https://apps.apple.com/app/id6841933990" target="_blank" rel="noopener noreferrer" title="Download Terrapin Tunnel for iPhone &amp; iPad on the App Store">iOS APP &#8599;</a>
       </div>
       <div class="mobile-quick-bar" id="mobileQuickBar">
+        <button class="quick-btn quick-play-btn" id="btnQuickPlay" type="button" aria-label="Play Terrapin Tunnel free browser arcade game" hidden>PLAY</button>
         <a class="quick-btn quick-app-btn" id="btnQuickApp" href="https://apps.apple.com/app/id6841933990" target="_blank" rel="noopener noreferrer" aria-label="Download Terrapin Tunnel for iPhone and iPad on the App Store">iOS APP</a>
         <button class="quick-btn" id="btnQuickPause" type="button" aria-label="Pause or resume game" aria-pressed="false">||</button>
         <button class="quick-btn" id="btnSettings" type="button" aria-label="Open system settings" aria-haspopup="dialog" aria-expanded="false">SYS</button>
@@ -91,7 +96,7 @@
 
     <div class="crt-well" id="crtWell">
       <div class="crt-screen crt-booting" id="crtScreen">
-        <canvas id="gameCanvas" role="img" aria-label="Terrapin Tunnel ASCII CRT arcade game">
+        <canvas id="gameCanvas" role="img" aria-label="Terrapin Tunnel is a free browser ASCII CRT arcade game. Pilot a flying turtle through nine subterranean biomes to reach the Big Sky. Use WASD, arrow keys, mouse click and drag, or touch drag to steer.">
           <p>Terrapin Tunnel is a free browser ASCII CRT arcade flyer. Pilot a flying turtle upward through 9 subterranean biomes to reach the 3,780m Big Sky summit.</p>
           <dl>
             <dt>Controls</dt>
