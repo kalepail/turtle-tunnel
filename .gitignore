@@ -17,6 +17,7 @@ dist/
 
 # Dependencies & logs
 node_modules/
+.magister-cache/
 *.log
 npm-debug.log*
 
