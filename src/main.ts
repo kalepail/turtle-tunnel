@@ -282,8 +282,6 @@ const btnAttractSfx = byId<HTMLButtonElement>('btnAttractSfx');
 const btnPause = byId<HTMLButtonElement>('btnPause');
 const btnFullscreen = byId<HTMLButtonElement>('btnFullscreen');
 const btnQuickPause = byId<HTMLButtonElement>('btnQuickPause');
-const btnQuickPlay = byId<HTMLButtonElement>('btnQuickPlay');
-const btnPlayHeader = byId<HTMLButtonElement>('btnPlayHeader');
 const btnSettings = byId<HTMLButtonElement>('btnSettings');
 const touchDeck = byId<HTMLDivElement>('touchDeck');
 const touchDeckLine = byId<SVGLineElement>('touchDeckLine');
@@ -1218,15 +1216,8 @@ function triggerFlash(color: string, dur: number): void {
 
 let gameOverEnteredAt = 0;
 
-function syncPlayAction(): void {
-  const showPlay = crtBootComplete && !glContextLost && !pendingHighScore && !settingsOpen && sim.state === STATES.ATTRACT;
-  btnPlayHeader.hidden = !showPlay;
-  btnQuickPlay.hidden = !showPlay;
-}
-
 function syncPauseChrome(): void {
   const paused = sim.state === STATES.PAUSED;
-  syncPlayAction();
   btnPause.classList.toggle('off', paused);
   btnPause.setAttribute('aria-pressed', String(paused));
   btnQuickPause.textContent = paused ? '▶' : '||';
@@ -2391,7 +2382,6 @@ let pausedBySettings = false;
 function openSettings() {
   if (settingsOpen) return;
   settingsOpen = true;
-  syncPlayAction();
   clearAllInputs();
   if (sim.state === STATES.PLAYING) {
     sim.state = STATES.PAUSED;
@@ -2432,7 +2422,6 @@ function resumePausedFlight(): void {
 function closeSettings() {
   if (!settingsOpen) return;
   settingsOpen = false;
-  syncPlayAction();
   settingsOverlay.classList.remove('active');
   btnSettings.setAttribute('aria-expanded', 'false');
   if (pausedBySettings && sim.state === STATES.PAUSED) {
@@ -3075,15 +3064,6 @@ btnAttractSfx.addEventListener('blur', () => {
 btnPause.addEventListener('click', () => { togglePause(); btnPause.blur(); });
 btnFullscreen.addEventListener('click', () => { toggleFullscreen(); btnFullscreen.blur(); });
 
-// The explicit play actions start the already-loaded game; the playfield remains available for steering.
-for (const playButton of [btnPlayHeader, btnQuickPlay]) {
-  playButton.addEventListener('click', (e) => {
-    e.stopPropagation();
-    startOrRestart({ fromUserGesture: true });
-    playButton.blur();
-  });
-}
-
 // Mobile quick bar + Settings drawer
 btnQuickPause.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -3535,7 +3515,6 @@ async function waitForBootAssets(): Promise<void> {
 function triggerCrtPowerOn(): void {
   if (crtBootComplete) return;
   crtBootComplete = true;
-  syncPlayAction();
   // Re-measure with final loaded fonts/styles and paint frame 1 with real seeds & leaderboard
   resizeCanvas();
   syncSfxChrome();

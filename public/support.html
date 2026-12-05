@@ -11,6 +11,85 @@
 <link rel="icon" href="/favicon.ico" sizes="32x32" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+<!-- Open Graph -->
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Terrapin Tunnel" />
+<meta property="og:title" content="How to Play Terrapin Tunnel | Controls &amp; Support" />
+<meta property="og:description" content="Gameplay overview, controls (Touch, Mouse, Keyboard, Gamepad), troubleshooting, and support contact for Terrapin Tunnel by Tiny Anvil, LLC." />
+<meta property="og:url" content="https://terrapin.tyler.link/support" />
+<meta property="og:image" content="https://terrapin.tyler.link/og-card.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Terrapin Tunnel ASCII CRT arcade cabinet showing a flying turtle weaving past a sweeping laser beam and glowing copper cavern walls." />
+
+<!-- Twitter / X Card -->
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="How to Play Terrapin Tunnel | Controls &amp; Support" />
+<meta name="twitter:description" content="Gameplay overview, controls (Touch, Mouse, Keyboard, Gamepad), troubleshooting, and support contact for Terrapin Tunnel." />
+<meta name="twitter:image" content="https://terrapin.tyler.link/og-card.png" />
+<meta name="twitter:image:alt" content="Terrapin Tunnel ASCII CRT arcade cabinet showing live gameplay in Sunken Clockwork." />
+
+<!-- Structured Data (HowTo + FAQPage) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "HowTo",
+      "name": "How to Play Terrapin Tunnel",
+      "description": "Start a run and steer your ASCII flying turtle upward through 9 subterranean biomes to reach the 3,780m Big Sky in your browser or on iOS.",
+      "step": [
+        {
+          "@type": "HowToStep",
+          "name": "Start a run",
+          "text": "On desktop, press Space or click inside the CRT screen to start. On a touchscreen, drag anywhere on the touch deck or screen. On a game controller, press A (Cross)."
+        },
+        {
+          "@type": "HowToStep",
+          "name": "Steer through 9 biomes",
+          "text": "Steer with WASD, Arrow keys, mouse click-and-drag, touch drag, or a controller Left Stick or D-Pad. Weave past stalactites, boulders, drones, laser gates, turrets, and sweeping lasers."
+        },
+        {
+          "@type": "HowToStep",
+          "name": "Bait missiles and manage audio or seeds",
+          "text": "Bait heat-seeking missiles into cavern walls or nearby hazards for chain kills and score bonuses. Enable 8-bit SFX with M or the SFX toggle, and cycle the 14 offline deterministic seeds with N or SEED."
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Why is there no sound or why did audio stop playing in Terrapin Tunnel?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Audio starts OFF by default. Enable it via [ ] SFX: OFF on the CRT title screen, the cabinet SFX button (SYS -> SFX on mobile), pressing M on keyboard, or Y on a controller. On mobile Safari, tap [ ] SFX: OFF before dragging to start a run, check your volume and Silent/Ring switch, and toggle SFX off and back on after switching apps or reconnecting Bluetooth."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do I reset high scores or local settings?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "On iOS and iPadOS, delete Terrapin Tunnel from your Home Screen and reinstall it from the App Store. In a web browser, clear website data (localStorage) for terrapin.tyler.link to reset your active seed, initials, and local score cache."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Terrapin Tunnel work offline?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. All 14 built-in curated tunnel seeds (TERRAPIN-01 through TERRAPIN-35) are deterministic and stored locally on-device. Runs finished offline queue locally and sync automatically to the global leaderboard once back online."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
 <style>
   :root {
     --bg: #0c1015;
@@ -99,6 +178,7 @@
   p {
     margin: 0 0 10px;
     color: var(--green-dim);
+    text-wrap: pretty;
   }
   ul {
     margin: 6px 0 12px;
@@ -179,7 +259,7 @@
     <main>
       <section aria-labelledby="overview">
         <h2 id="overview">&gt; 01. GAMEPLAY OVERVIEW</h2>
-        <p>Pilot your ASCII flying turtle upward through 9 subterranean biomes—from Moss Grotto to the Solar Corona breach—to reach the <strong>3,780m Big Sky</strong> summit.</p>
+        <p>Pilot your ASCII flying turtle through 9 subterranean biomes, from Moss Grotto to the Solar Corona breach, to reach the <strong>3,780m Big Sky</strong>.</p>
         <p>Weave past stalactites, falling boulders, patrol drones, pulsing laser gates, wall turrets, sweeping lasers, and cavern currents. Bait heat-seeking missiles into cavern walls or nearby hazards to trigger chain kills and score bonuses.</p>
       </section>
 
